@@ -63,20 +63,36 @@ export function resolveProgressModel(
  * 層クラスタを作るときに想定する層数 (null = 実データの encounter 連番から
  * 推測する = 従来挙動)。
  *
- * 零式ティアは 4 層固定なので、`buildFloorMap` に 4 を渡すと「実データに
- * 3 層しか出ていない時期でも 4 層構成として扱う」ことができる。
- * 8.0 の新難易度は層数が未発表なので、**明示指定 (`floors`) のときは
- * null** にして実データから推測させる — 4 を決め打ちすると、もし 1 ボスの
- * コンテンツだった場合に最終層の判定 (= クリア数の数え方) が壊れる。
+ * `buildFloorMap` はこの値を「最終層が前半/後半の 2 encounter に分かれて
+ * いるか」の判定だけに使う (encounter が想定 + 1 個なら末尾 2 つを
+ * 「◯層前半 / ◯層後半」に畳む)。層の数そのものは常に実データから数える。
+ *
+ * - 零式ティアは 4 層 → 4
+ * - **アライアンスレイド零式** (8.x の奇数パッチで新設、8 人・2 層構成。
+ *   2026-11 東京ファンフェスの発表) → 2。名前に「零式」が入るので、
+ *   区別しないと 4 を想定し、2 層目が前半/後半に分かれたときに
+ *   「2層前半 / 2層後半」ではなく「3層」と出る
+ * - 8.0 の新難易度「改」など、名前から分からないものは null。
+ *   **明示指定 (`floors`) でも null** にして実データから推測させる —
+ *   決め打ちすると、もし 1 ボスのコンテンツだった場合に最終層の判定
+ *   (= クリア数の数え方) が壊れる。
  */
 export function resolveFloorCount(
   model: ProgressModel | null | undefined,
   categoryName: string,
 ): number | null {
   if (resolveProgressModel(model, categoryName) === "phases") return null;
-  // 名前から零式と分かるときだけ 4 層を仮定する (従来と同じ)。
-  if (model === "floors" && !isSavageContent(categoryName)) return null;
-  return isSavageContent(categoryName) ? 4 : null;
+  // 名前から零式と分かるときだけ層数を仮定する。
+  if (!isSavageContent(categoryName)) return null;
+  return isAllianceContent(categoryName) ? 2 : 4;
+}
+
+/**
+ * カテゴリ名がアライアンスレイドを指すか。今は層数の想定
+ * (`resolveFloorCount`) にだけ使う。
+ */
+export function isAllianceContent(categoryName: string): boolean {
+  return /アライアンス|alliance/i.test(categoryName);
 }
 
 /**
