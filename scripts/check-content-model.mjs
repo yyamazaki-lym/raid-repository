@@ -115,6 +115,13 @@ try {
   );
   check("floors 明示 + 零式 → 4", resolveFloorCount("floors", "天獄編零式"), 4);
   check("phases 明示 → null", resolveFloorCount("phases", "天獄編零式"), null);
+  // 2026-12-07: アライアンスレイド零式 (8 人・2 層構成) は 2 を想定する。
+  // 4 のままだと 2 層目が前半/後半に分かれたとき「3層」と出る。
+  check("アライアンスレイド零式は 2 層", resolveFloorCount("auto", "アライアンスレイド零式"), 2);
+  check("英語名の Alliance Savage も 2 層", resolveFloorCount("auto", "Alliance Raid (Savage)"), 2);
+  check("floors 明示 + アライアンス零式 → 2", resolveFloorCount("floors", "アライアンスレイド零式"), 2);
+  check("零式でないアライアンスは決め打ちしない", resolveFloorCount("auto", "アライアンスレイド"), null);
+  check("8.0 の「改」は決め打ちしない", resolveFloorCount("auto", "交錯編 改"), null);
 
   console.log("\n難易度ラベル");
   check("明示があればそれ", resolveDifficultyLabel("新難易度 (仮)", "何か"), "新難易度 (仮)");
