@@ -32,7 +32,8 @@
 残っている実装は **W-9 + UI-13 (軽減の計画 × 実測) のみ**で、これは 8.0 の
 軽減再編後に着手する方が保守的に有利 (調査ノート自身の判断)。TODO #11
 (パフォーマンス) は休眠中。L-24 (シートのキャッシュの作り直し) は 2026-11-20〜22
-に実装・本番確認まで済んだ (下の「完了済み TODO」)。
+に実装・本番確認まで済み、2026-12-07 に最後の条件 (実行時エラー 0 件) も満たして
+閉じた (下の「完了済み TODO」)。
 
 手が空いたときに拾う順:
 
@@ -44,9 +45,7 @@
    (2026-10-31〜11-01) で発表された新ジョブ・新難易度の名称と構成を確かめ、
    `docs/patch-8.0-readiness.md` (最終更新 2026-09-07) を更新する。④ 立ち上げ
    ウィザードを作るかの判断もここ
-4. **L-24 の最後の確認**: 2026-12 上旬に本番の実行時エラーで `revalidating cache` が
-   0 件のままか (`docs/backlog.md` の L-24 の条件 4)
-5. W-9 + UI-13 (8.0 後)
+4. W-9 + UI-13 (8.0 後)
 
 ## 🔢 TODO 番号の体系
 
@@ -130,7 +129,7 @@
   - **#509**: 残りの 4 か所 (`xivapi-action-names` / デモの `category-progress`・`practice-log-missing-days`・出席サマリーのゲスト) も移し、`redis-swr-next.ts` に共通化。締め切り `Infinity` で `setTimeout` が 1ms に丸められる不具合も直した。`check-sheet-swr.mjs` が「`src` に `unstable_cache` が無い」を見る
   - **#511 / #513**: 確認用の `written` ログを止めた
   - **✅ 本番・デモで確認**: シートは本番で空 (miss)・古い (refresh)・新しい (ログなし) の 3 経路、xivapi は本番の Logs 同期、スパークライン・欠けている日・出席サマリーはデモで miss / refresh。#509 の後、本番の `revalidating cache` は 0 件 (2026-11-25 時点)
-  - **残り**: 2026-12 上旬に 0 件のままかを見る (L-24 の条件 4)
+  - **✅ 2026-12-07 に閉じた (条件 4)**: #509 のデプロイ (2026-11-20) 以降、本番の実行時エラーは 0 件 (Vercel の runtime errors で 11/24〜12/1・11/30〜12/7 とも 0 件、デモも 0 件。11/25 に見えた xivapi の 3 件は #509 前の 11/20 08:09 が最後)
 
 - **2026-08-28: TODO #94 — FF14 ツール調査 (Tier A) の実装 5 件 + XIVAnalysis 連携 + BiS リンク** — 外部ツール調査 (`docs/ff14-tools-research-2026-08.md`) の Tier A 提案をユーザー指示で一括実装。ブランチ `claude/ff14-tools-features-research-kr8l44`。
   - **schema**: 6b 章を新設 (`category_waymarks` / `category_bis_links` / `loot_weekly_checks` / `fflogs_fights` / `fflogs_report_syncs` / `fflogs_report_videos` + sort_order RPC 2 本)。**7 章 (RLS) より前に配置**する必要がある (ENABLE / policy ループが名指しするため)。realtime 購読は `category_waymarks` のみ追加 (7b FULL + 8 章 publication)、他 5 テーブルは DEFAULT のまま。`categories_default_tab_check` に `'logs'` を追加
