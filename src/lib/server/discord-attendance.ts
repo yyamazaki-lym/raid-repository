@@ -5,6 +5,7 @@ import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { parseChoiceValues } from "@/lib/schedule/native-fetch";
 import { NATIVE_CHOICE_VALUES_KEY } from "@/lib/schedule/settings-keys";
 import { symbolAllowsTimes } from "@/lib/schedule/attendance-times";
+import { jstTodayStartMs } from "@/lib/schedule/jst-cutoff";
 import { attendanceButtonChoices, sessionButtonLabel } from "@/lib/discord-interactions";
 import { maybeAutoConfirmSession } from "./native-schedule-auto-confirm";
 
@@ -16,7 +17,7 @@ import { maybeAutoConfirmSession } from "./native-schedule-auto-confirm";
  * で「自分の行だけ」を守るが、こちらはログインが無いので service role で書く。
  * 代わりに次をここで確かめる (どれかが外れたら書かない):
  *   - いまのスケジュールが自前作成式
- *   - 予定があり、中止になっていない
+ *   - 予定があり、中止になっていない・終わっていない (JST の今日 0:00 以降)
  *   - 押した人 (署名された要求の中の ID) が有効なポータルのメンバー
  *   - 記号が **いまの** 選択肢のボタンにある (送った後に選択肢が変わったら弾く)
  * 書くのは押した本人の行だけ (`discord_user_id` は押した人の ID 以外を使わない)。
@@ -37,7 +38,7 @@ export async function answerAttendanceFromDiscord(input: {
   const [sessionRes, memberRes, choicesRes] = await Promise.all([
     db
       .from("native_schedule_sessions")
-      .select("id, raw_date, status, schedule_id")
+      .select("id, raw_date, parsed_date, status, schedule_id")
       .eq("id", input.sessionId)
       .maybeSingle(),
     db
@@ -57,11 +58,19 @@ export async function answerAttendanceFromDiscord(input: {
   const session = sessionRes.data as {
     id: string;
     raw_date: string;
+    parsed_date: string;
     status: string;
     schedule_id: string | null;
   } | null;
   if (!session) return "この予定は見つかりません (削除された可能性があります)。";
   if (session.status === "CANCELLED") return "この予定は中止になりました。";
+  // 2026-12-08 精査 RB-1: 過去の予定 (JST の今日 0:00 より前) には回答できない。
+  // 以前は古い催促メッセージのボタンを押すと、過去の回答が黙って上書きされた。
+  // Web の保存・DB のトリガーと同じ境界 (service role はトリガーを通らないので、
+  // この経路はここで止める)。
+  if (new Date(session.parsed_date).getTime() < jstTodayStartMs()) {
+    return `${sessionButtonLabel(session.raw_date, null)} は終わった予定のため、回答を変更できません。`;
+  }
   const member = memberRes.data as { discord_user_id: string; is_active: boolean } | null;
   if (!member || member.is_active !== true) {
     return "ポータルのメンバーに登録されていないため回答できません。管理者に Discord ID の登録を頼んでください。";

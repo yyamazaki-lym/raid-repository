@@ -94,7 +94,6 @@ export function PullDetailPanel({
 
   const [notes, setNotes] = useState<{
     list: PullNote[];
-    viewerId: string;
     isAdmin: boolean;
   } | null>(null);
   const [busy, startTransition] = useTransition();
@@ -121,7 +120,7 @@ export function PullDetailPanel({
   const reloadNotes = useCallback(async () => {
     const r = await fetchPullNotesAction(reportCode, fightId);
     if (r.ok) {
-      setNotes({ list: r.notes, viewerId: r.viewerId, isAdmin: r.isAdmin });
+      setNotes({ list: r.notes, isAdmin: r.isAdmin });
     }
   }, [reportCode, fightId]);
 
@@ -129,7 +128,7 @@ export function PullDetailPanel({
     let alive = true;
     void fetchPullNotesAction(reportCode, fightId).then((r) => {
       if (!alive || !r.ok) return;
-      setNotes({ list: r.notes, viewerId: r.viewerId, isAdmin: r.isAdmin });
+      setNotes({ list: r.notes, isAdmin: r.isAdmin });
     });
     return () => {
       alive = false;
@@ -392,7 +391,7 @@ function PullNotesBlock({
   onDelete,
 }: {
   m: Messages;
-  notes: { list: PullNote[]; viewerId: string; isAdmin: boolean } | null;
+  notes: { list: PullNote[]; isAdmin: boolean } | null;
   busy: boolean;
   onAdd: (tag: string, scope: PullNoteScope, note: string | null) => void;
   onDelete: (id: string) => void;
@@ -417,7 +416,8 @@ function PullNotesBlock({
           </span>
         )}
         {notes.list.map((n) => {
-          const canDelete = notes.isAdmin || n.createdById === notes.viewerId;
+          // 「自分が付けたか」は server が決める (2026-12-08 RB-3、ID は受け取らない)。
+          const canDelete = notes.isAdmin || n.mine;
           const isSelf = n.scope === "self";
           return (
             <span

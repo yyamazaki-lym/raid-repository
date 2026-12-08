@@ -1,6 +1,7 @@
 import "server-only";
 import { Redis } from "@upstash/redis";
 import type { SwrEntry, SwrStore } from "./redis-swr";
+import { kvNamespace } from "@/lib/kv-namespace";
 
 /**
  * `redis-swr.ts` の保存先 (2026-11-20、L-24)。
@@ -113,6 +114,7 @@ export function getSwrStore(): SwrStore {
 /**
  * キーの頭に付けるプロジェクトの区別。本番とデモが同じ Upstash の DB を
  * 使っても混ざらないようにする (`rate-limit.ts` の RL_NAMESPACE と同じ値)。
+ * 2026-12-08 (RA-2): preview のデプロイは本番と別のキーにする (本番の値は
+ * 従来のまま)。決め方は `kv-namespace.ts`。
  */
-export const SWR_NAMESPACE =
-  process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || "local";
+export const SWR_NAMESPACE = kvNamespace();

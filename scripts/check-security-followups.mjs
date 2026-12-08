@@ -83,7 +83,9 @@ console.log("S-4 ミス注釈の読み取り");
 const read = readFileSync("src/lib/server/pull-notes-read.ts", "utf8");
 const redact = fnBody(read, "export function redactPullNotesForGuest(");
 check("本人限定の注釈を除く", /\.filter\(\(n\) => n\.scope !== "self"\)/.test(redact), true);
-check("作成者と対象者の ID を伏せる", /discordUserId: null, createdById: null/.test(redact), true);
+// 2026-12-08 (RB-3): ID はメンバーにも返さなくなった (check-audit-2026-12-08-db-rules.mjs)。
+// ゲストは共有の ID を持つので、誰の注釈も「自分のもの」にしない。
+check("ゲストには自分の注釈として見せない", /mine: false/.test(redact), true);
 check(
   "コンテンツ単位の読み取りがゲストに伏せる",
   /user\.isDemoGuest \? redactPullNotesForGuest\(notes\) : notes/.test(

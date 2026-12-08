@@ -378,7 +378,9 @@ console.log("\nL 公開デモの匿名ゲスト (2026-10-08)");
   const rlSrc = read("src/lib/rate-limit.ts");
   check(
     "回数制限の器の名前にプロジェクトの本番 URL を入れる (本番とデモで混ざらない)",
-    /const RL_NAMESPACE = process\.env\.VERCEL_PROJECT_PRODUCTION_URL\?\.trim\(\) \|\| "local";/.test(rlSrc) && /prefix: `rl:\$\{RL_NAMESPACE\}:\$\{scope\}`,/.test(rlSrc),
+    // 2026-12-08 (RA-2): 値の決め方は kv-namespace.ts に移した (preview を本番と
+    // 分ける。中身は check-audit-2026-12-08-db-rules.mjs が実行して確かめる)。
+    /const RL_NAMESPACE = kvNamespace\(\);/.test(rlSrc) && /prefix: `rl:\$\{RL_NAMESPACE\}:\$\{scope\}`,/.test(rlSrc),
     true,
   );
 }
