@@ -43,6 +43,8 @@ import {
 } from "@/lib/memo-permissions";
 import { useDismissablePopup } from "@/lib/use-dismissable-popup";
 import { safeHref } from "@/lib/url-safe";
+import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
+import { useConfirm } from "@/components/portal/confirm-dialog";
 import { DeleteConfirmModal } from "./schedule/session-memo-delete-modal";
 import { formatRelativeTime } from "@/lib/schedule/time-formatters";
 import { useLocale, useMessages } from "@/lib/i18n/client";
@@ -59,6 +61,12 @@ import {
 } from "@/lib/memo-severity";
 
 const EMPTY_SESSION_LOGS: SessionLogEntry[] = [];
+
+// FFLogs URL の事前チェック (2026-12-08 監査 RC-2)。server 側
+// (`addSessionLogsUrl`) と native 側 (`native-fflogs-link-popover.tsx`) と同じ
+// 条件。権威は server で、ここは楽観表示の行を出す前に弾くための UX 用。
+const HTTP_RE = /^https?:\/\//i;
+const FFLOGS_REPORT_RE = /fflogs\.com\/reports\//i;
 
 /**
  * Click-on-date popover that lets any viewer leave shared memos for a
@@ -85,6 +93,18 @@ type Props = {
   viewerId?: string | null;
   /** admin は代理で直せる (運用でメモを整える経路を残す)。 */
   viewerIsAdmin?: boolean;
+  /**
+   * スケジュールのモード (2026-12-08 監査 RC-1)。
+   *
+   * ⚠ **FFLogs URL 欄は `sync` の admin にだけ出す。** 欄の追加・削除は
+   * 同期式の表 (`schedule_past_session_logs`) を操作する Server Action で、
+   * 自前作成式 (`native`) では渡ってくる `sessionLogs` が別の表
+   * (`native_schedule_session_logs`) の行になる。native で出すと削除は
+   * 0 行一致のまま「削除しました」になり、追加は同期式の表を汚す。native の
+   * 編集は同じ行の `NativeFflogsLinkPopover` が受け持つ。
+   * 既定値を置かない (渡し忘れを型で止める)。
+   */
+  mode: ScheduleSourceMode;
   rawDate: string;
   /** What date label to show in the popover header. */
   displayDate: string;
@@ -136,6 +156,7 @@ export type SessionMemoPopoverHandle = {
 export function SessionMemoPopover({
   viewerId = null,
   viewerIsAdmin = false,
+  mode,
   rawDate,
   displayDate,
   memos,
@@ -147,6 +168,10 @@ export function SessionMemoPopover({
 }: Props) {
   const msg = useMessages();
   const [open, setOpen] = useState(false);
+  // 書きかけ・編集中・確認中は外側タップ / Escape で閉じない (2026-12-08
+  // 監査 RC-4)。値は MemoList が持つ下書きの状態から決まるので、MemoList
+  // から通知してもらう。閉じると MemoList ごと外れ、cleanup で false に戻る。
+  const [locked, setLocked] = useState(false);
   useImperativeHandle(
     ref,
     () => ({
@@ -244,6 +269,9 @@ export function SessionMemoPopover({
     triggerRef: wrapperRef,
     focusRef: triggerRef,
     insideSelector: "[data-memo-dot-trigger]",
+    // legend.tsx の `locked: editing` と同じ保護。スマホで本文を書いている
+    // 途中に外側を触ると、下書きごと消えていた (RC-4)。× ボタンでは閉じられる。
+    locked,
   });
 
   // フォーカス導入: 開いたらパネル本体 (role=dialog) へフォーカスを移す。
@@ -325,7 +353,7 @@ export function SessionMemoPopover({
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label={msg.common.close}
-                className="inline-flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-[var(--neon-violet)]/15 hover:text-foreground"
+                className="inline-flex tap-target relative h-5 w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-[var(--neon-violet)]/15 hover:text-foreground"
               >
                 <X className="h-3 w-3" aria-hidden />
               </button>
@@ -334,6 +362,10 @@ export function SessionMemoPopover({
               <MemoList
                 viewerId={viewerId}
                 viewerIsAdmin={viewerIsAdmin}
+                // RC-1 / RC-2: 同期式の admin だけ。native は表が違い
+                // (Props の mode を参照)、server は ADMIN を要求する。
+                logsEditable={mode === "sync" && viewerIsAdmin}
+                onLockedChange={setLocked}
                 rawDate={rawDate}
                 memos={memos}
                 onRefresh={onRefresh}
@@ -353,6 +385,8 @@ export function SessionMemoPopover({
 function MemoList({
   viewerId,
   viewerIsAdmin,
+  logsEditable,
+  onLockedChange,
   rawDate,
   memos,
   onRefresh,
@@ -362,6 +396,13 @@ function MemoList({
   /** TODO #92: 編集・削除ボタンの表示判定 (可否は RLS が決める)。 */
   viewerId: string | null;
   viewerIsAdmin: boolean;
+  /**
+   * FFLogs URL 欄を出すか (= 同期式の admin)。2026-12-08 監査 RC-1 / RC-2。
+   * 判定は親 (`SessionMemoPopover` の mode / viewerIsAdmin) が持つ。
+   */
+  logsEditable: boolean;
+  /** 書きかけ・編集中・確認中の間 true を通知する (RC-4、外側タップで閉じない)。 */
+  onLockedChange: (locked: boolean) => void;
   rawDate: string;
   memos: ScheduleSessionMemo[];
   onRefresh?: () => Promise<void>;
@@ -400,6 +441,11 @@ function MemoList({
   // Replaces the legacy "single URL with edit-in-place" UI.
   const [newLogsInput, setNewLogsInput] = useState("");
   const [logsBusy, setLogsBusy] = useState(false);
+  // RC-2: URL の削除は確認してから (native-fflogs-link-popover と同じ
+  // useConfirm)。確認ダイアログはこの popover の外に出るので、開いている間は
+  // 外側タップで popover が閉じないよう lock に含める。
+  const confirm = useConfirm();
+  const [confirmingLogs, setConfirmingLogs] = useState(false);
 
   // TODO #65 (2.1, 2026-05-02 part6): optimistic state. Add / delete
   // surface immediately while the server action runs; reconcile when
@@ -439,6 +485,16 @@ function MemoList({
   const handleAddLogs = async () => {
     const value = newLogsInput.trim();
     if (!value) return;
+    // RC-2: 形の事前チェック (server も同じ条件で弾く。楽観表示の行を
+    // 出してから取り消す動きを避ける)。
+    if (!HTTP_RE.test(value)) {
+      toast.error(msg.fflogsLink.errHttp);
+      return;
+    }
+    if (!FFLOGS_REPORT_RE.test(value)) {
+      toast.error(msg.fflogsLink.errNotReport);
+      return;
+    }
     // Duplicate guard up-front so we don't show an optimistic row that
     // we know the server will reject. 2026-08-30: 文字列一致ではなく
     // レポートコード単位で比較 (#fight 等の表記揺れも同一レポート扱い、
@@ -489,6 +545,16 @@ function MemoList({
       setOptimisticAdds((prev) => prev.filter((e) => e.id !== id));
       return;
     }
+    // RC-2: 旧実装は × で即削除していた。
+    setConfirmingLogs(true);
+    const ok = await confirm({
+      title: msg.fflogsLink.confirmDeleteTitle,
+      confirmText: msg.common.delete,
+      cancelText: msg.common.cancel,
+      destructive: true,
+    });
+    setConfirmingLogs(false);
+    if (!ok) return;
     setPendingDeletes((prev) => {
       const next = new Set(prev);
       next.add(id);
@@ -604,6 +670,22 @@ function MemoList({
     if (onRefresh) void onRefresh();
   };
 
+  // RC-4 (2026-12-08): 失うと困る入力がある間は popover を外側タップ /
+  // Escape で閉じない。名前欄は localStorage の既定値が入るので数えない。
+  // メモの削除確認 (DeleteConfirmModal) と URL の削除確認 (useConfirm) は
+  // どちらも popover の外に描かれるため、開いている間も lock する。
+  const locked =
+    editingId !== null ||
+    draftBody.trim().length > 0 ||
+    newLogsInput.trim().length > 0 ||
+    pendingDelete !== null ||
+    confirmingLogs;
+  useEffect(() => {
+    onLockedChange(locked);
+  }, [locked, onLockedChange]);
+  // 閉じて外れたら親の lock を戻す (次に開いたとき lock が残らないように)。
+  useEffect(() => () => onLockedChange(false), [onLockedChange]);
+
   // Shared input styling — consistent focus ring + neutral border so
   // every input/textarea looks like one control family.
   const inputClass =
@@ -706,14 +788,17 @@ function MemoList({
                         RLS で失敗する状態を作らないため、ボタンを 1 つずつ
                         分けて出す。 */}
                     {(canEditMemo(m, viewer) || canDeleteMemo(m, viewer)) && (
-                    <span className="flex shrink-0 items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
+                    // 2026-12-08 監査: 20px のボタンに tap-target (タッチ端末で
+                    // 当たり判定 40px)。gap-0.5 のままだと広げた範囲がほぼ重なり、
+                    // 編集を押したつもりで後ろの削除に当たるので gap-3 に広げる。
+                    <span className="flex shrink-0 items-center gap-3 opacity-60 transition-opacity group-hover:opacity-100">
                       {canEditMemo(m, viewer) && (
                       <button
                         type="button"
                         onClick={() => startEdit(m)}
                         aria-label={msg.common.edit}
                         title={msg.common.edit}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
+                        className="inline-flex tap-target relative h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
                       >
                         <Pencil className="h-3 w-3" aria-hidden />
                       </button>
@@ -728,7 +813,7 @@ function MemoList({
                             ? msg.common.delete
                             : msg.memo.deleteOrphanTitle
                         }
-                        className="inline-flex h-5 w-5 items-center justify-center rounded text-rose-300/80 transition-colors hover:bg-rose-500/15 hover:text-rose-200"
+                        className="inline-flex tap-target relative h-5 w-5 items-center justify-center rounded text-rose-300/80 transition-colors hover:bg-rose-500/15 hover:text-rose-200"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden />
                       </button>
@@ -797,7 +882,12 @@ function MemoList({
           part5): now backed by the `schedule_past_session_logs` child
           table so each date can hold multiple URLs. Existing rows are
           listed with open + × buttons (delete only, no edit-in-place),
-          and a single input + 追加 button appends new manual entries. */}
+          and a single input + 追加 button appends new manual entries.
+          2026-12-08 監査 RC-1 / RC-2: 同期式の admin にだけ出す
+          (`logsEditable`)。native の行は別の表で、編集は同じ行の
+          NativeFflogsLinkPopover が受け持つ。非 admin は server が ADMIN を
+          要求するので押しても失敗するだけ (URL は行のアイコンから開ける)。 */}
+      {logsEditable && (
       <div className="flex flex-col gap-1.5 border-t border-border/40 pt-2.5">
         <div className="flex items-center gap-1.5 font-mono text-[11px] tracking-[0.22em] text-muted-foreground uppercase">
           <BarChart3
@@ -840,7 +930,7 @@ function MemoList({
                       href={safe}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] text-amber-300/85 transition-colors hover:bg-amber-400/15 hover:text-amber-200"
+                      className="inline-flex tap-target relative h-5 items-center gap-1 rounded px-1.5 text-[11px] text-amber-300/85 transition-colors hover:bg-amber-400/15 hover:text-amber-200"
                       title={msg.common.openInNewTab}
                     >
                       <ExternalLink className="h-2.5 w-2.5" aria-hidden />
@@ -853,7 +943,7 @@ function MemoList({
                     disabled={logsBusy}
                     aria-label={msg.fflogsLink.deleteAria}
                     title={msg.common.delete}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-400/15 hover:text-rose-200 disabled:opacity-50"
+                    className="inline-flex tap-target relative h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-400/15 hover:text-rose-200 disabled:opacity-50"
                   >
                     <X className="h-3 w-3" aria-hidden />
                   </button>
@@ -866,6 +956,14 @@ function MemoList({
           <input
             value={newLogsInput}
             onChange={(e) => setNewLogsInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              // IME の変換確定の Enter では追加しない (isComposing。Safari は
+              // 確定の keydown で isComposing が false になり keyCode 229 を出す)。
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              if (!logsBusy) void handleAddLogs();
+            }}
             placeholder="https://www.fflogs.com/reports/abc123..."
             aria-label="FFLogs URL"
             type="url"
@@ -885,6 +983,7 @@ function MemoList({
           </button>
         </div>
       </div>
+      )}
       {/* Centered delete-confirmation modal. Portal'd to document.body
           so the parent popover's clipping / coordinate frame doesn't
           affect placement. `inset-0` + flex center → reliably centered

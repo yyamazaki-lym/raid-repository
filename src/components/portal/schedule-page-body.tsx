@@ -344,6 +344,8 @@ export function SchedulePageBody({
           // だけ **admin でもボタンが出ない** 状態だった。
           currentDiscordId={currentDiscordId}
           isAdmin={isAdmin}
+          // 2026-12-08 監査 RC-1: 日付メモの FFLogs URL 欄は sync だけ。
+          mode={mode}
         />
       )}
 
