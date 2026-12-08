@@ -60,17 +60,6 @@ const NOTES_PER_DAY_LIMIT = 200;
 const DEMO_GUEST_NOTES_LIMIT = { limit: 60, windowMs: 60_000 };
 
 /**
- * DB の関数が無いことを示すエラーか (2026-12-08 監査 RB-4)。supabase-js の
- * `PostgrestError.code` は PostgREST の応答の code をそのまま持つ:
- * - `PGRST202`: PostgREST の schema cache に関数が無い (404)
- * - `42883`: Postgres の undefined_function (cache には有るが DB に無い。404)
- * ⚠ export しない ("use server" のファイル)。
- */
-function isMissingFunctionError(error: { code?: string | null }): boolean {
-  return error.code === "PGRST202" || error.code === "42883";
-}
-
-/**
  * 1 日の上限に達したときの返り値。先に数えて弾いたときと、DB の関数
  * `add_pull_note` が `pull_note_limit_per_day` で弾いたとき (並列の追加) の両方で
  * 同じ説明を出す (2026-12-08 監査 RB-4)。⚠ export しない ("use server" のファイル)。
@@ -205,8 +194,13 @@ export async function addPullNoteAction(
     // advisory lock で 1 件ずつにし、ロックを取ってから数え直す。
     // ⚠ 個人タグの相手は **引数で受け取らない**。呼び出した本人の ID を
     // ここで埋めるので、他人に個人タグを付ける経路が存在しない。
+    //
+    // ⚠ 関数が無いとき (PGRST202 / 42883) に表へ直接入れる経路は **作らない**。
+    // 2026-12-08 のマージ直後の数分だけ置いていたが、本番・デモへの適用
+    // (b3a0a68) が済んだので外した。戻すと並列で上限を越える穴が戻る (自動の
+    // セキュリティ確認の指摘)。関数が無ければ下の「保存できませんでした」になる。
     const discordUserId = input.scope === "self" ? user.discordId : null;
-    let { error } = await db.rpc("add_pull_note", {
+    const { error } = await db.rpc("add_pull_note", {
       p_report_code: code,
       p_fight_id: input.fightId,
       p_category_id: categoryId,
@@ -216,23 +210,6 @@ export async function addPullNoteAction(
       p_note: note || null,
       p_created_by_id: user.discordId,
     });
-    if (error && isMissingFunctionError(error)) {
-      // 2026-12-08 監査 RB-4: schema 適用前の数分だけの経路。適用後は通らない。
-      // main へのマージで Vercel のデプロイと schema の自動適用が並んで走るので、
-      // 新しいアプリが先に動くと `add_pull_note` がまだ無い。その間は従来どおり
-      // 表へ直接入れる (上限は先に数えた分だけ。並列の穴はこの数分だけ残る)。
-      console.warn("[pull-notes] add_pull_note が無いので表へ直接入れます (schema 適用前):", error.code);
-      ({ error } = await db.from("fflogs_pull_notes").insert({
-        report_code: code,
-        fight_id: input.fightId,
-        category_id: categoryId,
-        tag: input.tag,
-        scope: input.scope,
-        discord_user_id: discordUserId,
-        note: note || null,
-        created_by_id: user.discordId,
-      }));
-    }
     if (error) {
       // 同じ pull に同じタグを二重に付けた (式 UNIQUE 違反) は「既にある」。
       if (error.code === "23505") {
@@ -243,7 +220,7 @@ export async function addPullNoteAction(
       if ((error.message ?? "").includes("pull_note_limit_per_day")) {
         return notesLimitReached();
       }
-      console.warn("[pull-notes] insert failed:", error.message);
+      console.warn("[pull-notes] insert failed:", error.code, error.message);
       return { ok: false, reason: "注釈を保存できませんでした" };
     }
     // 2026-10-07 セキュリティ精査: `revalidatePath("/")` は呼ばない。画面は
