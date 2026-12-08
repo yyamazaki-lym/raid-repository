@@ -2271,6 +2271,78 @@ ALTER TABLE public.fflogs_pull_notes
     )
   ) NOT VALID;
 
+-- 2026-12-08 監査 RB-4: ミス注釈の追加は **数えてから入れるまでを 1 つの関数で**
+-- 行う (1 人 24 時間 200 件。値は `src/lib/server/pull-notes-actions.ts` の
+-- `NOTES_PER_DAY_LIMIT` と同じで、`scripts/check-audit-2026-12-08-db-rules.mjs` が
+-- 突き合わせる)。
+--
+-- 以前は Server Action が「件数を数える → INSERT」を別々の往復で行っていたので、
+-- `Next-Action` ヘッダー付きの POST を並列に投げると、全部が「199 件」を読んで
+-- 全部が入り、上限を越えた (fight_id とタグを変えれば一意の索引にも当たらない)。
+-- ここでは同じ人の追加をトランザクションの間だけ 1 件ずつにし (advisory lock。
+-- 日付メモのトリガー `schedule_session_memos_enforce_limit` と同じ形)、ロックを
+-- 取ってから数える。READ COMMITTED なので、待っていた側の count は先に入った行を見る。
+--
+-- トリガーにしなかった理由: 追加の Server Action も、データの取り込み
+-- (`data-import-actions.ts` の upsert) も **同じ service role** で書くので、
+-- トリガーではロールで見分けられない (日付メモは authenticated と service role で
+-- 分けている)。取り込みは書き出した注釈を戻す経路で、上限に掛けるものではないので、
+-- 上限は Server Action が呼ぶこの関数だけが持つ (seed も素の INSERT のまま)。
+--
+-- SECURITY DEFINER にしない (呼ぶのは RLS を通らない service role だけ)。EXECUTE は
+-- service_role だけに配る (Supabase の既定で anon / authenticated に付くので名指しで外す)。
+-- 弾くときは `pull_note_limit_per_day` を返す (Action が既存の文言に置き換える)。
+-- 一意の索引の違反 (同じ pull に同じタグ) は 23505 のまま返る。
+CREATE OR REPLACE FUNCTION public.add_pull_note(
+  p_report_code     text,
+  p_fight_id        integer,
+  p_category_id     uuid,
+  p_tag             text,
+  p_scope           text,
+  p_discord_user_id text,
+  p_note            text,
+  p_created_by_id   text
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  n integer;
+  new_id uuid;
+BEGIN
+  -- 数える相手が決まらない追加は受けない (NULL だと誰の上限にも数えられない)。
+  IF p_created_by_id IS NULL OR p_created_by_id = '' THEN
+    RAISE EXCEPTION 'pull_note_author_required'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('fflogs_pull_notes:' || p_created_by_id, 0)
+  );
+  SELECT count(*) INTO n
+    FROM public.fflogs_pull_notes
+   WHERE created_by_id = p_created_by_id
+     AND created_at >= now() - interval '24 hours';
+  IF n >= 200 THEN
+    RAISE EXCEPTION 'pull_note_limit_per_day'
+      USING ERRCODE = 'check_violation', DETAIL = 'limit=200';
+  END IF;
+  INSERT INTO public.fflogs_pull_notes
+    (report_code, fight_id, category_id, tag, scope, discord_user_id, note, created_by_id)
+  VALUES
+    (p_report_code, p_fight_id, p_category_id, p_tag, p_scope, p_discord_user_id, p_note, p_created_by_id)
+  RETURNING id INTO new_id;
+  RETURN new_id;
+END
+$fn$;
+
+REVOKE EXECUTE ON FUNCTION
+  public.add_pull_note(text, integer, uuid, text, text, text, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION
+  public.add_pull_note(text, integer, uuid, text, text, text, text, text)
+  TO service_role;
+
 -- ---- 6b-9. 出席の自動突合 (W-6、2026-09-08) ---------------------------
 -- FFLogs のログに映っていた人と、○×△ の回答を突き合わせるための 2 表。
 --
@@ -3749,23 +3821,51 @@ LANGUAGE sql STABLE SET search_path = public AS $$
   -- 2026-11-08: 手動の記録 (6b-13) の区間 (全期間)。1 区間 = 1 行で、pull 数は
   -- pulls に持つ。形の壊れた要素 (数でない値) は読まない (書き込みは Server Action が
   -- 検める。ここで cast に落ちるとスパークラインごと出なくなるため)。
-  manual_seg AS (
+  --
+  -- 2026-12-08 監査 RA-3: integer への cast は **範囲と整数を確かめてから** だけ行う。
+  -- 以前は `(s->>'encounter')::numeric::integer` を素で cast していたので、admin が
+  -- Server Action を直接呼んで `encounter: 1e20` を保存すると (表の CHECK は配列と
+  -- 件数しか見ない)、この関数ごと "integer out of range" で落ち、全コンテンツの
+  -- スパークラインが消えた (公開デモでは失敗の結果が共有キャッシュに載る)。
+  --   - encounter / phase: 1〜2147483647 の整数だけ読む。外れたら NULL
+  --     (「不明」の区間として pull 数だけ入る。TS の `parseManualSegments` と同じ)
+  --   - pulls: 1〜2147483647 の整数でない要素は読まない
+  --   - kills: 「討伐があったか」にしか使わないので integer にしない (numeric のまま)
+  -- 数でない値の cast も CASE の中だけで行う (WHERE の条件の評価順に頼らない)。
+  manual_raw AS (
     SELECT m.category_id,
            m.session_date AS day,
            CASE WHEN jsonb_typeof(s->'encounter') = 'number'
-                THEN (s->>'encounter')::numeric::integer END AS encounter_id,
+                THEN (s->>'encounter')::numeric END AS encounter_n,
            CASE WHEN jsonb_typeof(s->'phase') = 'number'
-                THEN (s->>'phase')::numeric::integer END AS phase,
-           (s->>'pulls')::numeric::integer AS pulls,
+                THEN (s->>'phase')::numeric END AS phase_n,
+           CASE WHEN jsonb_typeof(s->'pulls') = 'number'
+                THEN (s->>'pulls')::numeric END AS pulls_n,
            CASE WHEN jsonb_typeof(s->'kills') = 'number'
-                THEN (s->>'kills')::numeric::integer ELSE 0 END AS kills,
+                THEN (s->>'kills')::numeric ELSE 0 END AS kills,
            CASE WHEN jsonb_typeof(s->'best') = 'number'
                 THEN (s->>'best')::numeric END AS best
       FROM public.practice_log_manual_days m
       CROSS JOIN LATERAL jsonb_array_elements(m.segments) s
      WHERE jsonb_typeof(s) = 'object'
-       AND jsonb_typeof(s->'pulls') = 'number'
-       AND (s->>'pulls')::numeric >= 1
+  ),
+  manual_seg AS (
+    SELECT mr.category_id,
+           mr.day,
+           CASE WHEN mr.encounter_n BETWEEN 1 AND 2147483647
+                 AND mr.encounter_n = trunc(mr.encounter_n)
+                THEN mr.encounter_n::integer END AS encounter_id,
+           CASE WHEN mr.phase_n BETWEEN 1 AND 2147483647
+                 AND mr.phase_n = trunc(mr.phase_n)
+                THEN mr.phase_n::integer END AS phase,
+           CASE WHEN mr.pulls_n BETWEEN 1 AND 2147483647
+                 AND mr.pulls_n = trunc(mr.pulls_n)
+                THEN mr.pulls_n::integer END AS pulls,
+           mr.kills,
+           mr.best
+      FROM manual_raw mr
+     WHERE mr.pulls_n BETWEEN 1 AND 2147483647
+       AND mr.pulls_n = trunc(mr.pulls_n)
   ),
   -- 絶 / 討滅 (encounter 1 つ) 用のフェーズ数。
   -- 2026-11-08: 手動の記録のフェーズも数える (練習ログの画面と同じ。手動の日に
@@ -3860,7 +3960,8 @@ LANGUAGE sql STABLE SET search_path = public AS $$
     SELECT r.category_id,
            r.day,
            -- 2026-11-08: 手動の記録の行は 1 行で複数 pull なので、行数ではなく n の和。
-           SUM(r.n)::integer AS pulls,
+           -- 2026-12-08 監査 RA-3: 和が integer を越えても落とさない (上限で止める)。
+           LEAST(SUM(r.n), 2147483647)::integer AS pulls,
            MAX(r.segment_index)::integer AS segment,
            MAX(r.segment_count)::integer AS segment_count,
            -- クリア = 最終区間の討伐。層モデルでは最終 encounter の kill、

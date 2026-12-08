@@ -63,6 +63,21 @@ export const MANUAL_MAX_MINUTES = 1440;
 export const MANUAL_NOTE_MAX = 200;
 /** フェーズ番号の上限 (絶は 7 前後。打ち間違いを止める)。 */
 export const MANUAL_MAX_PHASE = 20;
+/**
+ * Postgres の integer の上限 (2^31 - 1)。
+ *
+ * 2026-12-08 監査 RA-3: 区間の数 (encounter / phase / pulls) はスパークラインの
+ * SQL (`category_progress_by_day`) が integer に cast する。範囲外の値が 1 つ
+ * あると関数ごと "integer out of range" で落ち、全コンテンツのスパークラインが
+ * 消えていた (公開デモでは失敗の結果 `{}` が共有キャッシュに載る)。
+ */
+export const PG_INT4_MAX = 2_147_483_647;
+/**
+ * 零式の層の encounter ID の上限。画面は `fflogs_fights.encounter_id` (integer)
+ * から選ばせるので、その型の上限が自然な上限 (2026-12-08 監査 RA-3)。
+ * ⚠ 画面を通らず Server Action を直接呼ぶと `1e20` のような値を送れた。
+ */
+export const MANUAL_MAX_ENCOUNTER_ID = PG_INT4_MAX;
 
 /** 区間の pull 数の合計。 */
 export function manualDayPulls(day: Pick<ManualDay, "segments">): number {
@@ -90,6 +105,16 @@ function intOrNull(v: unknown): number | null {
   return Number.isInteger(n) ? n : null;
 }
 
+/**
+ * 1 以上 integer の上限以下の整数か。外れたら null (2026-12-08 監査 RA-3)。
+ * スパークラインの SQL (`category_progress_by_day` の manual_seg) と同じ読み方で、
+ * 範囲外の層 / フェーズは「不明」として数だけ入る。
+ */
+function positiveInt4OrNull(v: unknown): number | null {
+  const n = intOrNull(v);
+  return n !== null && n >= 1 && n <= PG_INT4_MAX ? n : null;
+}
+
 function numOrNull(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
   const n = typeof v === "number" ? v : Number(v);
@@ -109,11 +134,12 @@ export function parseManualSegments(raw: unknown): ManualSegment[] {
     const r = item as Record<string, unknown>;
     const pulls = intOrNull(r.pulls);
     const kills = intOrNull(r.kills) ?? 0;
-    if (pulls === null || pulls <= 0 || kills < 0 || kills > pulls) continue;
+    // 2026-12-08 監査 RA-3: pull 数が integer に収まらない要素も捨てる (SQL と同じ)。
+    if (pulls === null || pulls <= 0 || pulls > PG_INT4_MAX || kills < 0 || kills > pulls) continue;
     const best = numOrNull(r.best);
     out.push({
-      encounterId: intOrNull(r.encounter),
-      phase: intOrNull(r.phase),
+      encounterId: positiveInt4OrNull(r.encounter),
+      phase: positiveInt4OrNull(r.phase),
       pulls,
       kills,
       bestPercentage: best !== null && best >= 0 && best <= 100 ? best : null,
@@ -211,9 +237,14 @@ export function validateManualDayInput(
     }
     const encounterId = r.encounterId ?? null;
     const phase = r.phase ?? null;
+    // 2026-12-08 監査 RA-3: 上限も見る (以前は「正の整数」だけで、`1e20` が通り
+    // スパークラインの SQL の integer cast を全コンテンツぶん落とした)。
     if (
       encounterId !== null &&
-      (typeof encounterId !== "number" || !Number.isInteger(encounterId) || encounterId <= 0)
+      (typeof encounterId !== "number" ||
+        !Number.isInteger(encounterId) ||
+        encounterId <= 0 ||
+        encounterId > MANUAL_MAX_ENCOUNTER_ID)
     ) {
       return { ok: false, error: "segmentKey" };
     }

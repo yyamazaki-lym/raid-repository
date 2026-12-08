@@ -60,6 +60,18 @@ const NOTES_PER_DAY_LIMIT = 200;
 const DEMO_GUEST_NOTES_LIMIT = { limit: 60, windowMs: 60_000 };
 
 /**
+ * 1 日の上限に達したときの返り値。先に数えて弾いたときと、DB の関数
+ * `add_pull_note` が `pull_note_limit_per_day` で弾いたとき (並列の追加) の両方で
+ * 同じ説明を出す (2026-12-08 監査 RB-4)。⚠ export しない ("use server" のファイル)。
+ */
+function notesLimitReached(): { ok: false; reason: string } {
+  return {
+    ok: false,
+    reason: `注釈は 1 日 ${NOTES_PER_DAY_LIMIT} 件までです。時間をおいてから付けてください`,
+  };
+}
+
+/**
  * 2026-12-08 精査 RB-3: 見ている人の Discord ID (`viewerId`) は返さない。
  * 「自分の注釈か」は各注釈の `mine` で server が決める。
  */
@@ -173,28 +185,34 @@ export async function addPullNoteAction(
       console.warn("[pull-notes] count failed:", countError.message);
       return { ok: false, reason: "注釈を保存できませんでした" };
     }
-    if ((count ?? 0) >= NOTES_PER_DAY_LIMIT) {
-      return {
-        ok: false,
-        reason: `注釈は 1 日 ${NOTES_PER_DAY_LIMIT} 件までです。時間をおいてから付けてください`,
-      };
-    }
-    const { error } = await db.from("fflogs_pull_notes").insert({
-      report_code: code,
-      fight_id: input.fightId,
-      category_id: categoryId,
-      tag: input.tag,
-      scope: input.scope,
+    // 先に数えるのは、上限に達している人へ往復 1 本で説明を返すため (速い経路)。
+    // 上限そのものは下の関数が守る (2026-12-08 監査 RB-4)。
+    if ((count ?? 0) >= NOTES_PER_DAY_LIMIT) return notesLimitReached();
+    // 2026-12-08 監査 RB-4: 「数える → 入れる」を DB の関数 `add_pull_note`
+    // (schema.sql 6b-10) で 1 回に行う。以前は上の count と INSERT が別々の往復で、
+    // 並列に投げると全部が上限未満を読んで全部が入った。関数は同じ人の追加を
+    // advisory lock で 1 件ずつにし、ロックを取ってから数え直す。
+    const { error } = await db.rpc("add_pull_note", {
+      p_report_code: code,
+      p_fight_id: input.fightId,
+      p_category_id: categoryId,
+      p_tag: input.tag,
+      p_scope: input.scope,
       // ⚠ 個人タグの相手は **引数で受け取らない**。呼び出した本人の ID を
       // ここで埋めるので、他人に個人タグを付ける経路が存在しない。
-      discord_user_id: input.scope === "self" ? user.discordId : null,
-      note: note || null,
-      created_by_id: user.discordId,
+      p_discord_user_id: input.scope === "self" ? user.discordId : null,
+      p_note: note || null,
+      p_created_by_id: user.discordId,
     });
     if (error) {
       // 同じ pull に同じタグを二重に付けた (式 UNIQUE 違反) は「既にある」。
       if (error.code === "23505") {
         return { ok: false, reason: "そのタグは既に付いています" };
+      }
+      // 2026-12-08 監査 RB-4: 並列の追加で上限に当たったときは、先に数えて弾いた
+      // ときと同じ説明にする。
+      if ((error.message ?? "").includes("pull_note_limit_per_day")) {
+        return notesLimitReached();
       }
       console.warn("[pull-notes] insert failed:", error.message);
       return { ok: false, reason: "注釈を保存できませんでした" };
