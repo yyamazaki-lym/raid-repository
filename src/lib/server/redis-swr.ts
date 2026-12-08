@@ -25,17 +25,30 @@
  *                       間に合わなければ `timedOutReason`。取得は止めず、
  *                       `after()` の中で最後まで待って書く
  *
- * **保存先に書く (set / del / acquire) のは `after()` に渡した関数の中だけ。**
- * 描画中は読むだけにする。`after()` に渡した関数は応答の後に waitUntil の中で
- * 待たれる (RSC 要求でも) ので、#484 の前のように書き込みが凍結で落ちない。
+ * **保存先に書く (set / del / acquire) のは `after()` に渡した関数の中だけ**
+ * (例外は Server Action から呼ぶ `invalidate`。下記 RA-5)。描画中は読むだけに
+ * する。`after()` に渡した関数は応答の後に waitUntil の中で待たれる (RSC 要求
+ * でも) ので、#484 の前のように書き込みが凍結で落ちない。
  *
  * 失敗の扱い (`kind`):
  *   denied    … 非公開 (401 / 403 / HTML)。キーを消す (非公開にしたシートを
- *               出し続けない)
- *   transient … 一時的。古い値を残す
+ *               出し続けない)。`deniedTtlSeconds` を渡したときだけ、消す代わりに
+ *               「非公開だった」印 (`SwrDeniedEntry`) を短い期限で置く (下記)
+ *   transient … 一時的。古い値を残す (印も置かない)
  *   content   … 中身 (空・大きすぎる等)。古い値を残す (Data Cache の頃と同じ —
  *               失敗は書かなかった)
  * どれもプロセス内で `failTtlMs` 覚え、その間は取り直さない (連打を防ぐ)。
+ *
+ * 2026-12-08 監査 RA-4: 「非公開だった」印。プロセス内の失敗メモはインスタンスを
+ * 跨がず 30 秒で切れるので、常に denied になる取得 (ウェブに公開しただけのシートの
+ * export) は、新しいインスタンスと 30 秒ごとに描画の中で Google を往復していた。
+ * 印は値と同じく SWR で扱う — 新しい間は取りに行かずに失敗を返し、`freshMs` を
+ * 過ぎたら失敗を返しつつ取り直しを after に回す (共有し直したシートは次の取り直しで
+ * 値に置き換わる)。一時的な失敗 (transient) は印にしない。
+ *
+ * 2026-12-08 監査 RA-5: `invalidate(arg)` — 書き込みの Server Action が返る前に
+ * await して、保存先の値・プロセス内の印・失敗メモを捨てる (次の描画がその場で
+ * 取得する)。after の外から保存先に書く唯一の入口。描画中には呼ばない。
  *
  * next も Redis も import しない (保存先・after・時計は引数で受け取る)。
  * 検査 (`scripts/check-sheet-swr.mjs`) から偽物を差し込むため。
@@ -45,12 +58,22 @@
 export type SwrEntry<V> = { fetchedAt: number; value: V };
 
 /**
+ * 2026-12-08 監査 RA-4: 「非公開だった」印 (`deniedTtlSeconds` を渡したときだけ
+ * 置く)。`value` を持たないので、印を知らない読み手 (旧版) には「無い」に見える。
+ */
+export type SwrDeniedEntry = { fetchedAt: number; denied: string };
+
+/**
  * 共有の保存先。読みは呼び出し側で短く打ち切る (失敗・打ち切りは投げる)。
- * 書き (set / del / acquire) は `after()` の中からだけ呼ばれる。
+ * 書き (set / del / acquire) は `after()` の中と `invalidate` からだけ呼ばれる。
  */
 export type SwrStore = {
   get(key: string): Promise<unknown>;
-  set(key: string, entry: SwrEntry<unknown>, ttlSeconds: number): Promise<void>;
+  set(
+    key: string,
+    entry: SwrEntry<unknown> | SwrDeniedEntry,
+    ttlSeconds: number,
+  ): Promise<void>;
   del(key: string): Promise<void>;
   /** 取り直しの印を置く (SET NX EX)。置けたら true。 */
   acquire(key: string, ttlSeconds: number): Promise<boolean>;
@@ -103,6 +126,12 @@ export type SwrOptions<V> = {
   failTtlMs?: number;
   /** 取り直しの印の期限 (秒)。取得の上限より長くする。 */
   lockSeconds?: number;
+  /**
+   * 2026-12-08 監査 RA-4: denied を保存先に「非公開だった」印として置く期限 (秒)。
+   * 渡さなければ従来どおりキーを消す。印は値と同じく `freshMs` を過ぎたら
+   * 応答の後に取り直す。期限は、開かれないまま残った印の保険。
+   */
+  deniedTtlSeconds?: number;
   /** 無いときに締め切りを超えたら返す理由。 */
   timedOutReason: string;
 };
@@ -131,6 +160,11 @@ type Flight<V> = {
   mode: "miss" | "refresh";
   startedAt: number;
   done: Promise<Outcome<V>>;
+  /**
+   * 2026-12-08 監査 RA-5: 取得中に `invalidate` された。書き込みの前の DB から
+   * 作った値なので、保存先に書かない (消した直後に古い値で埋め戻さない)。
+   */
+  invalidated?: boolean;
 };
 
 const errorName = (e: unknown): string =>
@@ -142,6 +176,16 @@ function isEntry(v: unknown): v is SwrEntry<unknown> {
     v !== null &&
     typeof (v as { fetchedAt?: unknown }).fetchedAt === "number" &&
     "value" in v
+  );
+}
+
+function isDeniedEntry(v: unknown): v is SwrDeniedEntry {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof (v as { fetchedAt?: unknown }).fetchedAt === "number" &&
+    typeof (v as { denied?: unknown }).denied === "string" &&
+    !("value" in v)
   );
 }
 
@@ -202,13 +246,26 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
   async function settle(
     key: string,
     r: Outcome<V>,
-    mode: string,
-    startedAt: number,
+    flight: Flight<V>,
   ): Promise<void> {
+    const { mode, startedAt } = flight;
+    // 2026-12-08 監査 RA-5: 取得中に invalidate されたら書かない。
+    if (flight.invalidated) {
+      deps.log("info", "skipped invalidated write", key, { mode });
+      return;
+    }
     try {
       if (r.ok) {
         await deps.store.set(key, { fetchedAt: r.fetchedAt, value: r.value }, ttlSeconds);
         deps.log("info", "written", key, { mode, ms: deps.now() - startedAt });
+      } else if (r.kind === "denied" && opts.deniedTtlSeconds !== undefined) {
+        // 2026-12-08 監査 RA-4: 消す代わりに「非公開だった」印を置く。
+        await deps.store.set(
+          key,
+          { fetchedAt: deps.now(), denied: r.reason },
+          opts.deniedTtlSeconds,
+        );
+        deps.log("info", "denied stored", key, { mode });
       } else if (r.kind === "denied") {
         await deps.store.del(key);
         deps.log("info", "deleted", key, { mode });
@@ -232,7 +289,7 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
       // ⚠ 描画中に同期で登録する (await より前)。Promise ではなく関数を渡す。
       deps.after(async () => {
         try {
-          await settle(key, await done, "miss", startedAt);
+          await settle(key, await done, flight);
         } finally {
           release();
         }
@@ -271,7 +328,7 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
           }
           const r = await run(key, arg);
           resolveDone(r);
-          await settle(key, r, "refresh", startedAt);
+          await settle(key, r, flight);
         } finally {
           release();
         }
@@ -305,6 +362,16 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
       }
       return { ok: true, value: entry.value as V };
     }
+    // 2026-12-08 監査 RA-4: 「非公開だった」印は値と同じく待たずに返す (古ければ
+    // 取り直しを after に回す)。印を置かない設定 (deniedTtlSeconds なし) では
+    // 読まない — 無いのと同じに扱う。
+    if (opts.deniedTtlSeconds !== undefined && isDeniedEntry(entry)) {
+      const stale = t - entry.fetchedAt >= freshMs;
+      if (stale && memoReason(key, t) === null && !liveFlight(key, t)) {
+        scheduleRefresh(key, arg);
+      }
+      return { ok: false, reason: entry.denied };
+    }
     // 無い: 失敗を覚えていて取得中でもなければ、その失敗をすぐ返す。
     // ⚠ 合流するのは描画中に始めた取得 (miss) だけ。after に予約した取り直し
     //   (refresh) は応答の後まで終わらないので、待つと締め切りまで止まる。
@@ -335,8 +402,31 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
     }
   }
 
+  /**
+   * 2026-12-08 監査 RA-5: 値を捨てる。次の `get` は「無い」として、その場で取得する。
+   * ⚠ 書き込みの Server Action から、返る前に await して呼ぶ (描画中には呼ばない)。
+   *   取得中の印はプロセス内から外し、書かないようにする (書き込みの前の DB から
+   *   作った値で埋め戻さない)。別のインスタンスで取り直し中のものは止められない。
+   * 保存先の失敗は投げずにログだけ (書き込み自体は済んでいる。`freshMs` で追いつく)。
+   */
+  async function invalidate(arg: string): Promise<void> {
+    const key = opts.storeKey(arg);
+    const f = inflight.get(key);
+    if (f) {
+      f.invalidated = true;
+      inflight.delete(key);
+    }
+    failMemo.delete(key);
+    try {
+      await deps.store.del(key);
+    } catch (e) {
+      deps.rethrow?.(e);
+      deps.log("warn", "store invalidate failed", key, { error: errorName(e) });
+    }
+  }
+
   /** 検査用: プロセス内に残っている件数。 */
   const stats = () => ({ inflight: inflight.size, failMemo: failMemo.size });
 
-  return { get, stats };
+  return { get, invalidate, stats };
 }
