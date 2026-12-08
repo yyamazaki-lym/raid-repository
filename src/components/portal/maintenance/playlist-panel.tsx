@@ -3,6 +3,7 @@
 import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
 import { type PlaylistImportNowItem } from "@/lib/server/categories-actions";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 import type { Messages } from "@/lib/i18n/messages";
 
 /**
@@ -11,6 +12,9 @@ import type { Messages } from "@/lib/i18n/messages";
  */
 export function PlaylistPanel({ items }: { items: PlaylistImportNowItem[] }) {
   const m = useMessages();
+  // 失敗理由は Server Action の日本語。パネルに出す前に表示言語へ訳す
+  // (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
   return (
     <>
       <p className="mb-2 pr-6 text-[11px] font-medium tracking-normal text-muted-foreground">
@@ -30,7 +34,7 @@ export function PlaylistPanel({ items }: { items: PlaylistImportNowItem[] }) {
                   {it.category}/{it.playlistId}
                 </span>
                 <span className="ml-2 text-muted-foreground">
-                  {describePlaylist(it, m)}
+                  {describePlaylist(it, m, sr)}
                 </span>
               </div>
             </li>
@@ -51,9 +55,13 @@ function PlaylistIcon({ item }: { item: PlaylistImportNowItem }) {
   return <Info className="mt-0.5 h-3 w-3 shrink-0 text-zinc-400" aria-hidden />;
 }
 
-function describePlaylist(it: PlaylistImportNowItem, m: Messages): string {
+function describePlaylist(
+  it: PlaylistImportNowItem,
+  m: Messages,
+  sr: (text: string | null | undefined) => string,
+): string {
   const t = m.maintenancePanels;
-  if (!it.ok) return t.playlistError(it.reason ?? t.discordUnknownReason);
+  if (!it.ok) return t.playlistError(sr(it.reason ?? t.discordUnknownReason));
   if (it.skipped === "deadline") return t.playlistDeadline;
   let text = t.playlistResult(it.found ?? 0, it.inserted ?? 0, it.duplicates ?? 0);
   if ((it.blocked ?? 0) > 0) text += t.playlistBlocked(it.blocked ?? 0);

@@ -764,7 +764,7 @@ export function VideosList({
               )}
             >
               <Trophy className="h-2.5 w-2.5" aria-hidden />
-              {formatFirstClear(firstClearAt, "short")}
+              {formatFirstClear(firstClearAt, "short", locale)}
             </button>
           )}
           {videos.length > 1 && sortMode === "custom" && (
@@ -1390,7 +1390,8 @@ const VideoCard = memo(function VideoCard({
           合わせ、reservation を 2 行 → 1 行に縮小。 */}
       <p
         title={video.description || undefined}
-        className="line-clamp-2 min-h-[1.21875rem] px-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap"
+        // break-words: 長い URL も 2 行の中で折り返す (切れて見えなくならない。RC-10)
+        className="line-clamp-2 min-h-[1.21875rem] px-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap break-words"
       >
         {video.description || ""}
       </p>

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 import { jstDateTimeString } from "@/lib/jst-date";
 import {
   IMPORT_PART_ORDER,
@@ -37,6 +38,9 @@ type Results = Record<string, { written: number; failedBatches: number; reason?:
 export function DataImportPanel() {
   const m = useMessages();
   const t = m.dataImport;
+  // 表ごとの結果に出す失敗理由を表示言語に訳す (2026-12-08 監査 RC-5)。
+  // sr は null / undefined を "" にする。
+  const sr = useServerText();
   const router = useRouter();
   const confirm = useConfirm();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -228,7 +232,7 @@ export function DataImportPanel() {
                   {res && (
                     <span className={res.failedBatches > 0 ? "text-rose-300" : "text-emerald-300"}>
                       {res.failedBatches > 0
-                        ? t.resultFailed(res.written, res.failedBatches, res.reason ?? "")
+                        ? t.resultFailed(res.written, res.failedBatches, sr(res.reason))
                         : t.resultOk(res.written)}
                     </span>
                   )}

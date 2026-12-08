@@ -29,6 +29,7 @@ import {
 } from "@/lib/server/categories-actions";
 import { getFflogsUsername } from "@/lib/schedule-url-store";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 import { jstDateTimeString } from "@/lib/jst-date";
 import { CollapsibleSection } from "./collapsible-section";
 import { ReportDiscovery } from "./report-discovery";
@@ -118,6 +119,8 @@ export function FflogsSyncSection({
 }) {
   const router = useRouter();
   const m = useMessages();
+  // 結果の枠に出す失敗理由を表示言語に訳す (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
   const confirm = useConfirm();
   const [fflogsUsername, setFflogsUsernameState] = useState("");
   const [savingUsername, startSaveUsername] = useTransition();
@@ -687,7 +690,7 @@ export function FflogsSyncSection({
                   type="button"
                   onClick={() => setLogsResult(null)}
                   aria-label={m.fflogsSync.closeResultAria}
-                  className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                  className="tap-target absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
                 >
                   <X className="h-3 w-3" aria-hidden />
                 </button>
@@ -944,7 +947,7 @@ export function FflogsSyncSection({
                 ) : (
                   <p className="text-rose-300">
                     {m.fflogsSync.errorPrefix(
-                      logsResult.reason ?? m.fflogsSync.unknownReason,
+                      sr(logsResult.reason ?? m.fflogsSync.unknownReason),
                     )}
                   </p>
                 )}

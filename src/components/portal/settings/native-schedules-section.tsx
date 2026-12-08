@@ -22,6 +22,7 @@ import {
 } from "@/lib/server/native-schedules-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { isSubmitEnter } from "@/lib/enter-key";
 
 /**
  * 自前スケジュール (native) の一覧と切替 (2026-09-18 段階 1)。
@@ -104,15 +105,21 @@ export function NativeSchedulesSection({
   };
 
   const onCommitRename = (row: NativeScheduleRow) => {
+    if (pending) return;
     const name = editingName.trim();
-    setEditingId(null);
-    if (!name || name === row.name) return;
+    if (!name || name === row.name) {
+      setEditingId(null);
+      return;
+    }
     startTransition(async () => {
       const r = await renameNativeScheduleAction(row.id, name);
       if (!r.ok) {
+        // 2026-12-08 監査 RC-9: 失敗したら編集欄を開いたまま入力を残す
+        // (以前は保存前に閉じていて、打ち直しになっていた)。
         toast.error(r.reason);
         return;
       }
+      setEditingId(null);
       onChanged();
       toast.success(m.nativeSchedules.toastRenamed);
       router.refresh();
@@ -197,7 +204,8 @@ export function NativeSchedulesSection({
                       value={editingName}
                       onChange={(e) => setEditingName(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") onCommitRename(row);
+                        // 変換確定の Enter では保存しない (RC-7 と同じ判定)
+                        if (isSubmitEnter(e)) onCommitRename(row);
                         if (e.key === "Escape") setEditingId(null);
                       }}
                       className="h-7 min-w-0 text-[12px]"
@@ -210,6 +218,7 @@ export function NativeSchedulesSection({
                       size="icon"
                       variant="ghost"
                       className="tap-target relative h-7 w-7 shrink-0"
+                      disabled={pending}
                       onClick={() => onCommitRename(row)}
                       title={m.nativeSchedules.renameSave}
                       aria-label={m.nativeSchedules.renameSave}
@@ -304,7 +313,7 @@ export function NativeSchedulesSection({
                 if (fieldError) setFieldError(null);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (isSubmitEnter(e)) {
                   e.preventDefault();
                   onAdd();
                 }

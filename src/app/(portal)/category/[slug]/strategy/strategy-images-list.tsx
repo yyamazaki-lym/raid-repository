@@ -353,7 +353,8 @@ function SortableImageCard({
             <LinkCardMenu link={link} onEdit={onEdit} />
           </div>
           {link.description && (
-            <p className="px-3 pb-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">
+            // break-words: メモに貼った長い URL でカードが横に伸びないように (RC-10)
+            <p className="px-3 pb-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap break-words">
               {link.description}
             </p>
           )}
@@ -562,7 +563,8 @@ function ImageLightbox({
               <p className="font-display text-sm">{link.title}</p>
             )}
             {link?.description && (
-              <p className="text-xs text-white/70 whitespace-pre-wrap">
+              // break-words: 拡大表示の説明も長い URL で横にはみ出さないように (RC-10)
+              <p className="text-xs text-white/70 whitespace-pre-wrap break-words">
                 {link.description}
               </p>
             )}

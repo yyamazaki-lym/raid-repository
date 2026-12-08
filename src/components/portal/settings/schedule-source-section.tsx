@@ -36,7 +36,8 @@ import {
 } from "@/lib/server/categories-actions";
 import { httpUrlError } from "@/lib/url-validation";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
+import { isSubmitEnter } from "@/lib/enter-key";
 
 /**
  * 同期式 (character-sheets / デイコード) スケジュールの登録と切替。
@@ -49,7 +50,8 @@ import { useMessages } from "@/lib/i18n/client";
  * - 名前は登録時に元ページの `<h1 id="title">` から自動取得し、取れない
  *   ときは URL の key を出す。鉛筆ボタンで手入力に上書きできる
  * - 保存はこの節の中で完結する即時保存 (mode 節と同じ)。親ダイアログの
- *   「保存」ボタンは Discord チャンネル ID 専用になった
+ *   「保存」ボタンは Discord チャンネル ID 専用になり、2026-12-08 (RC-8) に
+ *   それも PastSessionsSection の中へ移してフッターは「閉じる」だけになった
  *
  * 切替が `schedule_url` の差し替えで済むのが設計の要で、TOP 描画・cron・
  * snapshot・Discord 通知は全てこのキーを読むため追加改修が要らない。
@@ -63,6 +65,8 @@ export function ScheduleSourceSection({
 }) {
   const sr = useServerText();
   const m = useMessages();
+  // URL の形式エラーを表示言語で出す (2026-12-08 監査 RC-6。省くと "ja" 固定)。
+  const locale = useLocale();
   const router = useRouter();
   const confirm = useConfirm();
   const [pending, startTransition] = useTransition();
@@ -123,7 +127,7 @@ export function ScheduleSourceSection({
 
   const onAdd = () => {
     const url = newUrl.trim();
-    const err = httpUrlError(url);
+    const err = httpUrlError(url, locale);
     if (!url || err) {
       setFieldError(err ?? m.scheduleSource.urlRequired);
       return;
@@ -233,10 +237,15 @@ export function ScheduleSourceSection({
   };
 
   const onCommitRename = (entry: RegisteredSchedule) => {
+    if (pending) return;
     const name = editingName.trim();
-    setEditingId(null);
-    if ((entry.name ?? "") === name) return;
+    if ((entry.name ?? "") === name) {
+      setEditingId(null);
+      return;
+    }
     startTransition(async () => {
+      // 2026-12-08 監査 RC-9: 編集欄は保存できてから閉じる。先に閉じると、
+      // 失敗したとき入力した名前が消えて打ち直しになっていた。
       if (
         !(await persist(
           entries.map((s) =>
@@ -245,6 +254,7 @@ export function ScheduleSourceSection({
         ))
       )
         return;
+      setEditingId(null);
       toast.success(m.scheduleSource.toastRenamed);
     });
   };
@@ -323,7 +333,8 @@ export function ScheduleSourceSection({
                           value={editingName}
                           onChange={(e) => setEditingName(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") onCommitRename(entry);
+                            // 変換確定の Enter では保存しない (RC-7 と同じ判定)
+                            if (isSubmitEnter(e)) onCommitRename(entry);
                             if (e.key === "Escape") setEditingId(null);
                           }}
                           className="h-7 text-[12px]"
@@ -336,6 +347,7 @@ export function ScheduleSourceSection({
                           size="icon"
                           variant="ghost"
                           className="tap-target relative h-7 w-7 shrink-0"
+                          disabled={pending}
                           onClick={() => onCommitRename(entry)}
                           title={m.scheduleSource.renameSave}
                           aria-label={m.scheduleSource.renameSave}
@@ -441,9 +453,9 @@ export function ScheduleSourceSection({
                   setNewUrl(e.target.value);
                   if (fieldError) setFieldError(null);
                 }}
-                onBlur={() => setFieldError(httpUrlError(newUrl))}
+                onBlur={() => setFieldError(httpUrlError(newUrl, locale))}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (isSubmitEnter(e)) {
                     e.preventDefault();
                     onAdd();
                   }

@@ -139,10 +139,10 @@ export function CommentPopover({
 
   // 更新検知時 → amber 系で枠 / glow / 右上ドット表示。確認 (popover 開
   // 操作) で desaturate された通常 cyan 表示に戻る。`relative` を付ける
-  // のはドットの absolute 位置決め用。
+  // のはドットの absolute 位置決め用 (tap-target の当たり判定の拡大にも使う)。
   const triggerClass = updated
-    ? "relative inline-flex h-5 w-5 items-center justify-center rounded-sm border border-amber-300/70 bg-amber-300/15 text-amber-200 transition-colors hover:bg-amber-300/25 shadow-[0_0_8px_-2px_rgba(252,211,77,0.7)]"
-    : "relative inline-flex h-5 w-5 items-center justify-center rounded-sm border border-[var(--neon-cyan)]/40 bg-[var(--neon-cyan)]/8 text-[var(--neon-cyan)] transition-colors hover:bg-[var(--neon-cyan)]/15";
+    ? "tap-target relative inline-flex h-5 w-5 items-center justify-center rounded-sm border border-amber-300/70 bg-amber-300/15 text-amber-200 transition-colors hover:bg-amber-300/25 shadow-[0_0_8px_-2px_rgba(252,211,77,0.7)]"
+    : "tap-target relative inline-flex h-5 w-5 items-center justify-center rounded-sm border border-[var(--neon-cyan)]/40 bg-[var(--neon-cyan)]/8 text-[var(--neon-cyan)] transition-colors hover:bg-[var(--neon-cyan)]/15";
 
   // TODO #72 案 J: open=false の時に <PopoverContent> を React tree から
   // 完全に除外する controlled unmount。観察 (demo 環境 rapid 連続 hover

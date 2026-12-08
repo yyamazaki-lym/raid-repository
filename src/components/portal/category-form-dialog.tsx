@@ -67,6 +67,7 @@ import {
   type ProgressModel,
 } from "@/lib/content-model";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,40}[a-z0-9]?$/;
 
@@ -145,6 +146,8 @@ export function CategoryFormDialog({
 }: Props) {
   const router = useRouter();
   const m = useMessages();
+  // ダイアログの中に出す保存失敗の理由を表示言語に訳す (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
   const isEdit = !!category;
   const isControlled = controlledOpen !== undefined;
   const [internalOpen, setInternalOpen] = useState(false);
@@ -218,8 +221,15 @@ export function CategoryFormDialog({
     if (r.ok) setBlocklist(r.items);
     else toast.error(m.categoryForm.blocklistFetchFailed(r.reason));
   };
+  // 2026-12-08 監査 RC-11: 解除の処理中は押せなくする (2 度押しで同じ行に
+  // 2 回 Server Action が飛んでいた)。処理中の行にはスピナーを出す。
+  const [removingBlockId, setRemovingBlockId] = useState<string | null>(null);
   const onRemoveBlocklist = async (id: string) => {
-    const r = await removeDiscordLinkBlocklist(id);
+    if (removingBlockId) return;
+    setRemovingBlockId(id);
+    const r = await removeDiscordLinkBlocklist(id).finally(() =>
+      setRemovingBlockId(null),
+    );
     if (!r.ok) {
       toast.error(m.categoryForm.unblockFailed(r.reason));
       return;
@@ -617,7 +627,7 @@ export function CategoryFormDialog({
       setError(
         result.reason.includes("duplicate")
           ? m.categoryForm.slugDuplicate
-          : m.crud.saveFailed(result.reason),
+          : m.crud.saveFailed(sr(result.reason)),
       );
       return;
     }
@@ -1154,9 +1164,14 @@ export function CategoryFormDialog({
                       </span>
                       <button
                         type="button"
-                        onClick={() => onRemoveBlocklist(b.id)}
-                        className="shrink-0 rounded-md border border-border/50 px-2 py-0.5 text-[11px] tracking-normal text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+                        onClick={() => void onRemoveBlocklist(b.id)}
+                        disabled={removingBlockId !== null}
+                        aria-busy={removingBlockId === b.id}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/50 px-2 py-0.5 text-[11px] tracking-normal text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground disabled:opacity-50"
                       >
+                        {removingBlockId === b.id && (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                        )}
                         {m.categoryForm.unblock}
                       </button>
                     </li>

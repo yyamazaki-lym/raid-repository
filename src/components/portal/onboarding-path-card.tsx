@@ -128,7 +128,10 @@ export function OnboardingPathCard({
             .map((s, i) => {
               const isNext = progress.next === s.id;
               return (
-                <li key={s.id} className="flex items-center gap-2">
+                // overflow-hidden: 行は 22px 間隔なので、チェックの tap-target
+                // (40px) が上下の行のチェックに重なって別の手順を切り替えないよう、
+                // 広げた当たり判定を行の中で切る (2026-12-08 監査 RC-3)。
+                <li key={s.id} className="flex items-center gap-2 overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggle(s.id, !s.done)}
@@ -139,7 +142,7 @@ export function OnboardingPathCard({
                       s.done,
                     )}
                     className={
-                      "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border transition-colors " +
+                      "tap-target relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border transition-colors " +
                       (s.done
                         ? "border-emerald-400/60 bg-emerald-400/20 text-emerald-200"
                         : "border-border/50 text-transparent hover:border-emerald-400/50")

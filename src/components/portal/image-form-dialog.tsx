@@ -37,6 +37,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { classifyGphotoInput } from "@/lib/google-photos-classify";
 import type { CategoryLink } from "@/lib/supabase/types";
+import { isSubmitEnter } from "@/lib/enter-key";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
 
@@ -294,7 +295,19 @@ export function ImageFormDialog({
           </div>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4 p-5">
+        <div
+          className="flex flex-col gap-4 p-5"
+          onKeyDown={(e) => {
+            // 2026-12-08 監査 RC-7: 1 行の入力欄 (URL / タイトル) の Enter で
+            // 保存する。メモの Textarea は改行に使うので対象外。保存ボタンと
+            // 同じく保存中・アップロード中は送らない。
+            if (!(e.target instanceof HTMLInputElement) || !isSubmitEnter(e)) {
+              return;
+            }
+            e.preventDefault();
+            if (!busy && !uploading) void onSubmit();
+          }}
+        >
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="image-url" className="text-xs text-foreground/80">
               {m.imageForm.urlLabel}

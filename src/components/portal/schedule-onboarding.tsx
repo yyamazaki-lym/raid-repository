@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { setScheduleUrlAction } from "@/lib/server/categories-actions";
 import { httpUrlError } from "@/lib/url-validation";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 
 /**
  * Onboarding card shown on the schedule page when no source URL is configured.
@@ -21,6 +21,8 @@ import { useMessages } from "@/lib/i18n/client";
 export function ScheduleOnboarding() {
   const sr = useServerText();
   const m = useMessages();
+  // URL の形式エラーを表示言語で出す (2026-12-08 監査 RC-6。省くと "ja" 固定)。
+  const locale = useLocale();
   const router = useRouter();
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,7 +33,7 @@ export function ScheduleOnboarding() {
 
   const onSave = async () => {
     setError(null);
-    const err = httpUrlError(url);
+    const err = httpUrlError(url, locale);
     if (err) {
       setFieldError(err);
       setError(err);
@@ -83,7 +85,7 @@ export function ScheduleOnboarding() {
               setUrl(e.target.value);
               if (fieldError) setFieldError(null);
             }}
-            onBlur={() => setFieldError(httpUrlError(url))}
+            onBlur={() => setFieldError(httpUrlError(url, locale))}
             aria-invalid={fieldError ? true : undefined}
             aria-describedby={
               (fieldError ? "onboard-url-error " : "") + "onboard-url-help"

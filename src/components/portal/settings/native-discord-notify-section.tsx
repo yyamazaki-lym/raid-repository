@@ -17,6 +17,7 @@ import {
 } from "@/lib/server/native-schedule-actions";
 import { NATIVE_DISCORD_DEFAULT_TEMPLATE } from "@/lib/schedule/native-discord-template";
 import { useMessages } from "@/lib/i18n/client";
+import { isSubmitEnter } from "@/lib/enter-key";
 import {
   CollapsibleSection,
   SectionBadge,
@@ -274,6 +275,12 @@ export function NativeDiscordNotifySection({
             type="text"
             value={channelDraft}
             onChange={(e) => setChannelDraft(e.target.value)}
+            // 2026-12-08 監査 RC-7: 隣の「保存」と同じ条件で Enter から保存する
+            onKeyDown={(e) => {
+              if (!isSubmitEnter(e)) return;
+              e.preventDefault();
+              if (canEdit && loaded && !pending && channelDirty) onSaveChannel();
+            }}
             disabled={!canEdit || !loaded || pending}
             placeholder="123456789012345678"
             className="h-7 text-xs font-mono"
@@ -307,6 +314,12 @@ export function NativeDiscordNotifySection({
             type="text"
             value={roleDraft}
             onChange={(e) => setRoleDraft(e.target.value)}
+            // 2026-12-08 監査 RC-7: 隣の「保存」と同じ条件で Enter から保存する
+            onKeyDown={(e) => {
+              if (!isSubmitEnter(e)) return;
+              e.preventDefault();
+              if (canEdit && loaded && !pending && roleDirty) onSaveRole();
+            }}
             disabled={!canEdit || !loaded || pending}
             placeholder={m.nativeDiscordNotify.rolePlaceholder}
             className="h-7 text-xs font-mono"

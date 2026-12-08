@@ -517,7 +517,8 @@ function SortableStrategyCard({
             <LinkCardMenu link={link} onEdit={onEdit} />
           </div>
           {link.description && (
-            <p className="px-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">
+            // break-words: メモに貼った長い URL でカードが横に伸びないように (RC-10)
+            <p className="px-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap break-words">
               {link.description}
             </p>
           )}

@@ -10,6 +10,7 @@ import {
   Camera,
   EyeOff,
   RotateCcw,
+  Save,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,10 +24,14 @@ import {
   importPastScheduleFromDiscord,
   listExcludedPastSessions,
   restoreExcludedPastSession,
+  setDiscordScheduleChannelIdAction,
   snapshotScheduleNow,
   type ScheduleSnapshotResult,
 } from "@/lib/server/categories-actions";
+import { getDiscordScheduleChannelId } from "@/lib/schedule-url-store";
+import { isSubmitEnter } from "@/lib/enter-key";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 import { CollapsibleSection } from "./collapsible-section";
 
 // Inline copy of the Server Action result type — we can't re-export the
@@ -50,22 +55,23 @@ type ScheduleHistoryImportResult = {
  * Discord 通知チャンネル ID + 過去日程の取り込み / スナップショット /
  * 件数確認 / 個別削除を担当。
  *
- * channelId は親 (settings-dialog) が保持 — フッターの「保存」ボタンが
- * URL と一緒に保存するため。本コンポーネントは import / snapshot / count
- * 系の state を自前で持ち、open 時に importResult をリセットする。
+ * 2026-12-08 監査 RC-8: チャンネル ID の保存をこの節の「保存」ボタンに移した。
+ * 以前は親ダイアログのフッターの「保存」が保存していたが、フッターの
+ * 保存・キャンセルがダイアログ全体に効くように見えて (実際はこの 1 欄だけ、
+ * キャンセルは何も戻さない)、他の節の「節ごとの保存」とも揃っていなかった。
+ * 取り込みは保存済みのチャンネルを読むので、保存済みの値で押せるかを決める。
  */
-export function PastSessionsSection({
-  open,
-  channelId,
-  onChannelIdChange,
-}: {
-  open: boolean;
-  channelId: string;
-  onChannelIdChange: (value: string) => void;
-}) {
+export function PastSessionsSection({ open }: { open: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
   const m = useMessages();
+  // 画面の中に出す失敗理由 (結果の枠) を表示言語に訳す (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
+  // 保存済みのチャンネル ID と、入力中の値。
+  const [savedChannelId, setSavedChannelId] = useState("");
+  const [channelDraft, setChannelDraft] = useState("");
+  const [savingChannel, startSaveChannel] = useTransition();
+  const channelDirty = channelDraft.trim() !== savedChannelId;
   const [importing, startImport] = useTransition();
   const [importResult, setImportResult] =
     useState<ScheduleHistoryImportResult | null>(null);
@@ -106,6 +112,36 @@ export function PastSessionsSection({
     if (!open) return;
     setImportResult(null);
   }, [open]);
+
+  // 開いたときに保存済みのチャンネル ID を読む (入力欄の初期値にもする)。
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void getDiscordScheduleChannelId().then((current) => {
+      if (cancelled) return;
+      setSavedChannelId(current ?? "");
+      setChannelDraft(current ?? "");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const onSaveChannel = () => {
+    if (savingChannel || !channelDirty) return;
+    const value = channelDraft.trim();
+    startSaveChannel(async () => {
+      const r = await setDiscordScheduleChannelIdAction(value);
+      if (!r.ok) {
+        toast.error(m.settingsDialog.toastChannelError(r.reason));
+        return;
+      }
+      setSavedChannelId(value);
+      setChannelDraft(value);
+      toast.success(m.settingsDialog.toastSaved);
+      router.refresh();
+    });
+  };
 
   const onImport = () => {
     setImportResult(null);
@@ -257,16 +293,39 @@ export function PastSessionsSection({
         >
           {m.pastSessions.channelLabel}
         </Label>
-        <Input
-          id="discord-schedule-channel"
-          inputMode="numeric"
-          value={channelId}
-          onChange={(e) => onChannelIdChange(e.target.value)}
-          placeholder={m.pastSessions.channelPlaceholder}
-          className="font-mono text-[12px]"
-          spellCheck={false}
-          autoComplete="off"
-        />
+        {/* 他の節 (Discord 通知のチャンネル ID など) と同じ「入力 + 節の保存」。 */}
+        <div className="flex items-center gap-1.5">
+          <Input
+            id="discord-schedule-channel"
+            inputMode="numeric"
+            value={channelDraft}
+            onChange={(e) => setChannelDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (!isSubmitEnter(e)) return;
+              e.preventDefault();
+              onSaveChannel();
+            }}
+            placeholder={m.pastSessions.channelPlaceholder}
+            className="min-w-0 font-mono text-[12px]"
+            spellCheck={false}
+            autoComplete="off"
+            disabled={savingChannel}
+          />
+          <Button
+            type="button"
+            size="sm"
+            onClick={onSaveChannel}
+            disabled={savingChannel || !channelDirty}
+            className="shrink-0 gap-1.5 text-[11px] tracking-normal"
+          >
+            {savingChannel ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Save className="h-3.5 w-3.5" aria-hidden />
+            )}
+            {savingChannel ? m.common.saving : m.common.save}
+          </Button>
+        </div>
         <p className="text-muted-foreground text-[11px] leading-relaxed">
           {m.pastSessions.channelHelpBefore}
           <strong>{m.pastSessions.channelHelpStrong}</strong>
@@ -284,10 +343,10 @@ export function PastSessionsSection({
             variant="outline"
             size="sm"
             onClick={onImport}
-            disabled={importing || !channelId.trim()}
+            disabled={importing || !savedChannelId}
             className="gap-1.5 text-[11px] tracking-normal"
             title={
-              !channelId.trim()
+              !savedChannelId
                 ? m.pastSessions.importTitleNeedChannel
                 : m.pastSessions.importTitle
             }
@@ -359,7 +418,7 @@ export function PastSessionsSection({
               type="button"
               onClick={() => setImportResult(null)}
               aria-label={m.pastSessions.closeImportResultAria}
-              className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+              className="tap-target absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
             >
               <X className="h-3 w-3" aria-hidden />
             </button>
@@ -383,7 +442,7 @@ export function PastSessionsSection({
             ) : (
               <p className="text-rose-300">
                 {m.pastSessions.errorPrefix(
-                  importResult.reason ?? m.pastSessions.unknownReason,
+                  sr(importResult.reason ?? m.pastSessions.unknownReason),
                 )}
               </p>
             )}
@@ -397,7 +456,7 @@ export function PastSessionsSection({
             type="button"
             onClick={() => setSnapshotResult(null)}
             aria-label={m.pastSessions.closeSnapshotResultAria}
-            className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+            className="tap-target absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
           >
             <X className="h-3 w-3" aria-hidden />
           </button>
@@ -423,7 +482,7 @@ export function PastSessionsSection({
           ) : (
             <p className="text-rose-300">
               {m.pastSessions.errorPrefix(
-                snapshotResult.reason ?? m.pastSessions.unknownReason,
+                sr(snapshotResult.reason ?? m.pastSessions.unknownReason),
               )}
             </p>
           )}
@@ -435,7 +494,7 @@ export function PastSessionsSection({
             type="button"
             onClick={() => setExcludedInfo(null)}
             aria-label={m.pastSessions.closeExcludedAria}
-            className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+            className="tap-target absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
           >
             <X className="h-3 w-3" aria-hidden />
           </button>
@@ -449,9 +508,12 @@ export function PastSessionsSection({
               {excludedInfo.rows.length > 0 && (
                 <ul className="font-mono text-[12px] text-muted-foreground">
                   {excludedInfo.rows.map((row) => (
+                    // 行は 24px 間隔で並ぶので、tap-target の 40px が隣の行の
+                    // ボタンに重なって別の日付を押さないよう、行ごとに
+                    // overflow-hidden で切る (当たり判定は行の高さ × 右へ広がる)。
                     <li
                       key={row.rawDate}
-                      className="flex items-center gap-1.5 break-words py-0.5"
+                      className="flex items-center gap-1.5 overflow-hidden break-words py-1"
                     >
                       <button
                         type="button"
@@ -459,7 +521,7 @@ export function PastSessionsSection({
                         disabled={restoring}
                         aria-label={m.pastSessions.restoreAria(row.rawDate)}
                         title={m.pastSessions.restoreTitle}
-                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[var(--neon-cyan)]/20 hover:text-[var(--neon-cyan)] disabled:opacity-40"
+                        className="tap-target relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[var(--neon-cyan)]/20 hover:text-[var(--neon-cyan)] disabled:opacity-40"
                       >
                         <RotateCcw className="h-3 w-3" aria-hidden />
                       </button>
@@ -478,7 +540,7 @@ export function PastSessionsSection({
           ) : (
             <p className="text-rose-300">
               {m.pastSessions.errorPrefix(
-                excludedInfo.reason ?? m.pastSessions.unknownReason,
+                sr(excludedInfo.reason ?? m.pastSessions.unknownReason),
               )}
             </p>
           )}
@@ -490,7 +552,7 @@ export function PastSessionsSection({
             type="button"
             onClick={() => setStoredInfo(null)}
             aria-label={m.pastSessions.closeCountAria}
-            className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+            className="tap-target absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
           >
             <X className="h-3 w-3" aria-hidden />
           </button>
@@ -505,9 +567,10 @@ export function PastSessionsSection({
                     {m.pastSessions.recentRows(storedInfo.recentRows.length)}
                   </li>
                   {storedInfo.recentRows.map((row, i) => (
+                    // 除外中の一覧と同じく、拡大した当たり判定を行の中に収める。
                     <li
                       key={i}
-                      className="flex items-center gap-1.5 break-words py-0.5"
+                      className="flex items-center gap-1.5 overflow-hidden break-words py-1"
                     >
                       <button
                         type="button"
@@ -515,7 +578,7 @@ export function PastSessionsSection({
                         disabled={deletingRow}
                         aria-label={m.pastSessions.deleteRowAria(row.rawDate)}
                         title={m.pastSessions.deleteRowTitle}
-                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-40"
+                        className="tap-target relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-40"
                       >
                         <X className="h-3 w-3" aria-hidden />
                       </button>
@@ -539,7 +602,7 @@ export function PastSessionsSection({
           ) : (
             <p className="text-rose-300">
               {m.pastSessions.errorPrefix(
-                storedInfo.reason ?? m.pastSessions.unknownReason,
+                sr(storedInfo.reason ?? m.pastSessions.unknownReason),
               )}
             </p>
           )}

@@ -192,6 +192,54 @@ check(
       : ""),
 );
 
+// 2026-12-08 監査 RC-6: 上の「locale 引数を取る関数の中は対応済み」は、
+// **呼ぶ側が locale を渡している**ことが前提。`httpUrlError(url)` のように
+// 既定値 ("ja") のある locale を省いて呼ぶと、英語表示でも日本語が出るのに
+// ここでは検出できなかった。表示言語を知っているクライアント部品
+// ("use client" のファイル) で、既定値つきの locale 引数を省いた呼び出しを
+// 落とす。server 側は日本語の理由を返し、表示側で sr(...) が訳す設計なので対象外。
+{
+  const defaulted = new Map(); // 関数名 → { idx: locale 引数の位置, file }
+  const sources = files.map((file) => {
+    const src = readFileSync(file, "utf8");
+    return { file, src, sf: ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX) };
+  });
+  for (const { file, sf } of sources) {
+    const visit = (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name) {
+        n.parameters.forEach((p, idx) => {
+          if (ts.isIdentifier(p.name) && /^locale$/i.test(p.name.text) && p.initializer) {
+            defaulted.set(n.name.text, { idx, file });
+          }
+        });
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  const omitted = [];
+  for (const { file, src, sf } of sources) {
+    if (!/^["']use client["']/.test(src.trimStart())) continue;
+    const visit = (n) => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+        const d = defaulted.get(n.expression.text);
+        if (d && n.arguments.length <= d.idx && !n.arguments.some((a) => ts.isSpreadElement(a))) {
+          const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf));
+          omitted.push(`${file}:${line + 1} ${n.expression.text}(…) — locale を省略 (既定値 "ja")`);
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  check(
+    `既定値つき locale を省いて呼ぶクライアント部品が無い (対象の関数 ${defaulted.size} 個、httpUrlError を含む: ${defaulted.has("httpUrlError")})`,
+    omitted.length === 0 && defaulted.has("httpUrlError"),
+    omitted.join("\n       ") +
+      (omitted.length ? "\n       → useLocale() の値を最後の引数に渡す。" : ""),
+  );
+}
+
 const total = [...found.values()].reduce((a, l) => a + l.length, 0);
 console.log(
   `\n  分類済み: ${total} 件 / ${found.size} ファイル` +

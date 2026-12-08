@@ -13,6 +13,7 @@ import { type RecruitmentTemplate } from "@/lib/recruitment-templates-client";
 import { cn } from "@/lib/utils";
 import type { CategoryOption } from "./recruitment-templates-popover-body";
 import { useMessages } from "@/lib/i18n/client";
+import { isSubmitEnter } from "@/lib/enter-key";
 import {
   fillRecruitmentTemplate,
   needsManualInput,
@@ -261,7 +262,8 @@ export function RecruitmentTopCopyButton({
                     setManual((cur) => ({ ...cur, [name]: e.target.value }))
                   }
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    // 変換確定の Enter ではコピーしない (2026-12-08 監査 RC-7)
+                    if (isSubmitEnter(e)) {
                       e.preventDefault();
                       void copyWithManual();
                     }
@@ -275,7 +277,8 @@ export function RecruitmentTopCopyButton({
               <span className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
                 {m.recruitment.fillPreview}
               </span>
-              <p className="max-h-40 overflow-y-auto rounded-sm border border-border/40 bg-secondary/20 px-2 py-1.5 text-[11px] leading-relaxed whitespace-pre-wrap">
+              {/* break-words: 本文に貼った長い URL で枠が横に伸びないように (RC-10) */}
+              <p className="max-h-40 overflow-y-auto rounded-sm border border-border/40 bg-secondary/20 px-2 py-1.5 text-[11px] leading-relaxed whitespace-pre-wrap break-words">
                 {fillRecruitmentTemplate(top.body, { ...autoValues, ...manual })}
               </p>
             </div>

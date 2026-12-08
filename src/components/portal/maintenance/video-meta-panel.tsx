@@ -3,6 +3,7 @@
 import { type DurationBackfillResult } from "@/lib/server/categories-actions";
 import { type PostedAtBackfillResult } from "./types";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 
 /**
  * 1.9.16: durations + postedAt の旧 2 ボタンを統合した結果パネル。
@@ -17,6 +18,9 @@ export function VideoMetaPanel({
   postedAt: PostedAtBackfillResult;
 }) {
   const t = useMessages().maintenancePanels;
+  // チャンネルごとの失敗理由 (Server Action の日本語) を表示言語に訳す
+  // (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
   return (
     <>
       <p className="mb-2 pr-6 text-[11px] font-medium tracking-normal text-muted-foreground">
@@ -96,7 +100,7 @@ export function VideoMetaPanel({
                     ({c.scanned} msgs)
                   </span>
                   {c.reason && (
-                    <span className="text-rose-300">{c.reason}</span>
+                    <span className="text-rose-300">{sr(c.reason)}</span>
                   )}
                 </li>
               ))}
