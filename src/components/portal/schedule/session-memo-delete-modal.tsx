@@ -11,6 +11,9 @@ import { useMessages } from "@/lib/i18n/client";
  * the panel itself so the parent popover's outside-click handler
  * doesn't close the popover behind the modal.
  *
+ * 親の日付メモ popover も、この確認を出している間は `locked` で外側
+ * クリック / Escape を無視する (2026-12-08 監査 RC-4。二重の保護)。
+ *
  * (session-memo-popover.tsx から分離、C-5)
  */
 export function DeleteConfirmModal({
@@ -37,9 +40,16 @@ export function DeleteConfirmModal({
     return () => prevActive?.focus?.();
   }, []);
 
+  // 2026-12-08 監査 RC-4: Escape は「この確認だけ」を閉じる。旧実装は document
+  // で聞いて伝播を止めておらず、同じ document で Escape を聞く親の日付メモ
+  // popover (use-dismissable-popup) まで閉じていた (375px の実測で再現)。
+  // 同じ document に付いた listener 同士は stopPropagation では止まらないので、
+  // window の capture 段で先に受けて document へ届かせない。親側も確認中は
+  // lock する (session-memo-popover.tsx の `locked`) ので二重の保護。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.stopPropagation();
         onCancel();
         return;
       }
@@ -65,8 +75,9 @@ export function DeleteConfirmModal({
         first.focus();
       }
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", onKey, { capture: true });
   }, [onCancel]);
 
   // Truncate the memo body for the prompt — long memos shouldn't blow

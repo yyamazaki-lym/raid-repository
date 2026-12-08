@@ -1052,6 +1052,9 @@ function SessionRow({
             ref={popoverRef}
             viewerId={currentDiscordId}
             viewerIsAdmin={isAdmin}
+            // 2026-12-08 監査 RC-1: FFLogs URL 欄は sync だけ (native は
+            // 下の NativeFflogsLinkPopover が受け持つ)。
+            mode={mode}
             rawDate={session.rawDate}
             displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
             memos={memos}

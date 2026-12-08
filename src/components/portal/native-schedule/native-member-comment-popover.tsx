@@ -84,13 +84,25 @@ export function NativeMemberCommentPopover({
   // 入力中 (textarea focus 中) は hover の自動 close を抑止する。
   const [isFocused, setIsFocused] = useState(false);
 
-  // open=true 化時に props で local state を再初期化。
-  useEffect(() => {
+  // 2026-12-08 監査 RC-4: 旧実装は開くたびに draft を保存済みの値へ戻して
+  // いたので、書きかけで外側をタップ (= 閉じる) すると下書きが消えていた。
+  // 下書きは閉じても残し、戻すのは次の 2 つだけにする (どちらも描画中の
+  // 「前回値との比較」で行う。effect で setState すると 1 フレーム古い値が出る):
+  //   - 保存済みの値が変わったとき (保存 → router.refresh 後など)
+  //   - 開いたときに下書きが空のとき (クリアだけして閉じた = 失う入力が無い)
+  const [prevComment, setPrevComment] = useState(currentComment);
+  if (currentComment !== prevComment) {
+    setPrevComment(currentComment);
+    setDraft(currentComment ?? "");
+  }
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
     if (open) {
-      setDraft(currentComment ?? "");
       setError(null);
+      if (draft.trim() === "") setDraft(currentComment ?? "");
     }
-  }, [open, currentComment]);
+  }
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -157,9 +169,10 @@ export function NativeMemberCommentPopover({
 
   // 同期式の CommentPopover と同じ trigger デザイン (cyan / 5×5 / MessageSquareText icon)。
   // 本人 cell でコメントなしのときだけ「outline-only」風に薄く出して「追加できる」hint。
+  // 2026-12-08 監査: 見た目は 20px のまま、tap-target でタッチ端末の当たり判定を 40px に。
   const triggerClass = hasComment
-    ? "inline-flex h-5 w-5 items-center justify-center rounded-sm border border-[var(--neon-cyan)]/40 bg-[var(--neon-cyan)]/8 text-[var(--neon-cyan)] transition-all hover:bg-[var(--neon-cyan)]/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--neon-cyan)]/60 active:scale-95"
-    : "inline-flex h-5 w-5 items-center justify-center rounded-sm border border-border/40 bg-transparent text-muted-foreground/50 transition-all hover:bg-secondary/40 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--neon-cyan)]/60 active:scale-95";
+    ? "inline-flex tap-target relative h-5 w-5 items-center justify-center rounded-sm border border-[var(--neon-cyan)]/40 bg-[var(--neon-cyan)]/8 text-[var(--neon-cyan)] transition-all hover:bg-[var(--neon-cyan)]/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--neon-cyan)]/60 active:scale-95"
+    : "inline-flex tap-target relative h-5 w-5 items-center justify-center rounded-sm border border-border/40 bg-transparent text-muted-foreground/50 transition-all hover:bg-secondary/40 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--neon-cyan)]/60 active:scale-95";
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

@@ -17,6 +17,7 @@ import { jstYmd } from "@/lib/jst-date";
 import type { ScheduleSession } from "@/lib/schedule/next-session";
 import type { SessionLogEntry } from "@/lib/schedule/session-logs";
 import type { SessionVideoLink } from "@/lib/server/session-video-link";
+import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { SessionActionIcons } from "./schedule/session-action-icons";
 import { SessionMemoDot } from "./schedule/session-memo-dot";
 import { HolidayMark } from "./schedule/holiday-mark";
@@ -60,9 +61,15 @@ export function SchedulePastSimple({
   initialMemosByDate = {},
   currentDiscordId = null,
   isAdmin = false,
+  mode,
   renderedAtMs,
 }: {
   sessions: ScheduleSession[];
+  /**
+   * スケジュールのモード (2026-12-08 監査 RC-1)。日付メモの FFLogs URL 欄を
+   * sync の admin にだけ出すために popover へ渡す。
+   */
+  mode: ScheduleSourceMode;
   /** サーバー描画の時刻 (過去判定を hydration と揃える、監査 U-14)。 */
   renderedAtMs: number;
   holidays?: JapaneseHolidaysMap;
@@ -137,6 +144,7 @@ export function SchedulePastSimple({
             onRefreshMemos={refetchMemos}
             currentDiscordId={currentDiscordId}
             isAdmin={isAdmin}
+            mode={mode}
           />
         ))}
       </ul>
@@ -153,6 +161,7 @@ function DateChip({
   onRefreshMemos,
   currentDiscordId,
   isAdmin,
+  mode,
 }: {
   session: ScheduleSession;
   holidays?: JapaneseHolidaysMap;
@@ -175,6 +184,7 @@ function DateChip({
   /** L-18: メモの編集・削除ボタンの表示判定 (可否は RLS)。 */
   currentDiscordId: string | null;
   isAdmin: boolean;
+  mode: ScheduleSourceMode;
 }) {
   const msg = useMessages();
   // Ref to the popover so the (separately-rendered) memo dot can
@@ -259,6 +269,7 @@ function DateChip({
         ref={popoverRef}
         viewerId={currentDiscordId}
         viewerIsAdmin={isAdmin}
+        mode={mode}
         rawDate={session.rawDate}
         displayDate={chipDate}
         memos={memos}
