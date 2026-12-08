@@ -160,10 +160,9 @@ export async function fetchTimeToClearByCategory(): Promise<
     const postedAt = (v.posted_at as string | null) ?? null;
     const createdAt = v.created_at as string;
     // 2026-10-01 監査 U-11: 年ヒントはアプリの TZ (JST) の年。
-    const fallbackYear = toJstYmd(
-      new Date(postedAt ?? createdAt).getTime(),
-    ).y;
-    const titleD = extractDateFromTitle(v.title as string, fallbackYear);
+    // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
+    const yearHint = toJstYmd(new Date(postedAt ?? createdAt).getTime());
+    const titleD = extractDateFromTitle(v.title as string, yearHint);
     const effectiveIso = titleD
       ? new Date(
           Date.UTC(titleD.y, titleD.m - 1, titleD.d, 13, 0, 0),

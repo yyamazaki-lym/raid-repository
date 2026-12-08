@@ -178,10 +178,9 @@ export function VideosList({
   const findVideoIdByDate = useCallback(
     (dateIso: string): string | null => {
       for (const v of live) {
-        const fallbackYear = v.postedAt
-          ? jstYmd(new Date(v.postedAt)).y
-          : jstYmd(new Date(v.createdAt)).y;
-        const titleD = extractDateFromTitle(v.title, fallbackYear);
+        // 年なしの日付は投稿日に最も近い年で読む (2026-12-08 年末対応)。
+        const yearHint = jstYmd(new Date(v.postedAt ?? v.createdAt));
+        const titleD = extractDateFromTitle(v.title, yearHint);
         if (titleD) {
           const iso = `${titleD.y}-${String(titleD.m).padStart(2, "0")}-${String(titleD.d).padStart(2, "0")}`;
           if (iso === dateIso) return v.id;

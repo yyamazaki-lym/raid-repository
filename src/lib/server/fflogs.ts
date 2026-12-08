@@ -1995,9 +1995,10 @@ async function linkReportsToVideos(
           : null;
       // 2026-10-01 監査 U-11: 年ヒントは UTC ではなくアプリの TZ の年
       // (1/1 00:00〜09:00 JST の投稿が前年に解決されていた)。
-      const fallbackYear = jstCalendarDate(postedTMs ?? Date.now()).y;
+      // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
+      const yearHint = jstCalendarDate(postedTMs ?? Date.now());
       const vTitle = (v as { title?: string | null }).title ?? null;
-      const titleDate = extractDateFromTitle(vTitle, fallbackYear);
+      const titleDate = extractDateFromTitle(vTitle, yearHint);
       if (titleDate) {
         titleDateHits += 1;
       } else {

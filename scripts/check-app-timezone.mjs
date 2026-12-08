@@ -176,13 +176,17 @@ try {
     check("jstWeekday: 2026-01-01 は木曜 (4)", jstDate.jstWeekday(t), 4);
     const ca = readFileSync("src/lib/server/categories-actions.ts", "utf8");
     const ff = readFileSync("src/lib/server/fflogs.ts", "utf8");
-    check("categories-actions: 年ヒントに getUTCFullYear を使わない", /(?:fallbackYear|youtubeYear|existingYear)[\s\S]{0,160}?getUTCFullYear\(\)/.test(ca), false);
+    // 2026-12-08 (RD-1): 年ヒントは年 (数値) ではなく投稿日の JST 暦日
+    // (`{ y, m, d }`) を渡す形にした (年なしの日付を前後の年のうち投稿日に
+    // 近い方で読むため)。検査も暦日の形を数える。
+    const HINT = /(?:yearHint|youtubeYmd|existingYmd)[\s\S]{0,160}?getUTCFullYear\(\)/;
+    check("categories-actions: 年ヒントに getUTCFullYear を使わない", HINT.test(ca), false);
     // 2026-10-08: 一覧カードの集計 (fetchTimeToClearByCategory) は category-aggregates.ts へ移した。
     const agg = readFileSync("src/lib/server/category-aggregates.ts", "utf8");
-    check("categories-actions + category-aggregates: 年ヒントに getUTCFullYear を使わない", /(?:fallbackYear|youtubeYear|existingYear)[\s\S]{0,160}?getUTCFullYear\(\)/.test(agg), false);
-    check("categories-actions + category-aggregates: 年ヒントは toJstYmd の年 (3 箇所 + resolvePostedAt 2 つ)", ((ca + agg).match(/toJstYmd\(\s*new Date\([^)]*\)\.getTime\(\),?\s*\)\.y/g) ?? []).length, 4);
-    check("fflogs: 年ヒントは jstCalendarDate の年", /const fallbackYear = jstCalendarDate\(postedTMs \?\? Date\.now\(\)\)\.y;/.test(ff), true);
-    check("fflogs: 年ヒントに getUTCFullYear を使わない", /fallbackYear[\s\S]{0,160}?getUTCFullYear\(\)/.test(ff), false);
+    check("categories-actions + category-aggregates: 年ヒントに getUTCFullYear を使わない", HINT.test(agg), false);
+    check("categories-actions + category-aggregates: 年ヒントは toJstYmd の暦日 (2 箇所 + resolvePostedAt 2 つ)", ((ca + agg).match(/toJstYmd\(\s*new Date\([^)]*\)\.getTime\(\),?\s*\)(?!\.y)/g) ?? []).length, 4);
+    check("fflogs: 年ヒントは jstCalendarDate の暦日", /const yearHint = jstCalendarDate\(postedTMs \?\? Date\.now\(\)\);/.test(ff), true);
+    check("fflogs: 年ヒントに getUTCFullYear を使わない", HINT.test(ff), false);
   }
 
   console.log("4. U-12 診断表示の日付");
