@@ -415,6 +415,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "The notification channel ID is not set",
     "通知時刻は 0〜23 の整数です":
       "The notification hour must be an integer from 0 to 23",
+    "週が切り替わりました。ページを再読み込みしてください":
+      "The week has changed. Please reload the page",
     "週のまとめを作れませんでした":
       "Could not build the weekly summary",
     "週の指定が不正です":

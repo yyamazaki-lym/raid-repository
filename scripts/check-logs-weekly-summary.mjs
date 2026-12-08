@@ -58,6 +58,8 @@ try {
     WEEKLY_SUMMARY_DUE_DAYS,
     latestCompletedRaidWeek,
     isWeeklySummaryDue,
+    isWeeklySummaryDueAt,
+    WEEKLY_SUMMARY_EARLIEST_JST_HOUR,
     bestReach,
     isReachAhead,
     summarizeWeek,
@@ -78,6 +80,41 @@ try {
     "送ってよい日は火・水・木だけ",
     ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08", "2026-10-09", "2026-10-10", "2026-10-11"].map(isWeeklySummaryDue),
     [false, true, true, true, false, false, false],
+  );
+
+  // 2026-12-08 監査 RD-6: 曜日だけでなく JST の時刻も見る。import-discord から
+  // 01:xx に呼ばれた同期で送ると、月曜の夜の練習が欠けたまとめに印が付く。
+  console.log("\n送ってよい時刻 (RD-6)");
+  const at = (iso) => isWeeklySummaryDueAt(new Date(iso));
+  check("送ってよい最も早い時は 3 時", WEEKLY_SUMMARY_EARLIEST_JST_HOUR, 3);
+  check("火曜 01:30 JST (import-discord 経由) は送らない", at("2026-10-06T01:30:00+09:00"), false);
+  check("火曜 02:59 JST は送らない", at("2026-10-06T02:59:00+09:00"), false);
+  check("火曜 03:00 JST から送る", at("2026-10-06T03:00:00+09:00"), true);
+  check("火曜 04:30 JST (定時の fflogs-sync) は送る", at("2026-10-06T04:30:00+09:00"), true);
+  check("木曜 23:59 JST まで送る", at("2026-10-08T23:59:00+09:00"), true);
+  check("金曜 04:30 JST は送らない", at("2026-10-09T04:30:00+09:00"), false);
+  check("月曜 19:00 UTC = 火曜 04:00 JST (UTC の曜日で見ない)", at("2026-10-05T19:00:00Z"), true);
+  check("月曜 16:30 UTC = 火曜 01:30 JST は送らない", at("2026-10-05T16:30:00Z"), false);
+  // cron の時刻を変えたら閾値も見直す: 定時の fflogs-sync は閾値以降、
+  // import-discord は閾値より前 (Hobby は指定時刻から 1 時間の窓で発火する)。
+  const crons = JSON.parse(read("vercel.json")).crons;
+  const jstHourOf = (path) => {
+    const c = crons.find((x) => x.path === path);
+    if (!c) return null;
+    const [min, hour] = c.schedule.split(" ").map(Number);
+    return Number.isFinite(min) && Number.isFinite(hour) ? (hour + 9) % 24 : null;
+  };
+  const syncHour = jstHourOf("/api/cron/fflogs-sync");
+  const importHour = jstHourOf("/api/cron/import-discord");
+  check(
+    "vercel.json: 定時の fflogs-sync は閾値以降 (窓の 1 時間を含めて火曜のうち)",
+    syncHour !== null && syncHour >= WEEKLY_SUMMARY_EARLIEST_JST_HOUR && syncHour + 1 <= 23,
+    true,
+  );
+  check(
+    "vercel.json: import-discord は窓の終わりまで閾値より前",
+    importHour !== null && importHour + 1 <= WEEKLY_SUMMARY_EARLIEST_JST_HOUR,
+    true,
   );
 
   console.log("\n書式");
@@ -277,7 +314,7 @@ const order = (...needles) => {
   return idx.every((i) => i >= 0) && idx.every((v, i) => i === 0 || idx[i - 1] < v);
 };
 check("既定 OFF (ON のときだけ)", /if \(!parseLogsNotifyEnabled\(settings\.get\(logsNotifyKey\("weeklySummary"\)\)\)\) \{\s*return \{ sent: false, skipped: "disabled" \};/.test(run), true);
-check("送ってよい日 → 送った週か → チャンネル → 印を取る → 投稿 の順", order("isWeeklySummaryDue(today)", "=== week.start", '"no-channel"', "claimMarker(weeklyMarkerOps(db, week.start))", "postToDiscord("), true);
+check("送ってよい日 → 送った週か → チャンネル → 印を取る → 投稿 の順", order("isWeeklySummaryDueAt(input.now)","=== week.start", '"no-channel"', "claimMarker(weeklyMarkerOps(db, week.start))", "postToDiscord("), true);
 check("印は送った週の開始日", /WEEKLY_SUMMARY_LAST_SENT_KEY = "logs_weekly_summary_last_week"/.test(server), true);
 check("メンションを飛ばさない", /allowed_mentions: \{ parse: \[\] \}/.test(server), true);
 const preview = fnBody(server, "previewWeeklyLogsSummary");

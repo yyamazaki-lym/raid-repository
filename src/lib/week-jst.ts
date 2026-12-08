@@ -151,6 +151,23 @@ export function openWeekStarts(
   return out;
 }
 
+/**
+ * `weekStart` が `at` の時点で「まだ消化を記録できる週」か (2026-12-08 監査
+ * RB-5 / RD-7)。Server Action はこれで書き込み先の週を制限する。
+ *
+ * - RB-5: 形だけの検査だったので、火曜でない日や遠い過去・未来の週を渡すと
+ *   service role の upsert で行をいくらでも増やせた
+ * - RD-7: リセット (火曜 17:00 JST) をまたいで開いたままのタブは、締めた週に
+ *   書いていた (再描画後の新しい週は未チェックのままで、押したつもりになる)
+ */
+export function isOpenWeekStart(
+  weekStart: unknown,
+  at: Date = new Date(),
+  windowWeeks: number = 1,
+): boolean {
+  return isWeekStartString(weekStart) && openWeekStarts(at, windowWeeks).includes(weekStart);
+}
+
 /** `week_start` として妥当な `YYYY-MM-DD` かどうか (Server Action 入口検証用)。 */
 export function isWeekStartString(v: unknown): v is string {
   return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);

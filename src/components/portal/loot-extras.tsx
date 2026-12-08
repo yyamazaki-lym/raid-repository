@@ -134,6 +134,9 @@ export function LootWeeklyPanel({
       });
       if (!result.ok) {
         toast.error(result.reason);
+        // 2026-12-08 監査 RD-7: リセットをまたいで開いたままの画面。取り直して
+        // 今の週を出す (締めた週には書かれていない)。
+        if (result.staleWeek) router.refresh();
         return;
       }
       toast.success(m.lootWeekly.setDone(m.lootWeekly.statusLabel(status)));

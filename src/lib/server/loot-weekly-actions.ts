@@ -4,7 +4,9 @@ import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { requireDiscordMember } from "./auth";
 import { dbError } from "./db-error";
 import { isLootWeeklyStatus, type LootWeeklyStatus } from "@/lib/loot-weekly";
-import { isWeekStartString } from "@/lib/week-jst";
+import { isOpenWeekStart, isWeekStartString } from "@/lib/week-jst";
+import { fetchAppSetting } from "@/lib/supabase/app-settings";
+import { LOOT_WINDOW_WEEKS_KEY, parseLootWindowWeeks } from "@/lib/loot-window-keys";
 
 /**
  * 週制限の消化チェック (TODO #94 / A-4) の書き込み。
@@ -21,7 +23,10 @@ import { isWeekStartString } from "@/lib/week-jst";
  * 解決する専用 action を足す想定。
  */
 
-type WriteResult = { ok: true } | { ok: false; reason: string };
+type WriteResult =
+  | { ok: true }
+  /** `staleWeek`: 週が切り替わった (画面を取り直せば今の週が出る)。 */
+  | { ok: false; reason: string; staleWeek?: boolean };
 
 const NOTE_MAX = 200;
 const NAME_MAX = 100;
@@ -66,6 +71,18 @@ export async function setMyLootWeeklyStatusAction(input: {
   }
   if (!isLootWeeklyStatus(input.status)) {
     return { ok: false, reason: "状態の指定が不正です" };
+  }
+  // 2026-12-08 監査 RB-5 / RD-7: 書けるのは「いま開いている週」だけ。形だけの
+  // 検査では任意の日付で行を増やせ、リセットをまたいで開いたままのタブは締めた
+  // 週に書いていた (押したつもりで今週は未チェックのまま)。開いている週数は
+  // ページ (loot/page.tsx) と同じ設定値から決める。
+  const windowWeeks = parseLootWindowWeeks(await fetchAppSetting(LOOT_WINDOW_WEEKS_KEY));
+  if (!isOpenWeekStart(input.weekStart, new Date(), windowWeeks)) {
+    return {
+      ok: false,
+      reason: "週が切り替わりました。ページを再読み込みしてください",
+      staleWeek: true,
+    };
   }
 
   const supabase = createSupabaseServiceRoleClient();

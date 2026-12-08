@@ -22,7 +22,7 @@ import {
 } from "@/lib/server/native-schedules-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
-import { isSubmitEnter } from "@/lib/enter-key";
+import { cancelOnEscapeCapture, isSubmitEnter } from "@/lib/enter-key";
 
 /**
  * 自前スケジュール (native) の一覧と切替 (2026-09-18 段階 1)。
@@ -206,8 +206,12 @@ export function NativeSchedulesSection({
                       onKeyDown={(e) => {
                         // 変換確定の Enter では保存しない (RC-7 と同じ判定)
                         if (isSubmitEnter(e)) onCommitRename(row);
-                        if (e.key === "Escape") setEditingId(null);
                       }}
+                      // 2026-12-08 監査 Esc: Escape は名前の変更だけを取り消す。
+                      // onKeyDown では設定のダイアログごと閉じていた
+                      onKeyDownCapture={cancelOnEscapeCapture(() =>
+                        setEditingId(null),
+                      )}
                       className="h-7 min-w-0 text-[12px]"
                       maxLength={NATIVE_SCHEDULE_NAME_MAX}
                       aria-label={m.nativeSchedules.renameLabel}

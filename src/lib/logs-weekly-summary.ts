@@ -41,6 +41,7 @@ import {
 } from "./fflogs-progress";
 import { floorFirstClears } from "./fflogs-session";
 import { countedPulls, duplicatePulls, pullKey } from "./fflogs-duplicate-pulls";
+import { jstHour, jstYmdString } from "./jst-date";
 import {
   manualDayLogMs,
   manualDayPulls,
@@ -81,6 +82,25 @@ export function latestCompletedRaidWeek(todayJst: string): RaidWeek {
 export function isWeeklySummaryDue(todayJst: string): boolean {
   const weekday = new Date(ymdToUtcMs(todayJst)).getUTCDay();
   return (weekday - TUESDAY + 7) % 7 < WEEKLY_SUMMARY_DUE_DAYS;
+}
+
+/**
+ * 週のまとめを送ってよい最も早い JST の時 (2026-12-08 監査 RD-6)。
+ *
+ * fflogs-sync は 2 つの経路で走る: 定時の cron (vercel.json `0 19 * * *` UTC =
+ * 04:00 JST、Hobby は 1 時間の窓で 04:xx) と、import-discord (`0 16 * * *` UTC =
+ * 01:00 JST) が新しい動画を見つけたときの呼び出し。後者は月曜の夜の練習の
+ * FFLogs がまだ上がっていないことがある 01:xx に走るので、そこで送ると月曜の
+ * 練習が欠けたまとめになり、印が付いて送り直されない。01:xx を外して 04:xx を
+ * 通す 3 時にする (`scripts/check-logs-weekly-summary.mjs` が vercel.json と突き合わせる)。
+ */
+export const WEEKLY_SUMMARY_EARLIEST_JST_HOUR = 3;
+
+/** `now` が週のまとめを送ってよい日 (火〜木) の、送ってよい時刻 (JST 3 時以降) か。 */
+export function isWeeklySummaryDueAt(now: Date): boolean {
+  return (
+    isWeeklySummaryDue(jstYmdString(now)) && jstHour(now) >= WEEKLY_SUMMARY_EARLIEST_JST_HOUR
+  );
 }
 
 /** 到達。区間は零式なら層 index、絶ならフェーズ。区間の概念が無ければ null。 */
