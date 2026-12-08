@@ -373,7 +373,8 @@ try {
     check("anon の読み取りは公開デモの分岐の中だけ", /IF coalesce\(current_setting\('app\.public_demo', true\), ''\) = 'true' THEN\s+GRANT SELECT ON public\.practice_log_manual_days TO anon;/.test(schema), true);
     const spark = schema.slice(schema.indexOf("CREATE OR REPLACE FUNCTION public.category_progress_by_day"), schema.indexOf("REVOKE EXECUTE ON FUNCTION public.category_progress_by_day"));
     check("スパークライン: 手動の記録を読む", spark.includes("FROM public.practice_log_manual_days m"), true);
-    check("スパークライン: pull 数は行数ではなく n の和", /SUM\(r\.n\)::integer AS pulls/.test(spark) && !/COUNT\(\*\)::integer AS pulls/.test(spark), true);
+    // 2026-12-08 監査 RA-3: 和は integer の上限で止める (LEAST で包む)。
+    check("スパークライン: pull 数は行数ではなく n の和", /LEAST\(SUM\(r\.n\), 2147483647\)::integer AS pulls/.test(spark) && !/COUNT\(\*\)::integer AS pulls/.test(spark), true);
     const g15 = schema.slice(schema.indexOf("-- ---- 15."), schema.indexOf("-- ---- 16."));
     check("practice_log_days は重い集計と同じ配り方 (デモは service_role だけ)", g15.includes("'public.practice_log_days(text)'"), true);
 

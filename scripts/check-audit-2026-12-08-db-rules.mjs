@@ -14,6 +14,19 @@
  *        (`src/lib/logs/pull-note-visibility.ts` を組んで実行する)
  *   RA-2 Upstash のキーの区別: preview は本番と別、本番は従来と同じ値
  *        (`src/lib/kv-namespace.ts` を組んで実行する)
+ *   RA-3 手動の記録の encounter ID に上限が無く、スパークラインの SQL の integer
+ *        cast が全コンテンツぶん落ちた
+ *        - TS: `validateManualDayInput` が上限 (integer の上限) を見る・読み取りの
+ *          `parseManualSegments` は範囲外を「不明」にする (組んで実行する)
+ *        - schema: `category_progress_by_day` の手動の記録の cast は範囲と整数を
+ *          確かめてからだけ・pull 数の和は上限で止める
+ *   RB-4 ミス注釈の 1 日 200 件が「数えてから入れる」の 2 往復で、並列に投げると
+ *        越えた
+ *        - schema: `add_pull_note` が advisory lock → 数える → 入れるを 1 回で行う。
+ *          EXECUTE は service_role だけ。取り込み (同じ service role の upsert) は
+ *          対象外 (トリガーにしない)
+ *        - Server Action: 追加はこの関数を通し、関数の語を既存の説明に置き換える。
+ *          schema 適用前の数分 (関数が無い: PGRST202 / 42883) だけ従来の INSERT に戻す
  *
  * トリガーを実際に流した確かめ (ロールごとの可否・CASCADE・2 回の適用) は PGlite
  * で行い、結果は PR に残した (PGlite は依存に入れていない)。ここではその前提が
@@ -194,6 +207,132 @@ console.log("\nRA-2 Upstash のキーの区別");
   check("回数制限は kvNamespace()", /const RL_NAMESPACE = kvNamespace\(\);/.test(rl), true);
 }
 
+console.log("\nRA-3 スパークラインの手動の記録の cast (schema)");
+{
+  const start = schema.indexOf("CREATE OR REPLACE FUNCTION public.category_progress_by_day(");
+  const spark = start < 0 ? "" : schema.slice(start, schema.indexOf("\n$$;", start));
+  check("関数がある", spark !== "", true);
+  check(
+    "  └ 素の `::numeric::integer` を使わない (範囲外の値 1 つで関数ごと落ちる)",
+    /::numeric::integer/.test(spark),
+    false,
+  );
+  const guarded = (col, as) =>
+    new RegExp(
+      `CASE WHEN mr\\.${col} BETWEEN 1 AND 2147483647\\s+AND mr\\.${col} = trunc\\(mr\\.${col}\\)\\s+THEN mr\\.${col}::integer END AS ${as}`,
+    ).test(spark);
+  check(
+    "  └ encounter / phase / pulls は 1〜2147483647 の整数のときだけ integer にする",
+    [guarded("encounter_n", "encounter_id"), guarded("phase_n", "phase"), guarded("pulls_n", "pulls")],
+    [true, true, true],
+  );
+  check(
+    "  └ integer への cast は上の 3 か所だけ (kills は numeric のまま)",
+    (spark.match(/_n::integer/g) ?? []).length === 3 && !/kills\)?::integer|'kills'\)::numeric::/.test(spark),
+    true,
+  );
+  check(
+    "  └ pull 数が範囲外の要素は読まない",
+    /FROM manual_raw mr\s+WHERE mr\.pulls_n BETWEEN 1 AND 2147483647\s+AND mr\.pulls_n = trunc\(mr\.pulls_n\)/.test(spark),
+    true,
+  );
+  check(
+    "  └ 数でない値の cast は CASE の中だけ (jsonb の型を見てから)",
+    (spark.match(/THEN \(s->>'[a-z]+'\)::numeric/g) ?? []).length === 5 &&
+      (spark.match(/\(s->>'[a-z]+'\)::/g) ?? []).length === 5,
+    true,
+  );
+  check("  └ 日ごとの pull 数の和は integer の上限で止める", /LEAST\(SUM\(r\.n\), 2147483647\)::integer AS pulls/.test(spark), true);
+  const manual = read("src/lib/practice-log-manual.ts");
+  check("TS の上限は Postgres の integer の上限と同じ", /export const PG_INT4_MAX = 2_147_483_647;/.test(manual) && /export const MANUAL_MAX_ENCOUNTER_ID = PG_INT4_MAX;/.test(manual), true);
+}
+
+console.log("\nRB-4 ミス注釈の 1 日の上限 (schema)");
+{
+  const fn = sqlFn(schema, "add_pull_note");
+  check("関数がある", fn !== "", true);
+  check("  └ SECURITY DEFINER にしない (呼ぶのは service role だけ)", /SECURITY DEFINER/i.test(fn), false);
+  const lockAt = fn.search(/PERFORM pg_advisory_xact_lock\(\s*hashtextextended\('fflogs_pull_notes:' \|\| p_created_by_id, 0\)\s*\);/);
+  const countAt = fn.search(/SELECT count\(\*\) INTO n\s+FROM public\.fflogs_pull_notes\s+WHERE created_by_id = p_created_by_id\s+AND created_at >= now\(\) - interval '24 hours';/);
+  const raiseAt = fn.search(/IF n >= (\d+) THEN\s+RAISE EXCEPTION 'pull_note_limit_per_day'/);
+  const insertAt = fn.indexOf("INSERT INTO public.fflogs_pull_notes");
+  check(
+    "  └ 同じ人の追加を lock → 数える → 上限で弾く → 入れる の順で 1 回に行う",
+    lockAt > 0 && lockAt < countAt && countAt < raiseAt && raiseAt < insertAt,
+    true,
+  );
+  check("  └ 作成者の無い追加は受けない (誰の上限にも数えられない)", /IF p_created_by_id IS NULL OR p_created_by_id = '' THEN\s+RAISE EXCEPTION/.test(fn), true);
+  const notes = read("src/lib/server/pull-notes-actions.ts");
+  const tsLimit = notes.match(/^const NOTES_PER_DAY_LIMIT = (\d+);/m)?.[1];
+  const sqlLimit = fn.match(/IF n >= (\d+) THEN/)?.[1];
+  check("  └ 上限は Server Action の NOTES_PER_DAY_LIMIT と同じ", [sqlLimit, sqlLimit === tsLimit], ["200", true]);
+  const sig = "public\\.add_pull_note\\(text, integer, uuid, text, text, text, text, text\\)";
+  check(
+    "  └ EXECUTE は service_role だけ (anon / authenticated は名指しで外す)",
+    new RegExp(`REVOKE EXECUTE ON FUNCTION\\s+${sig}\\s+FROM PUBLIC, anon, authenticated;`).test(schema) &&
+      new RegExp(`GRANT EXECUTE ON FUNCTION\\s+${sig}\\s+TO service_role;`).test(schema) &&
+      !new RegExp(`GRANT EXECUTE ON FUNCTION\\s+${sig}\\s+TO [^;]*(anon|authenticated)`).test(schema),
+    true,
+  );
+  check(
+    "取り込み (service role の upsert) を止めるトリガーを表に付けない",
+    /CREATE TRIGGER \w+\s+BEFORE INSERT[^;]*ON public\.fflogs_pull_notes/.test(schema),
+    false,
+  );
+}
+
+console.log("\nRB-4 ミス注釈の 1 日の上限 (Server Action)");
+{
+  const src = tsCode(read("src/lib/server/pull-notes-actions.ts"));
+  const add = fnBody(src, "export async function addPullNoteAction(");
+  const rpcAt = add.indexOf('db.rpc("add_pull_note", {');
+  const fallbackAt = add.indexOf("if (error && isMissingFunctionError(error)) {");
+  const insertAt = add.indexOf('db.from("fflogs_pull_notes").insert({');
+  check("追加は add_pull_note を通す", rpcAt > 0, true);
+  check(
+    "  └ 作成者と個人タグの相手は server 側の本人の ID",
+    /const discordUserId = input\.scope === "self" \? user\.discordId : null;/.test(add) &&
+      /p_discord_user_id: discordUserId,/.test(add) &&
+      /p_created_by_id: user\.discordId,/.test(add),
+    true,
+  );
+  // schema 適用前の数分だけ、関数が無いときに限って従来の INSERT に戻す (デプロイ順の穴)。
+  check(
+    "  └ 表へ直接 INSERT するのは「関数が無い」ときの戻り経路の中だけ (1 か所)",
+    rpcAt < fallbackAt && fallbackAt < insertAt && add.split('.from("fflogs_pull_notes").insert(').length === 2,
+    true,
+  );
+  const fallback = add.slice(fallbackAt, add.indexOf("\n    }\n", fallbackAt));
+  check(
+    "  └ 戻り経路は console.warn を残し、同じ値 (本人の ID・pull の行のカテゴリ) で入れる",
+    /console\.warn\("\[pull-notes\] add_pull_note が無い/.test(fallback) &&
+      /category_id: categoryId,/.test(fallback) &&
+      /discord_user_id: discordUserId,/.test(fallback) &&
+      /created_by_id: user\.discordId,/.test(fallback),
+    true,
+  );
+  check(
+    "  └ 「関数が無い」は PGRST202 (schema cache) と 42883 (undefined_function) だけ",
+    /function isMissingFunctionError\(error: \{ code\?: string \| null \}\): boolean \{\s*return error\.code === "PGRST202" \|\| error\.code === "42883";\s*\}/.test(src),
+    true,
+  );
+  check(
+    "  └ 戻した結果の 23505・上限の語も同じ扱いを通る (判定は戻り経路の後)",
+    insertAt < add.indexOf('if (error.code === "23505")') && insertAt < add.indexOf('.includes("pull_note_limit_per_day")'),
+    true,
+  );
+  check(
+    "  └ 関数の語 pull_note_limit_per_day を既存の説明に置き換える",
+    /if \(\(error\.message \?\? ""\)\.includes\("pull_note_limit_per_day"\)\) \{\s*return notesLimitReached\(\);/.test(add),
+    true,
+  );
+  check(
+    "  └ 説明の文言は従来と同じ (英語の辞書のキーと一致)",
+    /reason: `注釈は 1 日 \$\{NOTES_PER_DAY_LIMIT\} 件までです。時間をおいてから付けてください`,/.test(fnBody(src, "function notesLimitReached(")),
+    true,
+  );
+}
+
 const outDir = mkdtempSync(join(tmpdir(), "audit-2026-12-08-check-"));
 try {
   execFileSync(
@@ -202,6 +341,7 @@ try {
       "node_modules/typescript/bin/tsc",
       "src/lib/kv-namespace.ts",
       "src/lib/logs/pull-note-visibility.ts",
+      "src/lib/practice-log-manual.ts",
       "--outDir", outDir,
       "--rootDir", "src/lib",
       "--target", "es2022",
@@ -290,6 +430,43 @@ try {
     "作成者が無い行は誰のものでもない",
     toPullNotes([row({ created_by_id: null })], { discordId: "", isAdmin: false })[0].mine,
     false,
+  );
+
+  console.log("\nRA-3 手動の記録の入力と読み取り (実行)");
+  const manual = await import(pathToFileURL(join(outDir, "practice-log-manual.js")).href);
+  const input = (encounterId) => ({
+    date: "2026-12-01",
+    segments: [{ encounterId, phase: null, pulls: 3, kills: 0, bestPercentage: null }],
+    logMinutes: null,
+    note: null,
+  });
+  const v = (encounterId) => {
+    const r = manual.validateManualDayInput(input(encounterId), "2026-12-08");
+    return r.ok ? "ok" : r.error;
+  };
+  check("encounter ID 1e20 は弾く (Server Action を直接呼んだとき)", v(1e20), "segmentKey");
+  check("  └ 2147483648 (integer の上限 + 1) は弾く", v(2147483648), "segmentKey");
+  check("  └ 2147483647 (integer の上限) は通す", v(2147483647), "ok");
+  check("  └ 通常の値 (101) は通す", v(101), "ok");
+  check("  └ 0 は従来どおり弾く", v(0), "segmentKey");
+  check(
+    "読み取り: 範囲外の encounter / phase は「不明」(null) にする",
+    manual
+      .parseManualSegments([
+        { encounter: 1e20, phase: null, pulls: 2, kills: 0, best: null },
+        { encounter: null, phase: 3e9, pulls: 4, kills: 0, best: null },
+        { encounter: 2147483647, phase: null, pulls: 5, kills: 0, best: null },
+      ])
+      .map((s) => [s.encounterId, s.phase, s.pulls]),
+    [[null, null, 2], [null, null, 4], [2147483647, null, 5]],
+  );
+  check(
+    "読み取り: pull 数が integer に収まらない要素は捨てる",
+    manual.parseManualSegments([
+      { encounter: 101, phase: null, pulls: 1e20, kills: 0, best: null },
+      { encounter: 102, phase: null, pulls: 7, kills: 1, best: null },
+    ]).map((s) => s.encounterId),
+    [102],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

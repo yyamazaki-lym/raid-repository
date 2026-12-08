@@ -75,7 +75,10 @@ check(
 check(
   "1 人 24 時間の上限を、書き込む前に数える",
   /\.eq\("created_by_id", user\.discordId\)\s*\.gte\("created_at", since\);/.test(add) &&
-    add.indexOf("NOTES_PER_DAY_LIMIT") < add.indexOf('.from("fflogs_pull_notes").insert('),
+    // 2026-12-08 監査 RB-4: 追加は DB の関数 `add_pull_note` (数えてから入れるまでを
+    // 1 回で行う) に移した。先に数える速い経路は残す。
+    add.indexOf("NOTES_PER_DAY_LIMIT") >= 0 &&
+    add.indexOf("NOTES_PER_DAY_LIMIT") < add.indexOf('db.rpc("add_pull_note", {'),
   true,
 );
 check("上限の値は export しない (\"use server\" のファイル)", /^const NOTES_PER_DAY_LIMIT = \d+;/m.test(notes) && !/export const NOTES_PER_DAY_LIMIT/.test(notes), true);
