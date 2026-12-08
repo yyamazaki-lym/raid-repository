@@ -130,7 +130,12 @@ export function floorFirstClearsWithManual(
     const l = logged.find((c) => c.index === index) ?? null;
     const m = manualFirst.get(index) ?? null;
     const onFloor = (s: ManualDay["segments"][number]) => indexOf(s) === index;
-    if (m !== null && (l === null || l.date === null || m < l.date)) {
+    // 2026-12-08 監査 RA-1: ログの初討伐の日は練習日 (`fightDate` と同じ: session_date、
+    // 無ければ開始時刻の JST 暦日) で比べる。session_date が null の古い行を
+    // 「手動の日のほうが早い」としていたので、9/1 にログで初討伐した層が 10/15 の
+    // 手動の記録の日に初討伐と出て、pull 数もその日より前で数え直していた。
+    const loggedDate = l === null ? null : dayOf({ sessionDate: l.date, startMs: l.startMs });
+    if (m !== null && (loggedDate === null || m < loggedDate)) {
       const before = fights.filter((f) => dayOf(f) < m);
       const beforeOnFloor = before.filter((f) => f.floorIndex === index);
       out.push({
@@ -144,8 +149,8 @@ export function floorFirstClearsWithManual(
       });
       continue;
     }
-    if (l === null) continue;
-    const date = l.date ?? jstYmdString(new Date(l.startMs));
+    if (l === null || loggedDate === null) continue;
+    const date = loggedDate;
     const addFloor = manualPullsUpTo(manual, date, false, onFloor);
     const addAll = manualPullsUpTo(manual, date, false);
     out.push({
@@ -186,7 +191,11 @@ export function phaseFirstReachesWithManual(
   for (const id of [...ids].sort((a, b) => a - b)) {
     const l = reaches.find((r) => r.id === id) ?? null;
     const m = manualFirst.get(id) ?? null;
-    if (m !== null && (l === null || l.date === null || m < l.date)) {
+    // 2026-12-08 監査 RA-1: ログの初到達の日は `phaseTotalsFromRows` が練習日
+    // (`fightDate` と同じ) で埋めるので null にならない。ここでも形をそろえて比べる
+    // (null のままなら手動の日を優先する従来の扱い)。
+    const loggedDate = l === null ? null : normalizeSessionDate(l.date);
+    if (m !== null && (loggedDate === null || m < loggedDate)) {
       const before = pulls.filter((p) => p.date !== null && p.date < m);
       out.push({
         id,
@@ -198,7 +207,7 @@ export function phaseFirstReachesWithManual(
       continue;
     }
     if (l === null) continue;
-    const add = l.date === null ? 0 : manualPullsUpTo(manual, l.date, false);
+    const add = loggedDate === null ? 0 : manualPullsUpTo(manual, loggedDate, false);
     out.push({ ...l, pulls: l.pulls + add, manual: add > 0 ? "partial" : null });
   }
   return out;

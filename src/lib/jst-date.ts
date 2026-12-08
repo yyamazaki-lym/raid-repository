@@ -59,6 +59,13 @@ export function jstDateTimeString(date: Date): string {
   return `${p.year}-${p.month}-${p.day} ${hh}:${p.minute}`;
 }
 
+/** JST の時 (0-23)。 */
+export function jstHour(date: Date): number {
+  const h = Number(partsOf(date).hour);
+  // hour12:false の 24h 表記で稀に "24" が出る環境向けに 0 時へ正規化。
+  return h === 24 ? 0 : h;
+}
+
 const WD_INDEX: Record<string, number> = {
   Sun: 0,
   Mon: 1,

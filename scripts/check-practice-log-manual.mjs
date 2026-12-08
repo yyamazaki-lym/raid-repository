@@ -42,6 +42,7 @@ try {
       "node_modules/typescript/bin/tsc",
       "src/lib/practice-log-manual-merge.ts",
       "src/lib/logs-weekly-summary.ts",
+      "src/lib/fflogs-phase-totals.ts",
       "--outDir", outDir, "--rootDir", "src/lib",
       "--target", "es2022", "--module", "es2022", "--moduleResolution", "bundler", "--strict",
     ],
@@ -57,6 +58,7 @@ try {
   const prog = await load("fflogs-progress");
   const merge = await load("practice-log-manual-merge");
   const ws = await load("logs-weekly-summary");
+  const pt = await load("fflogs-phase-totals");
 
   // ---- 1. 入力の検証 --------------------------------------------------------
   console.log("1. 入力の検証");
@@ -226,6 +228,31 @@ try {
     const reaches = [{ id: 2, ms: 300000, pulls: 1, date: "2026-10-01" }, { id: 3, ms: 600000, pulls: 2, date: "2026-10-01" }];
     const pr = merge.phaseFirstReachesWithManual(reaches, ult.map((f) => ({ durationMs: f.endMs - f.startMs, date: f.sessionDate })), um);
     check("初到達: ログの P2・P3 はそのまま、手動の P4 を足す", pr.map((r) => `P${r.id}:${r.date}:${r.pulls}:${r.manual}`), ["P2:2026-10-01:1:null", "P3:2026-10-01:2:null", "P4:2026-10-02:10:first"]);
+
+    // 2026-12-08 監査 RA-1: session_date が null の古いログ行は、練習日 (開始時刻の
+    // JST 暦日) で手動の記録と比べる。以前は null を「手動の日のほうが早い」として
+    // いたので、9/1 にログで初討伐 / 初到達したのに、後の手動の記録の日が節目になった。
+    const old = fight({ id: 7, date: "2026-09-01", enc: 103, kill: true });
+    const fcOld = [{ startMs: old.startMs, endMs: old.endMs, kill: true, floorIndex: 3, sessionDate: null }];
+    const f3old = merge.floorFirstClearsWithManual(fcOld, manual, floors).find((c) => c.index === 3);
+    check(
+      "RA-1 初討伐: session_date が null でもログの 9/1 が先 (手動の 10/03 にしない)",
+      [f3old.date ?? prog.fightDate({ sessionDate: null, startMs: f3old.startMs }), f3old.pulls, f3old.manual],
+      ["2026-09-01", 1, null],
+    );
+    const oldRows = [{
+      start_ms: old.startMs, end_ms: old.endMs, phase_transitions: null, last_phase: 4, session_date: null,
+    }];
+    const oldReach = pt.phaseTotalsFromRows([
+      ...oldRows,
+      // 区間が 1 つも無いと null を返すので、遷移つきの行を 1 本足す (同じ日)
+      { start_ms: old.startMs + 1000, end_ms: old.endMs + 1000, phase_transitions: [{ id: 1, t: 0 }], last_phase: 1, session_date: null },
+    ]).firstReach;
+    check("RA-1 初到達: session_date が null の行は開始時刻の JST 暦日", oldReach.map((r) => `P${r.id}:${r.date}`), ["P2:2026-09-01", "P3:2026-09-01", "P4:2026-09-01"]);
+    const prOld = merge.phaseFirstReachesWithManual(oldReach, [{ durationMs: 300000, date: "2026-09-01" }], um);
+    check("RA-1 初到達: ログの 9/1 が先なら手動の 10/02 を初到達にしない", prOld.map((r) => `P${r.id}:${r.date}:${r.manual}`), ["P2:2026-09-01:null", "P3:2026-09-01:null", "P4:2026-09-01:null"]);
+    const prRaw = merge.phaseFirstReachesWithManual([{ id: 4, ms: 1, pulls: 1, date: "2026/09/01(火) 21:30~0:00" }], [], um);
+    check("RA-1 初到達: 日程の rawDate の形の日でも日付で比べる (P4 はログの 9/1)", prRaw.filter((r) => r.id === 4).map((r) => `P${r.id}:${r.manual}`), ["P4:null"]);
   }
 
   // ---- 4. 欠けている日 ------------------------------------------------------

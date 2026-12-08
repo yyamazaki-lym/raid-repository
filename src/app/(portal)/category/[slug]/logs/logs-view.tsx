@@ -682,7 +682,9 @@ export function LogsView({
                 endMs: f.endMs,
                 kill: f.kill,
                 floorIndex: index,
-                sessionDate: f.sessionDate,
+                // 2026-12-08 監査 RA-1: 練習日 (`fightDate`) で渡す。session_date
+                // そのままだと古い行が null になり、手動の記録の日が初討伐に勝っていた
+                sessionDate: fightDate(f),
               },
             ];
       }),

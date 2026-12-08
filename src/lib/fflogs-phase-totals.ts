@@ -7,6 +7,8 @@ import {
   type PhaseSpan,
   type PhaseTimeTotal,
 } from "./fflogs-fight-detail";
+import { jstYmdString } from "./jst-date";
+import { normalizeSessionDate } from "./session-date";
 
 /**
  * 取得済みの行からフェーズ滞在時間を集計する (2026-09-09)。
@@ -85,7 +87,12 @@ export function phaseTotalsFromRows(
       startMs,
       durationMs,
       reachedPhase,
-      date: typeof r.session_date === "string" ? r.session_date : null,
+      // 2026-12-08 監査 RA-1: 練習ログの日 (`fightDate`) と同じく、session_date が
+      // 無い / 読めない古い行は開始時刻の JST 暦日で補う。null のままだと手動の
+      // 記録と重ねるときに「手動の日のほうが早い」と扱われ、初到達の日がずれていた。
+      date:
+        normalizeSessionDate(typeof r.session_date === "string" ? r.session_date : null) ??
+        jstYmdString(new Date(startMs)),
     });
   }
   const totals = phaseTimeTotals(spansList);

@@ -116,8 +116,48 @@ try {
   check("負値は既定に倒す", parseLootWindowWeeks("-1"), 1);
   check("数値でない値は既定に倒す", parseLootWindowWeeks("two"), 1);
   check("小数は既定に倒す", parseLootWindowWeeks("1.5"), 1);
+
+  // 2026-12-08 監査 RB-5 / RD-7: 書き込めるのは開いている週だけ。
+  console.log("\n書き込める週 (RB-5 / RD-7)");
+  const { isOpenWeekStart } = week;
+  check("isOpenWeekStart がある", typeof isOpenWeekStart, "function");
+  if (typeof isOpenWeekStart === "function") {
+    check("今週は書ける", isOpenWeekStart("2026-09-08", midWeek, 1), true);
+    check("1 週のとき前週は書けない", isOpenWeekStart("2026-09-01", midWeek, 1), false);
+    check("2 週のとき前週は書ける", isOpenWeekStart("2026-09-01", midWeek, 2), true);
+    check("2 週でもその前は書けない", isOpenWeekStart("2026-08-25", midWeek, 2), false);
+    check("火曜でない日は書けない (RB-5)", isOpenWeekStart("2026-09-09", midWeek, 1), false);
+    check("遠い未来の週は書けない (RB-5)", isOpenWeekStart("2099-12-29", midWeek, 1), false);
+    check("遠い過去の週は書けない (RB-5)", isOpenWeekStart("2000-01-04", midWeek, 1), false);
+    check("形の違う値は書けない", [isOpenWeekStart("2026-9-8", midWeek, 1), isOpenWeekStart(null, midWeek, 1)], [false, false]);
+    // RD-7: リセット前に描いた画面 (週 09-01) を、リセット後に押す。
+    check("リセットをまたいだ画面の週は書けない (RD-7)", isOpenWeekStart("2026-09-01", justAfterReset, 1), false);
+    check("リセット直前はその週に書ける", isOpenWeekStart("2026-09-01", justBeforeReset, 1), true);
+  }
 } finally {
   rmSync(outDir, { recursive: true, force: true });
+}
+
+// 配線: Server Action が upsert の前に開いている週を確かめ、画面は取り直す。
+console.log("\n配線 (RB-5 / RD-7)");
+{
+  const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const action = read("src/lib/server/loot-weekly-actions.ts");
+  const guard = action.indexOf("isOpenWeekStart(input.weekStart, new Date(), windowWeeks)");
+  const upsert = action.indexOf('.from("loot_weekly_checks").upsert(');
+  check("Action は upsert の前に開いている週を確かめる", guard >= 0 && upsert > guard, true);
+  check(
+    "週数はページと同じ設定値 (loot_window_weeks) から",
+    /const windowWeeks = parseLootWindowWeeks\(await fetchAppSetting\(LOOT_WINDOW_WEEKS_KEY\)\);/.test(action),
+    true,
+  );
+  check(
+    "週の外なら「再読み込み」の失敗を返す",
+    /reason: "週が切り替わりました。ページを再読み込みしてください",\s*staleWeek: true,/.test(action),
+    true,
+  );
+  const client = read("src/components/portal/loot-extras.tsx");
+  check("画面は週が切り替わった失敗を出して取り直す", /toast\.error\(result\.reason\);\s*(\/\/[^\n]*\n\s*)*if \(result\.staleWeek\) router\.refresh\(\);/.test(client), true);
 }
 
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);

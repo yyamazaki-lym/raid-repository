@@ -19,7 +19,7 @@ import {
 import { logsNotifyKey, parseLogsNotifyEnabled } from "@/lib/logs-notify";
 import {
   formatWeeklySummaryMessage,
-  isWeeklySummaryDue,
+  isWeeklySummaryDueAt,
   latestCompletedRaidWeek,
   summarizeWeek,
   type RaidWeek,
@@ -96,7 +96,9 @@ export async function runWeeklyLogsSummary(input: {
       return { sent: false, skipped: "disabled" };
     }
     const today = jstYmdString(input.now);
-    if (!isWeeklySummaryDue(today)) return { sent: false, skipped: "not-due" };
+    // 2026-12-08 監査 RD-6: 曜日だけでなく JST の時刻も見る。import-discord から
+    // 01:xx に呼ばれた同期で送ると月曜の夜の練習が欠け、印が付いて送り直せない。
+    if (!isWeeklySummaryDueAt(input.now)) return { sent: false, skipped: "not-due" };
     const week = latestCompletedRaidWeek(today);
     if ((settings.get(WEEKLY_SUMMARY_LAST_SENT_KEY) ?? "") === week.start) {
       return { sent: false, skipped: "already-sent", week };
