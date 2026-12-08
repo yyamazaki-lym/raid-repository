@@ -14,6 +14,7 @@ import {
   AUTO_CONFIRM_MIN_AVAILABLE_KEY,
 } from "./native-schedule-auto-confirm";
 import { dbError } from "./db-error";
+import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 import {
   computeJstTodayUtcRange,
   notifyNativeScheduleSession,
@@ -210,6 +211,8 @@ export async function deleteNativeScheduleSessionAction(
   } catch {
     // best-effort
   }
+  // 2026-12-08 監査 RA-5: 開催日が減りうる。公開デモの欠けている日のキャッシュを捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 
@@ -253,6 +256,9 @@ export async function setNativeScheduleSessionStatusAction(
   if ((status as NativeSessionStatus) === "DECISION") {
     await maybeAutoNotifyOnDecision(trimmed);
   }
+  // 2026-12-08 監査 RA-5: 中止・中止の取り消し (設定ダイアログ) で開催日が変わる。
+  // 公開デモの欠けている日のキャッシュを返る前に捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 
@@ -389,6 +395,8 @@ export async function updateNativeScheduleSessionOptionalAction(
   } catch {
     // best-effort
   }
+  // 2026-12-08 監査 RA-5: 有志練習の日は開催日に数えない。公開デモのキャッシュを捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 

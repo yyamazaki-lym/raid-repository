@@ -69,6 +69,17 @@ const STORE_TTL_SECONDS = 86_400;
  * シートで常に失敗する経路 (2026-08-30 の実機報告) なので、表と同じく必ず抑える。
  */
 const FAIL_TTL_MS = 30 * 1000;
+/**
+ * 2026-12-08 監査 RA-4: 全行の表 (export) の「非公開だった」印を保存先に置く期限
+ * (秒)。上の FAIL_TTL_MS の例外。「ウェブに公開」しただけで共有していないシートは
+ * gviz の表は読めても export は常にログイン画面の HTML (denied) になり、失敗が
+ * プロセス内の 30 秒しか覚えられないため、新しいインスタンスと 30 秒ごとに描画の
+ * 中で Google を往復 (redirect 込み) していた (表の取得の後に直列)。
+ * 印は FRESH_MS を過ぎたら応答の後に取り直すので、後から共有したシートもおおむね
+ * 1 分 + 1 表示で見出しが付く (描画は待たない)。一時的な失敗 (transient) は印に
+ * しない。期限は開かれないまま残った印の保険。
+ */
+const FULL_GRID_DENIED_TTL_SECONDS = 10 * 60;
 
 export type SheetTableResult =
   | { ok: true; table: SheetTable; csvUrl: string }
@@ -134,6 +145,7 @@ const fullGridSwr = createRedisSwr<string[][]>(deps, {
   freshMs: FRESH_MS,
   ttlSeconds: STORE_TTL_SECONDS,
   failTtlMs: FAIL_TTL_MS,
+  deniedTtlSeconds: FULL_GRID_DENIED_TTL_SECONDS,
   timedOutReason: RENDER_TIMED_OUT.reason,
 });
 

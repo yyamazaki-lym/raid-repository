@@ -65,7 +65,7 @@ export async function fetchMissingPracticeDays(
     if (isPublicDemo()) {
       // 締め切りなし: 空のときは計算の終わりまで待つ (Data Cache の頃と同じ)。
       const r = await demoSwr.get(
-        JSON.stringify([categoryId, mode, today]),
+        demoArg(categoryId, mode, today),
         Number.POSITIVE_INFINITY,
       );
       return r.ok ? r.value : null;
@@ -80,6 +80,49 @@ export async function fetchMissingPracticeDays(
     rethrowNextSentinel(err);
     console.warn("[practice-log-missing-days] failed:", err);
     return null;
+  }
+}
+
+/** 公開デモの保存先の引数。読み (`fetchMissingPracticeDays`) と消す側で同じ形にする。 */
+const demoArg = (categoryId: string, mode: ScheduleMode, today: string): string =>
+  JSON.stringify([categoryId, mode, today]);
+
+/** 消すときに回すモード (今のモードを読まずに両方消す)。 */
+const SCHEDULE_MODES: readonly ScheduleMode[] = ["sync", "native"];
+
+/**
+ * 2026-12-08 監査 RA-5: 欠けている日を変える書き込みの Server Action が、返る前に
+ * await して呼ぶ (公開デモでだけ働く。本番はキャッシュしていないので何もしない)。
+ *
+ * デモは 60 秒の SWR で配るので、書いた直後の `router.refresh()` は古い値を受け取り
+ * (取り直しは応答の後)、中止にした日・記録した日がカードに残っていた。もう一度
+ * 押すと「確定した日程が見つかりません」「ログか手動の記録があります」になる。
+ * 保存先の値を消して、次の描画でその場で計算させる。
+ *
+ * 判定は全コンテンツのログと全スケジュールの開催日を見る (`missingPracticeDays`)
+ * ので、1 つの書き込みで全コンテンツの結果が変わりうる。全コンテンツ × 両モードの
+ * 今日のキーを消す。失敗しても投げない (書き込みは済んでいる。60 秒で追いつく)。
+ */
+export async function invalidateMissingPracticeDays(): Promise<void> {
+  if (!isPublicDemo()) return;
+  try {
+    const { data, error } = await createSupabaseServiceRoleClient()
+      .from("categories")
+      .select("id");
+    if (error) {
+      console.warn("[practice-log-missing-days] invalidate: categories read failed:", error.message);
+      return;
+    }
+    const today = jstYmdString(new Date());
+    const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id);
+    await Promise.all(
+      ids.flatMap((id) =>
+        SCHEDULE_MODES.map((mode) => demoSwr.invalidate(demoArg(id, mode, today))),
+      ),
+    );
+  } catch (err) {
+    rethrowNextSentinel(err);
+    console.warn("[practice-log-missing-days] invalidate failed:", err);
   }
 }
 

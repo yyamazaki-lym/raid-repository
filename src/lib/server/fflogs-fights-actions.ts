@@ -6,6 +6,7 @@ import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
 import { syncFflogsFights } from "./fflogs-fights";
 import { deleteAttendanceActualsForReport } from "./attendance-actuals";
+import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 import { httpUrlError } from "@/lib/url-validation";
 import { parseYouTubeId } from "@/lib/youtube";
 import {
@@ -70,7 +71,12 @@ export async function syncFflogsFightsAction(): Promise<
   // 手動同期は「cookie を登録し直した / 公開設定を変えた」直後に押される
   // 想定なので、恒久失敗 (private) も含めて再試行する。cron は再試行しない。
   const result = await syncFflogsFights({ retryPermanentFailures: true });
-  if (result.ok) revalidateQuietly();
+  if (result.ok) {
+    revalidateQuietly();
+    // 2026-12-08 監査 RA-5: ログが入った日は欠けている日でなくなる。公開デモの
+    // キャッシュを返る前に捨てる。
+    await invalidateMissingPracticeDays();
+  }
   return result;
 }
 
@@ -87,6 +93,8 @@ export async function syncFflogsFightsAfterImportAction(): Promise<
   const result = await syncFflogsFights();
   if (!result.ok) return { ok: false, reason: result.reason };
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: 欠けている日 (公開デモのキャッシュ) を捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true, fightsUpserted: result.fightsUpserted };
 }
 
@@ -136,6 +144,8 @@ export async function importFflogsReportsAction(
   });
   if (!result.ok) return result;
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: 欠けている日 (公開デモのキャッシュ) を捨てる。
+  await invalidateMissingPracticeDays();
   return {
     ok: true,
     codesFound: codes.length,
@@ -435,6 +445,9 @@ export async function deleteFflogsReportAction(
   if (blockErr) return { ok: false, reason: dbError("除外登録", blockErr) };
 
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: ログが消えた日は欠けている日になりうる。公開デモの
+  // キャッシュを捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true, removedFights: removed?.length ?? 0 };
 }
 
@@ -708,6 +721,9 @@ export async function assignFflogsReportsToCategoryAction(
     .in("report_code", codes);
   if (ledgerErr) console.warn("[fflogs-fights] ledger assign failed:", ledgerErr.message);
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: コンテンツの付け替えで判定の範囲が変わる。公開デモの
+  // キャッシュを捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true, reports: codes.length, fights: updated?.length ?? 0 };
 }
 
@@ -818,6 +834,8 @@ export async function recategorizeFflogsReportsAction(text: string): Promise<
     }
   }
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: assign と同じ。
+  await invalidateMissingPracticeDays();
   return { ok: true, reports: codes.length, moved, unchanged };
 }
 

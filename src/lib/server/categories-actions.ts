@@ -106,6 +106,7 @@ import {
 } from "./discord-roles";
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
+import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 import {
   MAX_REGISTERED_SCHEDULES,
   MAX_SCHEDULE_NAME_LENGTH,
@@ -2129,6 +2130,8 @@ export async function deleteStoredPastSession(rawDate: string): Promise<{
     .delete()
     .eq("raw_date", trimmed);
   if (error) return { ok: false, reason: dbError("過去予定削除", error) };
+  // 2026-12-08 監査 RA-5: 開催日が減る。公開デモの欠けている日のキャッシュを捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 
@@ -2194,6 +2197,8 @@ export async function excludePastSessionAction(input: {
     } catch {
       // best-effort
     }
+    // 2026-12-08 監査 RA-5: 中止で開催日が減る。公開デモの欠けている日のキャッシュを捨てる。
+    await invalidateMissingPracticeDays();
     return { ok: true, method: "native-cancelled" };
   }
 
@@ -2218,6 +2223,9 @@ export async function excludePastSessionAction(input: {
     // という二重の劣化になっていた。今回の変更は DB (`excluded_at`) のみ
     // で外部 HTML は無関係なので、`deleteStoredPastSession` と同じく
     // クライアント側の `router.refresh()` (warm cache 再描画) に任せる。
+    // 2026-12-08 監査 RA-5: 欠けている日のキャッシュ (公開デモ) は捨てる (外部
+    // fetch は伴わない。保存先のキーを消すだけ)。
+    await invalidateMissingPracticeDays();
     return { ok: true, method: "excluded" };
   }
 
@@ -2247,6 +2255,8 @@ export async function excludePastSessionAction(input: {
     return { ok: false, reason: dbError("過去ログからの除外", insErr) };
   }
   // revalidatePath は上の marked 分岐と同じ理由で呼ばない。
+  // 2026-12-08 監査 RA-5: 上の marked 分岐と同じ。
+  await invalidateMissingPracticeDays();
   return { ok: true, method: "excluded" };
 }
 
@@ -2295,6 +2305,9 @@ export async function restoreExcludedPastSession(rawDate: string): Promise<{
   // revalidatePath は呼ばない (`excludePastSessionAction` の sync 分岐と
   // 同じ理由 — 外部 fetch のコールド再取得を誘発する)。設定ダイアログが
   // `router.refresh()` を発火する。
+  // 2026-12-08 監査 RA-5: 除外の取り消しで開催日が戻る。公開デモの欠けている日の
+  // キャッシュを返る前に捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 

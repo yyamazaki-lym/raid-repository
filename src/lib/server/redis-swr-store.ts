@@ -1,6 +1,6 @@
 import "server-only";
 import { Redis } from "@upstash/redis";
-import type { SwrEntry, SwrStore } from "./redis-swr";
+import type { SwrDeniedEntry, SwrEntry, SwrStore } from "./redis-swr";
 import { kvNamespace } from "@/lib/kv-namespace";
 
 /**
@@ -75,7 +75,7 @@ export function memoryStore(now: () => number = Date.now): SwrStore {
   };
   return {
     get: async (key) => live(key)?.value ?? null,
-    set: async (key, entry: SwrEntry<unknown>, ttlSeconds) => {
+    set: async (key, entry: SwrEntry<unknown> | SwrDeniedEntry, ttlSeconds) => {
       m.set(key, { value: entry, expiresAt: now() + ttlSeconds * 1000 });
       // カテゴリ数 × 数本しか入らない想定。増えすぎたら古い順に捨てる。
       if (m.size > 256) {

@@ -12,6 +12,7 @@ import {
 import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
+import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 
 /**
  * 練習ログの手動の記録 (2026-11-08、schema.sql 6b-13) の書き込み。
@@ -111,6 +112,8 @@ export async function saveManualPracticeDayAction(input: {
     if (error) return { ok: false, reason: saveError(error) };
   }
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: 公開デモの欠けている日のキャッシュを返る前に捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 
@@ -140,6 +143,8 @@ export async function deleteManualPracticeDayAction(input: {
     return { ok: false, reason: "記録が見つかりませんでした (消されたか、権限がありません)" };
   }
   revalidateQuietly();
+  // 2026-12-08 監査 RA-5: 公開デモの欠けている日のキャッシュを返る前に捨てる。
+  await invalidateMissingPracticeDays();
   return { ok: true };
 }
 
@@ -222,6 +227,9 @@ export async function cancelMissingPracticeDayAction(input: {
     } catch {
       // best-effort
     }
+    // 2026-12-08 監査 RA-5: 公開デモの欠けている日のキャッシュを返る前に捨てる
+    // (捨てないと中止にした日がカードに残り、もう一度押すと「見つかりません」)。
+    await invalidateMissingPracticeDays();
     return { ok: true, method: "native-cancelled", sessions: n };
   }
 
@@ -238,6 +246,8 @@ export async function cancelMissingPracticeDayAction(input: {
   if (error) return { ok: false, reason: dbError("過去ログからの除外", error) };
   const n = (data ?? []).length;
   if (n === 0) return { ok: false, reason: "その日の過去の日程が見つかりませんでした" };
+  // 2026-12-08 監査 RA-5: 上の native の分岐と同じ。
+  await invalidateMissingPracticeDays();
   return { ok: true, method: "excluded", sessions: n };
 }
 
