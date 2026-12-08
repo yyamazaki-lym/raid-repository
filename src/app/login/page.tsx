@@ -58,7 +58,12 @@ export default async function LoginPage({
   const errorMessage = describeError(error, m);
 
   return (
-    <main className="relative flex min-h-screen w-full flex-col items-center justify-center px-4 py-12">
+    // overflow-x-clip: 後光 (34rem = 544px) がスマホ幅からはみ出して、
+    // レイアウトの横幅を 523px まで広げていた (2026-12-08 監査。body の
+    // overflow-x-hidden ではモバイルのレイアウト viewport の拡大を止められない)。
+    // 横だけを切り、縦の呼吸と PC 幅での見た目はそのまま。clip は hidden と違い
+    // スクロール領域を作らないので、縦方向は visible のまま残る。
+    <main className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-clip px-4 py-12">
       {/* ロゴの後光。カードの背後で 8 秒周期にゆっくり呼吸する。 */}
       <div
         aria-hidden

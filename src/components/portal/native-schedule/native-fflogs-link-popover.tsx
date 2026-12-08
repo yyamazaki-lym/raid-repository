@@ -24,6 +24,7 @@ import { safeHref } from "@/lib/url-safe";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
 import { importRegisteredLogs } from "@/lib/logs-import-after-register";
+import { isSubmitEnter } from "@/lib/enter-key";
 
 /**
  * 2.9 (2026-06-10) TODO #73 follow-up: native スケジュール版の FFLogs URL
@@ -200,7 +201,7 @@ export function NativeFflogsLinkPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-300/70 transition-all hover:bg-amber-400/15 hover:text-amber-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 active:scale-95"
+        className="tap-target relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-300/70 transition-all hover:bg-amber-400/15 hover:text-amber-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 active:scale-95"
         aria-label={m.fflogsLink.triggerAria(displayDate)}
         title={m.fflogsLink.triggerTitle}
       >
@@ -272,7 +273,7 @@ export function NativeFflogsLinkPopover({
                         disabled={logsBusy}
                         aria-label={m.fflogsLink.deleteAria}
                         title={m.common.delete}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-400/15 hover:text-rose-200 disabled:opacity-50"
+                        className="tap-target relative inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-400/15 hover:text-rose-200 disabled:opacity-50"
                       >
                         <X className="h-3 w-3" aria-hidden />
                       </button>
@@ -286,6 +287,14 @@ export function NativeFflogsLinkPopover({
               <input
                 value={newLogsInput}
                 onChange={(e) => setNewLogsInput(e.target.value)}
+                onKeyDown={(e) => {
+                  // 「追加」と同じ条件で Enter から送る (変換確定の Enter は除く)
+                  if (!isSubmitEnter(e)) return;
+                  e.preventDefault();
+                  if (!logsBusy && newLogsInput.trim().length > 0) {
+                    void handleAddLogs();
+                  }
+                }}
                 placeholder="https://www.fflogs.com/reports/abc123..."
                 type="url"
                 inputMode="url"

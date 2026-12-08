@@ -26,6 +26,7 @@ import {
   updateCategoryLink,
 } from "@/lib/category-links-client";
 import { httpUrlError } from "@/lib/url-validation";
+import { isSubmitEnter } from "@/lib/enter-key";
 import type {
   CategoryLink,
   CategoryLinkKind,
@@ -241,7 +242,19 @@ export function LinkFormDialog({
           </div>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4 p-5">
+        <div
+          className="flex flex-col gap-4 p-5"
+          onKeyDown={(e) => {
+            // 2026-12-08 監査 RC-7: 1 行の入力欄 (URL / タイトル / Logs) の
+            // Enter で保存する。メモの Textarea は改行に使うので対象外。
+            // タイトル自動取得中の 2 度押しも止める。
+            if (!(e.target instanceof HTMLInputElement) || !isSubmitEnter(e)) {
+              return;
+            }
+            e.preventDefault();
+            if (!busy && !fetchingTitle) void onSubmit();
+          }}
+        >
           {/* URL input first — title fetcher reads it. */}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="link-url" className="text-xs text-foreground/80">

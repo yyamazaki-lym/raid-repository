@@ -13,7 +13,8 @@
  *      足したのに訳を足し忘れると、ここで落ちる
  *   3. 配線: root layout に ServerTextLocalizer があり、英語表示のときだけ
  *      辞書を読み込む。画面の中に出すエラー (`setError(r.reason)` など) は
- *      `sr(...)` で訳す
+ *      `sr(...)` で訳す。2026-12-08 (RC-5) から、複数行の呼び出しと、状態に
+ *      入れた結果の `.reason` を表示で読む形 (`{c.reason}` など) も見る
  *
  * `--stale` を付けると、辞書にあるがソースから消えたキーを出す (棚卸し用)。
  */
@@ -203,17 +204,74 @@ try {
       "src/components/portal/settings/logs-notify-section.tsx": /loadFailed\(sr\(loadError\)\)/,
       "src/components/portal/settings/report-discovery.tsx": /loadFailed\(sr\(loadError\)\)/,
     };
+    // 2026-12-08 監査 RC-5: 状態に入れるときに sr(...) で訳しているので、
+    // 表示側の `{state.reason}` はそのまま出してよいもの。
+    const SET_TRANSLATED = {
+      "src/components/portal/logs/mitigation-draft-panel.tsx": /reason: sr\(r\.reason\)/,
+      "src/components/portal/logs/pull-detail-panel.tsx": /setLeadUp\(\{ kind: "error", reason: sr\(r\.reason\) \}\)/,
+    };
+    // Server Action の日本語の理由ではないもの (訳の対象外)。
+    const NOT_SERVER_TEXT = {
+      // Promise の reject 理由 (chunk の読み込み失敗の判定に使う。表示しない)
+      "src/components/portal/chunk-error-handler.tsx": /event\.reason/,
+      // DB の生のエラー文 (error.message) を診断用に font-mono で出す server component
+      "src/app/(portal)/category/page.tsx": /\{result\.reason\}/,
+    };
+    // 理由をコードとして受け取り、自前で文言に変える関数 (訳の経路が別)
+    const CODE_TRANSLATORS = /\b(?:humanizeFflogsSyncReason|explainNoMatchReason)\($/;
     const raw = [];
     for (const f of [...walk("src/components"), ...walk("src/app")]) {
       const rel = relative(".", f).replace(/\\/g, "/");
       if (rel.includes("/api/") || !rel.endsWith(".tsx")) continue;
-      const lines = readFileSync(f, "utf8").split("\n");
+      const text = readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+      const lines = text.split("\n");
       lines.forEach((line, i) => {
-        if (!/\bset[A-Z]\w*\(/.test(line) || !/\.reason\b/.test(line)) return;
-        if (/\bsr\(/.test(line)) return;
-        const rule = RENDER_TRANSLATED[rel];
-        if (rule && rule.test(lines.join("\n"))) return;
-        raw.push(`${rel}:${i + 1}`);
+        // 2026-12-08 監査 RC-5 で広げた: 以前は `set*(` と `.reason` が同じ行に
+        // あるときだけ見ていたため、次の形が素通りしていた。
+        //   - 複数行に分かれた呼び出し (`setError(\n  m.x(result.reason))`)
+        //   - 状態に入れた結果を表示で読む (`{c.reason}` /
+        //     `m.x.errorPrefix(\n  importResult.reason ?? …)` /
+        //     `t.discordError(it.reason ?? …)`)
+        // そこで `.reason` を読む箇所をすべて拾い、次のものだけを除く:
+        //   - 真偽の判定・比較 (`x.reason &&` / `x.reason ?` / `=== ` など)
+        //   - 文の中に toast. (トーストは横取りして訳す) か sr( がある
+        //   - 値を運ぶだけの代入 (`reason: r.reason` / `fatal = r.reason` /
+        //     `const msg = … r.reason`)。
+        //     ただし set*( の中なら状態に入るので対象 (従来どおり)
+        //   - 理由のコードを文言に変える関数の引数
+        for (const m of line.matchAll(/[\w)\]]\.reason\b/g)) {
+          const after = line.slice(m.index + m[0].length);
+          if (/^\s*(?:&&|\?(?![?.])|===|!==|\)\s*(?:\{|return\b|$))/.test(after)) continue;
+          if (/^\.(?:includes|startsWith|endsWith)\(/.test(after)) continue; // 判定に使うだけ
+          if (/^\s*(?:\?\?=|=(?!=))/.test(after)) continue; // 代入の左辺
+          const before = line.slice(0, m.index + 1);
+          if (CODE_TRANSLATORS.test(before.replace(/[\w.]+$/, ""))) continue;
+          // 文の頭まで遡る (8 行まで)。`;` `{` `}` `=>` で終わる行、JSX の
+          // 開きタグの行、コメントの行で止める。
+          let ctx = line;
+          for (let j = i - 1; j >= Math.max(0, i - 8); j--) {
+            const t = lines[j].trim();
+            if (/[;{}]$/.test(t) || /=>$/.test(t) || /^<|^\{\/\*|^\/\/|^\/?\*/.test(t)) break;
+            ctx = lines[j] + "\n" + ctx;
+          }
+          if (/\btoast\.|\bsr\(/.test(ctx)) continue;
+          const inSetter = /\bset[A-Z]\w*\(/.test(ctx);
+          const plumbing =
+            /^\s*(?:const|let)\s+\w+\s*=/.test(ctx) ||
+            /\breason\s*:\s*[^,]*$/.test(before) ||
+            /^\s*[\w.]+\s*(?:=|\?\?=)\s*[\w.]*$/.test(before) ||
+            /\breason=\{[\w.]*$/.test(before);
+          if (plumbing && !inSetter) continue;
+          if (inSetter) {
+            const rule = RENDER_TRANSLATED[rel];
+            if (rule && rule.test(text)) continue;
+          }
+          const setRule = SET_TRANSLATED[rel];
+          if (!inSetter && setRule && setRule.test(text)) continue;
+          const nsRule = NOT_SERVER_TEXT[rel];
+          if (nsRule && nsRule.test(line)) continue;
+          raw.push(`${rel}:${i + 1}`);
+        }
       });
     }
     check("画面の中に出すエラーは訳してから出す", raw, []);

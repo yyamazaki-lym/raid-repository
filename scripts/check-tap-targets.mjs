@@ -2,7 +2,8 @@
  * スマホ表示の修正 (2026-10-01 監査 U-2 / U-3 / U-8 / U-10) の検査。
  * 実行: `node scripts/check-tap-targets.mjs`
  *
- *   1. U-8: 24 / 28px (`h-6 w-6` / `h-7 w-7`) のクリック要素は `tap-target`
+ *   1. U-8: 16〜28px (`h-4 w-4` 〜 `h-7 w-7`。2026-12-08 RC-3 で 16 / 20px と
+ *      テンプレート文字列で大きさを差し込む形を追加) のクリック要素は `tap-target`
  *      (タッチ端末でだけ当たり判定を 40px 四方に広げる) と position を持つ。
  *      新しく小さなボタンを足したときの付け忘れをここで止める
  *   2. U-8: globals.css の `.tap-target::after` が `(pointer: coarse)` の中だけ
@@ -45,45 +46,91 @@ const INTERACTIVE = new Set([
   "DialogTrigger",
 ]);
 
+// 小さな正方形の大きさ。2026-12-08 監査 RC-3: 16 / 20px (`h-4 w-4` / `h-5 w-5`)
+// も対象にした (以前は 24 / 28px だけで、もっと小さいボタンが素通りしていた)。
+const SMALL_SIZE = /\bh-([4-7]) w-\1\b/;
+// クラスを変数に入れて差し込む形も拾うため、小さな大きさを含む変数の定義を
+// 集める。2 つの形がある:
+//   - `const triggerSizeClass = compact ? "h-4 w-4" : "h-5 w-5";` を
+//     className={`... ${triggerSizeClass} ...`} とテンプレート文字列で使う
+//   - `const triggerClass = updated\n ? "relative ... h-5 w-5 ..."\n : "...";` を
+//     className={triggerClass} とそのまま渡す (定義が複数行にまたがる)
+// 初期化式に JSX (`<`) や関数 (`=>`) を含むものは部品の定義なので除く。
+const VAR_DEF = /\b(?:const|let)\s+(\w+)\s*=([^;]*?);/g;
+// 例外の印。開きタグから大きさの行までのどこかに理由つきで書く
+// (例: 密に並ぶ小箱で、広げると隣の箱の当たり判定を奪うもの)。
+const EXEMPT = /tap-target 対象外: \S/;
+
 console.log("1. 小さなクリック要素に tap-target");
 {
   const missing = [];
   const unpositioned = [];
   const unknown = [];
+  const exempted = [];
   let tagged = 0;
   for (const file of walk("src")) {
     const rel = relative(".", file).replace(/\\/g, "/");
-    const lines = readFileSync(file, "utf8").split("\n");
+    // CRLF でも行末の \r が判定に混ざらないように正規化する。
+    const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    const lines = text.split("\n");
+    const sizeVars = new Map(); // 変数名 → 初期化式
+    const defLines = new Set(); // 変数の定義が占める行 (使う側ではない)
+    for (const m of text.matchAll(VAR_DEF)) {
+      const init = m[2];
+      if (!SMALL_SIZE.test(init) || init.includes("<") || init.includes("=>")) continue;
+      sizeVars.set(m[1], init);
+      const start = text.slice(0, m.index).split("\n").length - 1;
+      const end = start + m[0].split("\n").length - 1;
+      for (let k = start; k <= end; k++) defLines.add(k);
+    }
+    // 行が使っている小さな大きさの変数の初期化式 (無ければ空)
+    const varInits = (line) =>
+      [...sizeVars]
+        .filter(([v]) => line.includes("${" + v + "}") || line.includes(`className={${v}}`))
+        .map(([, init]) => init)
+        .join(" ");
     lines.forEach((line, i) => {
-      if (!/\b(h-6 w-6|h-7 w-7)\b/.test(line)) return;
+      if (defLines.has(i)) return; // 変数の定義そのもの
+      const inits = varInits(line);
+      if (!SMALL_SIZE.test(line) && inits === "") return;
       // 要素の開きタグを 40 行まで遡って探す (className は属性の最後の方にあり、
-      // 間に onClick の本体が挟まることがある)。開きタグは行頭の `<名前` に限る。
+      // 間に onClick の本体が挟まることがある)。開きタグは行頭の `<名前` に限る
+      // (名前は数字を含みうる: `<Loader2` `<Trash2` などのアイコン)。
       let tag = null;
+      let tagLine = i;
       let dragHandle = false;
       for (let j = i; j >= Math.max(0, i - 40); j--) {
         if (/\{\.\.\.listeners\}/.test(lines[j])) dragHandle = true;
-        const m = /^<([A-Za-z.]+)(?=[\s>]|$)/.exec(lines[j].trim());
+        const m = /^<([A-Za-z][A-Za-z0-9.]*)(?=[\s>/]|$)/.exec(lines[j].trim());
         if (m) {
           tag = m[1];
+          tagLine = j;
           break;
         }
       }
+      // tap-target と position は、その行か、差し込んだ変数の初期化式にあればよい
+      const classText = `${line} ${inits}`;
       const interactive = INTERACTIVE.has(tag) || dragHandle;
       if (!interactive) {
         // 付いているのに対話要素と判定できない = この検査の取りこぼし
-        if (/\btap-target\b/.test(line)) unknown.push(`${rel}:${i + 1} <${tag}>`);
+        if (/\btap-target\b/.test(classText)) unknown.push(`${rel}:${i + 1} <${tag}>`);
         return;
       }
-      if (!/\btap-target\b/.test(line)) {
+      if (lines.slice(tagLine, i + 1).some((l) => EXEMPT.test(l))) {
+        exempted.push(`${rel}:${i + 1}`);
+        return;
+      }
+      if (!/\btap-target\b/.test(classText)) {
         missing.push(`${rel}:${i + 1} <${tag}>`);
         return;
       }
       tagged += 1;
-      if (!/\b(relative|absolute|fixed|sticky)\b/.test(line)) {
+      if (!/\b(relative|absolute|fixed|sticky)\b/.test(classText)) {
         unpositioned.push(`${rel}:${i + 1}`);
       }
     });
   }
+  console.log(`  (例外の印つき ${exempted.length} 件: ${exempted.join(", ") || "なし"})`);
   check("付け忘れ 0 件", missing, []);
   check("tap-target の要素は position を持つ", unpositioned, []);
   check("tap-target の要素はすべて対話要素と判定できる", unknown, []);

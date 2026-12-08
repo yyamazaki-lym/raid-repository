@@ -65,7 +65,7 @@ export function SessionMemoDot({
       aria-label={m.memo.countOpenAria(count)}
       title={m.memo.countOpenTitle(count)}
       className={
-        "group/memodot inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--neon-violet)]/18 " +
+        "group/memodot tap-target relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--neon-violet)]/18 " +
         className
       }
     >

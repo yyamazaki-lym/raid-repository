@@ -49,6 +49,7 @@ import { toXivgearEmbedUrl } from "@/lib/xivgear-url";
 import { fetchXivgearSummaryAction } from "@/lib/server/xivgear-actions";
 import type { XivgearSheetSummary } from "@/lib/xivgear-set";
 import { safeHref } from "@/lib/url-safe";
+import { isSubmitEnter } from "@/lib/enter-key";
 import { PERF_CHIP, perfForRatio } from "@/lib/perf-tone";
 import { getStoredAuthorName } from "@/lib/schedule-memos-client";
 import {
@@ -69,6 +70,7 @@ import {
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 
 /**
  * ロットタブの上に置く 2 パネル (TODO #94)。
@@ -155,7 +157,10 @@ export function LootWeeklyPanel({
           type="button"
           onClick={() => setCollapsed(!collapsed)}
           aria-expanded={!collapsed}
-          className="flex min-w-0 items-center gap-2 rounded px-1 text-left hover:bg-secondary/30"
+          // 2026-12-08 監査: 375px 幅では見出しと「11/24(火) 17:00 〜」が 1 行に
+          // 収まらず 11px はみ出していた。折り返しを許して、週の表示は見出しの
+          // 下の行へ回す (断片の中では折らない)。
+          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded px-1 text-left hover:bg-secondary/30"
         >
           <ChevronDown
             className={
@@ -286,6 +291,7 @@ export function BisLinksPanel({
   const router = useRouter();
   const confirm = useConfirm();
   const m = useMessages();
+  const sr = useServerText();
   const [editing, setEditing] = useState<BisEditState>(null);
   const [busy, setBusy] = useState(false);
 
@@ -408,7 +414,8 @@ export function BisLinksPanel({
               linkId: link.id,
               loading: false,
               summary: r.ok ? r.summary : null,
-              reason: r.ok ? null : r.reason,
+              // 要約の下に出す失敗理由は表示言語に訳して入れる (RC-5)
+              reason: r.ok ? null : sr(r.reason),
             }
           : cur,
       );
@@ -502,7 +509,7 @@ export function BisLinksPanel({
               }}
               aria-label={m.bis.closePreviewAria}
               title={m.common.close}
-              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+              className="tap-target relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
             >
               <X className="h-3 w-3" aria-hidden />
             </button>
@@ -559,7 +566,18 @@ export function BisLinksPanel({
               {m.bis.dialogDesc}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-3">
+          <div
+            className="flex flex-col gap-3"
+            onKeyDown={(e) => {
+              // 2026-12-08 監査 RC-7: どの欄 (すべて 1 行) でも Enter で保存する。
+              // 保存ボタンと同じく保存中は送らない。
+              if (!(e.target instanceof HTMLInputElement) || !isSubmitEnter(e)) {
+                return;
+              }
+              e.preventDefault();
+              if (!busy) void onSave();
+            }}
+          >
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="bis-label">{m.bis.labelLabel}</Label>
               <Input

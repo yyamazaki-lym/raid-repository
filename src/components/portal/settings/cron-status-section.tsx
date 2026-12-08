@@ -16,6 +16,7 @@ import {
 import { jstDateTimeString } from "@/lib/jst-date";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 import { CollapsibleSection, SectionBadge } from "./collapsible-section";
 
 /**
@@ -37,6 +38,8 @@ export function CronStatusSection({
   canEdit: boolean;
 }) {
   const m = useMessages();
+  // 処理が記録した失敗理由 (日本語) を表示言語に訳す (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
   const [pending, startTransition] = useTransition();
   const [loaded, setLoaded] = useState(false);
   // 読めなかったことだけを画面に出し、理由はトーストで出す (トーストは
@@ -181,7 +184,7 @@ export function CronStatusSection({
                     >
                       {m.cronStatus.outcome(status.outcome)}
                     </span>
-                    {status.reason ? ` — ${status.reason}` : ""}
+                    {status.reason ? ` — ${sr(status.reason)}` : ""}
                   </span>
                   {status.consecutiveErrors > 1 ? (
                     <span className="text-[12px] text-rose-300">
@@ -190,7 +193,7 @@ export function CronStatusSection({
                   ) : null}
                   {status.outcome !== "error" && status.lastErrorAt ? (
                     <span className="text-[12px] text-muted-foreground/80 tabular-nums">
-                      {m.cronStatus.lastError(fmt(status.lastErrorAt), status.lastErrorReason ?? "")}
+                      {m.cronStatus.lastError(fmt(status.lastErrorAt), sr(status.lastErrorReason))}
                     </span>
                   ) : null}
                   {isStale ? (

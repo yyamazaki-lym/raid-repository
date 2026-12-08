@@ -94,7 +94,7 @@ export function PastSessionRemoveButton({
       aria-label={m.pastRemove.ariaLabel(displayDate)}
       title={m.pastRemove.title}
       className={
-        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded " +
+        "tap-target relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded " +
         "text-muted-foreground/70 transition-all hover:bg-rose-500/15 hover:text-rose-300 " +
         "focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/60 active:scale-95 " +
         "disabled:opacity-40"

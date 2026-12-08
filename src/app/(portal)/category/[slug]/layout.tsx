@@ -58,9 +58,10 @@ export default async function CategoryDetailLayout({
       </div>
 
       {/* TODO #26 (2.1, 2026-04-29): 自由記述の説明文。空欄なら描画しない。
-          whitespace-pre-line で改行を維持。 */}
+          whitespace-pre-line で改行を維持。break-words: 長い URL を貼っても
+          375px 幅でページが横にはみ出さないように折る (2026-12-08 監査 RC-10)。 */}
       {category?.description && (
-        <p className="text-muted-foreground text-xs leading-relaxed whitespace-pre-line">
+        <p className="text-muted-foreground text-xs leading-relaxed whitespace-pre-line break-words">
           {category.description}
         </p>
       )}

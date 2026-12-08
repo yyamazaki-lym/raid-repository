@@ -6,6 +6,7 @@ import { Check, Eye, Plus, Tag, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { useMessages } from "@/lib/i18n/client";
+import { isSubmitEnter } from "@/lib/enter-key";
 import {
   LINK_TAG_MAX_LENGTH,
   linkTagToneClass,
@@ -118,21 +119,27 @@ export function LinkCardFooter({
                 (active ? " ring-1 ring-[var(--neon-cyan)]/70" : "")
               }
             >
+              {/* relative z-[1]: 隣の × の広げた当たり判定 (tap-target) が
+                  タグ名の上に重なっても、タグ名を押したら絞り込みになるように
+                  タグ名を前に出す (× を押したつもりでないのにタグが外れない)。 */}
               <button
                 type="button"
                 onClick={() => onToggleTagFilter(label)}
                 title={m.linkCard.filterByTagTitle(label)}
-                className="px-1.5 py-0.5 transition-opacity hover:opacity-80"
+                className="relative z-[1] px-1.5 py-0.5 transition-opacity hover:opacity-80"
               >
                 {label}
               </button>
               {canEdit && (
+                // 2026-12-08 監査 RC-3: × は 10px のアイコンだけで、スマホでは
+                // 押しにくかった。見た目はそのままで、タッチ端末でだけ当たり
+                // 判定を 40px に広げる (タグ名の上は上の z-[1] でタグ名が勝つ)。
                 <button
                   type="button"
                   onClick={() => removeTag(label)}
                   disabled={pending}
                   aria-label={m.linkCard.removeTagAria(label)}
-                  className="pr-1 opacity-50 transition-opacity hover:opacity-100 disabled:opacity-30"
+                  className="tap-target relative pr-1 opacity-50 transition-opacity hover:opacity-100 disabled:opacity-30"
                 >
                   <X className="h-2.5 w-2.5" aria-hidden />
                 </button>
@@ -145,7 +152,8 @@ export function LinkCardFooter({
             type="button"
             onClick={() => setAdding(true)}
             title={m.linkCard.addTagTitle}
-            className="inline-flex items-center gap-1 rounded-sm border border-dashed border-border/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/45 hover:text-foreground"
+            // relative z-[1]: 左隣のタグの × の広げた当たり判定より前に出す
+            className="relative z-[1] inline-flex items-center gap-1 rounded-sm border border-dashed border-border/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/45 hover:text-foreground"
           >
             <Tag className="h-2.5 w-2.5 shrink-0" aria-hidden />
             {m.linkCard.addTag}
@@ -164,7 +172,8 @@ export function LinkCardFooter({
               placeholder={m.linkCard.tagPlaceholder}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                // 変換確定の Enter ではタグを足さない (2026-12-08 監査 RC-7)
+                if (isSubmitEnter(e)) {
                   e.preventDefault();
                   addTag(draft);
                 } else if (e.key === "Escape") {

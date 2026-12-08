@@ -19,6 +19,7 @@ import { MEMBER_DATA_TARGETS, memberDataTotal } from "@/lib/member-data";
 import type { NativeMemberRowFull } from "@/lib/schedule/native-admin-client";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { isSubmitEnter } from "@/lib/enter-key";
 import { CollapsibleSection } from "./collapsible-section";
 import { UnresolvedLogNames } from "./unresolved-log-names";
 import { MEMBER_ROLES } from "@/lib/member-roles";
@@ -623,7 +624,18 @@ export function NativeMembersSection({
           <span className="font-mono text-[11px] tracking-[0.18em] text-muted-foreground uppercase">
             Add member
           </span>
-          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+          <div
+            className="flex flex-col gap-1.5 sm:flex-row sm:items-center"
+            onKeyDown={(e) => {
+              // 2026-12-08 監査 RC-7: 3 つの欄のどれでも Enter で「追加」する
+              // (この行の操作は追加だけ。変換確定の Enter は除く)。
+              if (!(e.target instanceof HTMLInputElement) || !isSubmitEnter(e)) {
+                return;
+              }
+              e.preventDefault();
+              if (!pending) onAdd();
+            }}
+          >
             <div className="flex items-center gap-1 sm:flex-1">
               <Input
                 type="text"

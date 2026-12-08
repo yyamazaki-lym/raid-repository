@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { onOpenSettings } from "@/lib/portal-commands";
 import { openSettingsSection } from "./settings/collapsible-section";
 import { useRouter } from "next/navigation";
-import { Settings, Save, Loader2 } from "lucide-react";
+import { Settings } from "lucide-react";
 import { toast } from "sonner";
 import { whenToasterReady } from "@/lib/toaster-ready";
 import { isFflogsOauthErrorCode } from "@/lib/fflogs-oauth-error";
@@ -18,11 +18,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  getDiscordScheduleChannelId,
-  getScheduleSourceModeFromDb,
-} from "@/lib/schedule-url-store";
-import { setDiscordScheduleChannelIdAction } from "@/lib/server/categories-actions";
+import { getScheduleSourceModeFromDb } from "@/lib/schedule-url-store";
 import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
 import {
   fetchNativeScheduleAdminAux,
@@ -57,9 +53,9 @@ import { SettingsMessagesProvider } from "./settings/settings-messages";
  * once any one of them saves.
  *
  * TODO #66 (2026-05-02): 1,723 行 / 88 KB の単一ファイルから 5 つの
- * sub-component に分割。本体はシェル (Dialog 制御 + 共通 channelId
- * state + 保存ボタン) のみ保持。各 section 固有の state は section
- * 内部で完結。
+ * sub-component に分割。本体はシェル (Dialog 制御 + 閉じるボタン) のみ
+ * 保持。各 section 固有の state は section 内部で完結 (2026-12-08 RC-8 で
+ * 最後に残っていた Discord チャンネル ID も節の中へ移した)。
  *
  * Sections:
  *   - ScheduleSourceSection: character-sheets スケジュールの登録 / 切替
@@ -130,8 +126,6 @@ function SettingsDialogBody({
   const router = useRouter();
   const m = useMessages();
   const [open, setOpen] = useState(defaultOpen);
-  const [channelId, setChannelId] = useState("");
-  const [busy, setBusy] = useState(false);
   // TODO #2 phase 1 (2026-05-07): mode で sync 専用セクションの表示を
   // 切替える。`sync` 以外では URL / Discord channel ID は無関係なので
   // 折り畳んで UI ノイズを減らす。
@@ -204,22 +198,19 @@ function SettingsDialogBody({
     if (defaultSection) openSettingsSection(defaultSection);
   }, [defaultSection]);
 
-  // Initial fetch of channelId + mode on open. channelId は Save ボタン
-  // 経由で永続化、mode は ScheduleSourceModeSection 内で即時保存。ここでは
-  // 現在値を読み出して表示制御に使うのみ。
+  // Initial fetch of mode on open. mode は ScheduleSourceModeSection 内で
+  // 即時保存。ここでは現在値を読み出して表示制御に使うのみ。
   //
   // 2026-09-18: スケジュール URL は複数登録 + 切替になり、読み書きとも
   // ScheduleSourceSection の中で完結するので、ここでは扱わない。
+  // 2026-12-08 (RC-8): Discord チャンネル ID も PastSessionsSection の中で
+  // 読み書きするようにしたので、ここでは扱わない。
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     void (async () => {
-      const [currentChannel, currentMode] = await Promise.all([
-        getDiscordScheduleChannelId(),
-        getScheduleSourceModeFromDb(),
-      ]);
+      const currentMode = await getScheduleSourceModeFromDb();
       if (!cancelled) {
-        setChannelId(currentChannel ?? "");
         if (
           currentMode === "native" ||
           currentMode === "disabled" ||
@@ -258,21 +249,6 @@ function SettingsDialogBody({
       cancelled = true;
     };
   }, [open, mode, adminAuxTick]);
-
-  const onSave = async () => {
-    setBusy(true);
-    // スケジュール URL の登録・切替は ScheduleSourceSection 内で即時保存
-    // されるので、この保存ボタンが持つのは Discord チャンネル ID だけ。
-    const channelResult = await setDiscordScheduleChannelIdAction(channelId);
-    setBusy(false);
-    if (!channelResult.ok) {
-      toast.error(m.settingsDialog.toastChannelError(channelResult.reason));
-      return;
-    }
-    toast.success(m.settingsDialog.toastSaved);
-    setOpen(false);
-    router.refresh();
-  };
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -316,11 +292,7 @@ function SettingsDialogBody({
             <ScheduleSourceSection open={open} canEdit={canEdit} />
           )}
           {canEdit && mode === "sync" && (
-            <PastSessionsSection
-              open={open}
-              channelId={channelId}
-              onChannelIdChange={setChannelId}
-            />
+            <PastSessionsSection open={open} />
           )}
           {/* 2026-09-18 (段階 1): どのスケジュールを見ているかが、下の節
               (メンバー / 中止した日程 / 既定時刻…) の意味を決めるので、
@@ -438,36 +410,20 @@ function SettingsDialogBody({
           )}
         </div>
 
+        {/* 2026-12-08 監査 RC-8: フッターは「閉じる」だけ。以前の「保存」は
+            Discord チャンネル ID 1 欄しか保存せず (他の節は節ごとに即時保存)、
+            「キャンセル」は何も戻さず、ADMIN 以外にも出て押すと失敗していた。
+            チャンネル ID の保存は PastSessionsSection の中の「保存」へ移した。 */}
         <DialogFooter className="-mx-0 -mb-0 mt-0 flex-row items-center justify-end gap-2 rounded-b-xl border-t border-border/40 bg-secondary/30 p-3">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setOpen(false)}
-            disabled={busy}
             className="text-[11px] tracking-normal"
           >
-            {m.common.cancel}
+            {m.common.close}
           </Button>
-          {/* Save ボタンは sync mode の URL / channel ID 保存専用。native /
-              disabled mode では URL / channelId 入力欄が非表示なので保存
-              ボタンも隠す (それぞれの section が即時保存する設計)。 */}
-          {mode === "sync" && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={onSave}
-              disabled={busy}
-              className="gap-1.5 text-[11px] tracking-normal"
-            >
-              {busy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              ) : (
-                <Save className="h-3.5 w-3.5" aria-hidden />
-              )}
-              {busy ? m.common.saving : m.common.save}
-            </Button>
-          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

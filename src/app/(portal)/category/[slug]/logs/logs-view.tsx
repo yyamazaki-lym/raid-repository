@@ -92,6 +92,7 @@ import {
 } from "@/lib/fflogs-url";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 import { DayRow } from "@/components/portal/logs/day-row";
 import { FailedList } from "@/components/portal/logs/failed-list";
 import { OffsetDialog } from "@/components/portal/logs/offset-dialog";
@@ -231,6 +232,8 @@ export function LogsView({
   const confirm = useConfirm();
   const m = useMessages();
   const locale = useLocale();
+  // 診断の取得記録に残った失敗理由 (日本語) を表示言語に訳す (2026-12-08 監査 RC-5)。
+  const sr = useServerText();
   const [syncing, startSync] = useTransition();
   // 2026-08-30 実機報告「ノーマルのものを登録してしまった際に削除できない」。
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
@@ -1067,7 +1070,7 @@ export function LogsView({
                       : !d.ledger
                         ? m.logsImport.diagNotInLedger
                         : !d.ledger.ok
-                          ? m.logsImport.diagFailed(d.ledger.reason ?? "?")
+                          ? m.logsImport.diagFailed(sr(d.ledger.reason) || "?")
                           : m.logsImport.diagOk(
                               d.ledger.zoneName ?? m.logsImport.diagNone,
                               d.ledger.title ?? m.logsImport.diagNone,

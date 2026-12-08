@@ -144,6 +144,9 @@ export function PullBoxRow({
               aria-label={title}
               className={
                 // 20px 角 + gap-1 (4px) で 24px ピッチ (docstring の 2.5.8)。
+                // tap-target 対象外: 24px 間隔で密に並ぶ箱なので、40px に広げると
+                // 隣の箱の上に重なって別の pull を開いてしまう (後ろの箱が勝つ)。
+                // 間隔で 24px の目標を満たす形 (WCAG 2.5.8 の spacing 例外) を取る。
                 "grid h-5 w-5 place-items-center rounded-sm border font-mono text-[11px] leading-none tabular-nums transition-transform hover:scale-110 " +
                 tone +
                 // 討伐は枠を強調して列の中で目を引かせる (色は上のスケール

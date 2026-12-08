@@ -89,7 +89,7 @@ export function SessionActionIcons({
         <DropdownMenuTrigger
           aria-label={m.actionIcons.videosPickAria(displayDate, videoLinks.length)}
           title={m.actionIcons.videosPickTitle(videoLinks.length)}
-          className={`relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-[var(--neon-cyan)]/85 transition-all hover:bg-[var(--neon-cyan)]/15 hover:text-[var(--neon-cyan)] hover:shadow-[0_0_10px_-2px_var(--neon-cyan)] data-popup-open:bg-[var(--neon-cyan)]/15 data-popup-open:text-[var(--neon-cyan)]`}
+          className={`tap-target relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-[var(--neon-cyan)]/85 transition-all hover:bg-[var(--neon-cyan)]/15 hover:text-[var(--neon-cyan)] hover:shadow-[0_0_10px_-2px_var(--neon-cyan)] data-popup-open:bg-[var(--neon-cyan)]/15 data-popup-open:text-[var(--neon-cyan)]`}
         >
           <Film className={iconSizeClass} aria-hidden />
           <span
@@ -194,7 +194,7 @@ export function SessionActionIcons({
         rel="noopener noreferrer"
         aria-label={m.actionIcons.fflogsOpenAria(displayDate)}
         title="FFLogs"
-        className={`inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-amber-300/85 transition-all hover:bg-amber-400/15 hover:text-amber-200 hover:shadow-[0_0_10px_-2px_rgba(251,191,36,0.6)]`}
+        className={`tap-target relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-amber-300/85 transition-all hover:bg-amber-400/15 hover:text-amber-200 hover:shadow-[0_0_10px_-2px_rgba(251,191,36,0.6)]`}
       >
         <BarChart3 className={iconSizeClass} aria-hidden />
       </a>
@@ -205,7 +205,7 @@ export function SessionActionIcons({
         <DropdownMenuTrigger
           aria-label={m.actionIcons.fflogsPickAria(displayDate, logsCandidates.length)}
           title={m.actionIcons.fflogsPickTitle(logsCandidates.length)}
-          className={`relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-amber-300/85 transition-all hover:bg-amber-400/15 hover:text-amber-200 hover:shadow-[0_0_10px_-2px_rgba(251,191,36,0.6)] data-popup-open:bg-amber-400/15 data-popup-open:text-amber-200`}
+          className={`tap-target relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-amber-300/85 transition-all hover:bg-amber-400/15 hover:text-amber-200 hover:shadow-[0_0_10px_-2px_rgba(251,191,36,0.6)] data-popup-open:bg-amber-400/15 data-popup-open:text-amber-200`}
         >
           <BarChart3 className={iconSizeClass} aria-hidden />
           <span
@@ -278,7 +278,7 @@ function renderSingleVideoLink(
         rel="noopener noreferrer"
         aria-label={m.actionIcons.videoOpenExternalAria(v.categoryName, v.videoTitle)}
         title={m.actionIcons.videoTitle(v.categoryName, v.videoTitle, true)}
-        className={`inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-[var(--neon-cyan)]/85 transition-all hover:bg-[var(--neon-cyan)]/15 hover:text-[var(--neon-cyan)] hover:shadow-[0_0_10px_-2px_var(--neon-cyan)]`}
+        className={`tap-target relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-[var(--neon-cyan)]/85 transition-all hover:bg-[var(--neon-cyan)]/15 hover:text-[var(--neon-cyan)] hover:shadow-[0_0_10px_-2px_var(--neon-cyan)]`}
       >
         <Film className={iconSizeClass} aria-hidden />
       </a>
@@ -292,7 +292,7 @@ function renderSingleVideoLink(
       prefetch={false}
       aria-label={m.actionIcons.videoOpenAria(v.categoryName, v.videoTitle)}
       title={m.actionIcons.videoTitle(v.categoryName, v.videoTitle, false)}
-      className={`inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-[var(--neon-cyan)]/85 transition-all hover:bg-[var(--neon-cyan)]/15 hover:text-[var(--neon-cyan)] hover:shadow-[0_0_10px_-2px_var(--neon-cyan)]`}
+      className={`tap-target relative inline-flex ${triggerSizeClass} shrink-0 items-center justify-center rounded text-[var(--neon-cyan)]/85 transition-all hover:bg-[var(--neon-cyan)]/15 hover:text-[var(--neon-cyan)] hover:shadow-[0_0_10px_-2px_var(--neon-cyan)]`}
     >
       <Film className={iconSizeClass} aria-hidden />
     </Link>
