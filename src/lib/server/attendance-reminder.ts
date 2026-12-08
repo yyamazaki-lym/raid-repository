@@ -20,6 +20,7 @@ import {
   getJstHour,
   isUnanswered,
   jstDayKey,
+  jstDayUtcRange,
   parseIntSetting,
   parseJsonRecord,
   parseJsonStringArray,
@@ -111,6 +112,23 @@ export type ReminderPreview = {
 export type ReminderResult =
   | { ok: true; posted: number; skipped: number; reason?: string }
   | { ok: false; reason: string };
+
+/**
+ * 催促の対象を集める読み取りが失敗した (RD-2、2026-12-08 監査)。
+ * 「対象の予定なし」(空配列) と区別して、cron では失敗として記録する。
+ */
+class ReminderReadError extends Error {
+  /**
+   * どの表か + DB の生のエラー文 (サーバーのログにだけ出す。画面と cron の
+   * 記録には固定の文を返す — `dbError` と同じ方針)。
+   */
+  readonly detail: string;
+  constructor(what: string, detail: string) {
+    super("催促の対象 (予定・メンバー・出欠) を読めませんでした");
+    this.name = "ReminderReadError";
+    this.detail = `${what}: ${detail}`;
+  }
+}
 
 
 /**
@@ -217,12 +235,13 @@ export async function buildReminderPreviews(opts?: {
   const memberMap = parseJsonRecord(mapRaw);
   const excludedNames = parseJsonStringArray(excludedRaw);
 
-  const targetDayKey = jstDayKey(Date.now() + leadDays * 24 * 60 * 60 * 1000);
+  const targetMs = Date.now() + leadDays * 24 * 60 * 60 * 1000;
+  const targetDayKey = jstDayKey(targetMs);
   const mode = await getScheduleSourceMode();
 
   const collected =
     mode === "native"
-      ? await collectFromNative(targetDayKey)
+      ? await collectFromNative(targetMs)
       : mode === "sync"
         ? await collectFromSync(targetDayKey)
         : [];
@@ -298,9 +317,20 @@ async function collectFromSync(targetDayKey: string): Promise<Collected[]> {
  * 絶の日に催促が飛ぶように)。メンバーは全スケジュール共通のまま (ADR-002 の
  * 前提)。スケジュールが 2 つ以上あるときだけ、予定にスケジュールの ID と名前を
  * 付ける (本文の見出しと送信の印に使う)。
+ *
+ * RD-2 (2026-12-08 監査): 対象日は **SQL の範囲** (`parsed_date` が JST の
+ * その日の 0:00 以上 翌 0:00 未満) で絞る。以前は全スケジュールの全予定を
+ * 日付の条件なし・順序なしで読んで JS で絞っていたため、予定が 1000 行を
+ * 超えると PostgREST の上限で黙って切れ、どの行が落ちるかも不定だった
+ * (これからの予定が落ちると催促が黙って止まる)。
+ * 読み取りの失敗は `ReminderReadError` で投げる — 「対象の予定なし」と
+ * 区別しないと cron の記録が skipped になり、止まっていることに気づけない。
+ * 出欠が読めないまま進むと全員が未入力に見えて全員にメンションが飛ぶので、
+ * メンバー・出欠の読み取り失敗も同じく投げる。
  */
-async function collectFromNative(targetDayKey: string): Promise<Collected[]> {
+async function collectFromNative(targetMs: number): Promise<Collected[]> {
   const supabase = createSupabaseServiceRoleClient();
+  const { startIso, endIso } = jstDayUtcRange(targetMs);
   const [sessionsRes, schedulesRes] = await Promise.all([
     supabase
       .from("native_schedule_sessions")
@@ -308,20 +338,30 @@ async function collectFromNative(targetDayKey: string): Promise<Collected[]> {
       .select(
         "id, schedule_id, raw_date, parsed_date, start_time, end_time, day_of_week, status, is_optional",
       )
-      .neq("status", "CANCELLED"),
+      .neq("status", "CANCELLED")
+      .gte("parsed_date", startIso)
+      .lt("parsed_date", endIso)
+      .order("parsed_date", { ascending: true })
+      .order("id", { ascending: true }),
     supabase
       .from("native_schedules")
       .select("id, name, sort_order")
       .order("sort_order", { ascending: true }),
   ]);
-  if (sessionsRes.error || !sessionsRes.data) return [];
+  if (sessionsRes.error) {
+    throw new ReminderReadError("予定", sessionsRes.error.message);
+  }
+  if (schedulesRes.error) {
+    throw new ReminderReadError("スケジュール", schedulesRes.error.message);
+  }
+  const targetDayKey = jstDayKey(targetMs);
   const schedules = (schedulesRes.data ?? []) as Array<{ id: string; name: string }>;
   const multi = schedules.length > 1;
   const scheduleOrder = new Map(schedules.map((sc, i) => [sc.id, i]));
   const scheduleName = new Map(schedules.map((sc) => [sc.id, sc.name]));
 
   const sessions = (
-    sessionsRes.data as Array<{
+    (sessionsRes.data ?? []) as Array<{
       id: string;
       schedule_id: string | null;
       raw_date: string;
@@ -332,6 +372,8 @@ async function collectFromNative(targetDayKey: string): Promise<Collected[]> {
       is_optional?: boolean;
     }>
   )
+    // SQL の範囲で絞り済み。念のため同じ暦日かをもう一度確かめる (範囲の
+    // 境界の扱いが変わっても別の日の予定に催促しないように)。
     .filter((s) => {
       const ms = new Date(s.parsed_date).getTime();
       return Number.isFinite(ms) && jstDayKey(ms) === targetDayKey;
@@ -362,6 +404,13 @@ async function collectFromNative(targetDayKey: string): Promise<Collected[]> {
         sessions.map((s) => s.id),
       ),
   ]);
+  // 対象は 1 日分の予定 × メンバーなので 1000 行には届かない (ページ不要)。
+  if (membersRes.error) {
+    throw new ReminderReadError("メンバー", membersRes.error.message);
+  }
+  if (attendancesRes.error) {
+    throw new ReminderReadError("出欠", attendancesRes.error.message);
+  }
   const symbolBy = new Map<string, Map<string, string>>();
   for (const a of (attendancesRes.data ?? []) as Array<{
     session_id: string;
@@ -478,7 +527,22 @@ export async function dispatchAttendanceReminder(input: {
   const candidates: Candidate[] = [];
   let lastReason = "対象の開催予定なし";
   for (const lead of reminderLeadDaysToTry(cadence, leadDays)) {
-    for (const p of await buildReminderPreviews({ leadDays: lead })) {
+    let previews: ReminderPreview[];
+    try {
+      previews = await buildReminderPreviews({ leadDays: lead });
+    } catch (e) {
+      // RD-2 (2026-12-08 監査): 読めなかったのを「対象なし」(skipped) に
+      // しない。route は ok:false を cron の error として記録する。
+      if (e instanceof ReminderReadError) {
+        console.warn("[attendance-reminder] read failed:", e.detail);
+        return {
+          ok: false,
+          reason: "催促の対象 (予定・メンバー・出欠) を読めませんでした",
+        };
+      }
+      throw e;
+    }
+    for (const p of previews) {
       if (p.targets.length === 0) {
         lastReason = "未入力者なし";
         continue;

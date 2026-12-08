@@ -14,6 +14,7 @@ import {
 } from "@/lib/memo-permissions";
 import { parseMemoSeverity, type MemoSeverity } from "@/lib/memo-severity";
 import { createClient } from "@/lib/supabase/client";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useRealtimeChannel } from "@/lib/use-realtime-table";
 
 /**
@@ -283,16 +284,27 @@ export function useRealtimeAllScheduleMemos(
   const refetchAll = useCallback(async () => {
     const supabase = createClient();
     try {
-      const { data, error } = await supabase
-        .from("schedule_session_memos")
-        .select("*")
-        .order("created_at", { ascending: true });
-      if (error) {
-        console.warn("[schedule-memos:all] refetch error:", error.message);
+      // RB-2 (2026-12-08 監査): 1 回の SELECT だと 1000 件を超えたところで
+      // 新しいメモから黙って消える。(created_at, id) の一意な順序でページを
+      // 繰って取り切る。失敗・打ち切りは今の表示を保つ (部分で上書きしない)。
+      const res = await fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("schedule_session_memos")
+          .select("*")
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to);
+        return { data: data as ScheduleSessionMemoRow[] | null, error };
+      });
+      if (res.error || res.truncated) {
+        console.warn(
+          "[schedule-memos:all] refetch error:",
+          res.error?.message ?? "truncated",
+        );
         return;
       }
       const next: Record<string, ScheduleSessionMemo[]> = {};
-      for (const row of (data ?? []) as ScheduleSessionMemoRow[]) {
+      for (const row of res.rows) {
         const m = rowToMemo(row);
         const list = next[m.rawDate];
         if (list) list.push(m);

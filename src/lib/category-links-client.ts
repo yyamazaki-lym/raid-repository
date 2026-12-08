@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient } from "@/lib/supabase/client";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useRealtimeTable } from "@/lib/use-realtime-table";
 import { isClearTitleForCategory } from "@/lib/clear-detection";
 import { maybeSetFirstClearAt } from "@/lib/categories-client";
@@ -198,15 +199,23 @@ export function useRealtimeCategoryLinks(
     initial,
     load: async () => {
       const supabase = createClient();
-      const { data, error } = await supabase
-        .from("category_links")
-        .select("*")
-        .eq("category_id", categoryId)
-        .eq("kind", kind)
-        .order("sort_order", { ascending: true })
-        .order("created_at", { ascending: true });
-      if (error) throw new Error(error.message);
-      return ((data ?? []) as CategoryLinkRow[]).map(rowToCategoryLink);
+      // RD-4 (2026-12-08 監査): サーバー側 (`supabase/category-links.ts`) と
+      // 同じく、一意な順序でページを繰って 1000 行を超えても取り切る。
+      const res = await fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("category_links")
+          .select("*")
+          .eq("category_id", categoryId)
+          .eq("kind", kind)
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to);
+        return { data: data as CategoryLinkRow[] | null, error };
+      });
+      if (res.error) throw new Error(res.error.message);
+      if (res.truncated) throw new Error("category_links: truncated");
+      return res.rows.map(rowToCategoryLink);
     },
     incremental: {
       map: rowToCategoryLink,

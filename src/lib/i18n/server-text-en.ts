@@ -284,6 +284,15 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Failed to pick the reports to refetch",
     "同期台帳を読めなかったため取り直しを中止しました — 時間をおいてもう一度押してください":
       "Stopped the refetch because the sync ledger could not be read — try again later",
+    // 2026-12-08 監査 RD-2 / RD-4。
+    "Logs の件数が上限を超えたため整理を中止しました":
+      "Stopped the cleanup because there are more logs than the read limit",
+    "動画の Logs を読み切れなかったため整理を中止しました":
+      "Stopped the cleanup because the video logs could not be read completely",
+    "取り込み候補 (動画リンク・日付ログ・除外リスト) を読めませんでした — 時間をおいてもう一度試してください":
+      "Could not read the import candidates (video links, date logs, blocklist) — try again later",
+    "催促の対象 (予定・メンバー・出欠) を読めませんでした":
+      "Could not read the reminder targets (sessions, members, attendance)",
     "同じ URL が既に紐付いています":
       "The same URL is already linked",
     "同じレポートの URL が既に紐付いています (#fight 等の表記違いは同一レポート扱いです)":
@@ -549,6 +558,13 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
   labels: {
     "${step.table} 削除":
       "delete {0}",
+    // 2026-12-08 監査 RD-5 (schedule-snapshot.ts)。
+    "候補日の掃除":
+      "clean up candidate dates",
+    "手入力ログの確認":
+      "check the manually added logs",
+    "既存の過去日程の確認":
+      "check the existing past sessions",
     "BiS リンク作成":
       "create the BiS link",
     "BiS リンク削除":

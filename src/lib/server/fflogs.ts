@@ -1694,30 +1694,53 @@ function addLogCodeForDay(
 /**
  * 動画 (`category_links.logs_url`) に紐づくレポートコードを JST 暦日毎に
  * 集計する。auto リンカーの競合防止と、dedupeSessionLogs (重複 Logs 整理)
- * の両方から使うため export。SELECT 失敗は空 Map で graceful degrade。
+ * の両方から使うため export。
+ *
+ * RD-4 (2026-12-08 監査): 以前は 1 回の SELECT (順序なし) で、動画が 1000 本を
+ * 超えると PostgREST の上限で黙って切れていた。dedupeSessionLogs はこの集計を
+ * 「同日の動画が持つレポート」として使い、そこに無い auto 行を **削除** する
+ * ので、部分結果だと正しい auto 行を消し得た。id 順にページを繰って取り切り、
+ * 失敗・打ち切りは `complete: false` で返す (`codesByDay` はそこまでの部分)。
+ * 削除に使う側は `complete` を確かめること。
  */
-export async function fetchVideoLogCodesByDay(
-  supabase: SupabaseLike,
-): Promise<Map<string, Set<string>>> {
-  const videoCodesByDay = new Map<string, Set<string>>();
+export async function fetchVideoLogCodesByDay(supabase: SupabaseLike): Promise<{
+  codesByDay: Map<string, Set<string>>;
+  /** 全行を読めた (失敗も安全弁での打ち切りも無い)。 */
+  complete: boolean;
+}> {
+  const codesByDay = new Map<string, Set<string>>();
   try {
-    const { data } = await supabase
-      .from("category_links")
-      .select("title, posted_at, logs_url")
-      .eq("kind", "video")
-      .not("logs_url", "is", null);
-    for (const v of (data ?? []) as {
-      title: string | null;
-      posted_at: string | null;
-      logs_url: string | null;
-    }[]) {
+    const res = await fetchAllPages(async (from, to) => {
+      const { data, error } = await supabase
+        .from("category_links")
+        .select("id, title, posted_at, logs_url")
+        .eq("kind", "video")
+        .not("logs_url", "is", null)
+        .order("id", { ascending: true })
+        .range(from, to);
+      return {
+        data: data as
+          | { title: string | null; posted_at: string | null; logs_url: string | null }[]
+          | null,
+        error,
+      };
+    });
+    for (const v of res.rows) {
       const ymd = resolveVideoJstYmd(v.title, v.posted_at);
-      addLogCodeForDay(videoCodesByDay, ymd ? jstYmdKey(ymd) : null, v.logs_url);
+      addLogCodeForDay(codesByDay, ymd ? jstYmdKey(ymd) : null, v.logs_url);
     }
+    if (res.error || res.truncated) {
+      console.warn(
+        "[fflogs] fetchVideoLogCodesByDay incomplete:",
+        res.error?.message ?? "truncated",
+      );
+      return { codesByDay, complete: false };
+    }
+    return { codesByDay, complete: true };
   } catch (e) {
     console.warn("[fflogs] fetchVideoLogCodesByDay failed:", e);
+    return { codesByDay, complete: false };
   }
-  return videoCodesByDay;
 }
 
 /**
@@ -1733,6 +1756,11 @@ export async function fetchVideoLogCodesByDay(
  *     `native_schedule_session_logs` を親の parsed_date で暦日化。
  *
  * SELECT 失敗は空 Map で graceful degrade (従来挙動のまま進む)。
+ *
+ * RD-4 (2026-12-08 監査): 4 表とも順序なしの 1 回読みで、1000 行を超えると
+ * 黙って切れていた (自前作成式の予定は候補日も含めて全期間ぶん増え続ける)。
+ * 一意な順序でページを繰って取り切る。読めなかった表は従来どおり無いものと
+ * して進む (リンカーの競合ガードが効かない方向に倒れるだけで、何も消さない)。
  */
 async function fetchExistingLogCodesByDay(supabase: SupabaseLike): Promise<{
   videoCodesByDay: Map<string, Set<string>>;
@@ -1744,20 +1772,63 @@ async function fetchExistingLogCodesByDay(supabase: SupabaseLike): Promise<{
   try {
     const [videoMap, logs, parents, nlogs, nparents] = await Promise.all([
       fetchVideoLogCodesByDay(supabase),
-      supabase.from("schedule_past_session_logs").select("raw_date, url"),
-      supabase.from("schedule_past_sessions").select("raw_date, parsed_date"),
-      supabase
-        .from("native_schedule_session_logs")
-        .select("native_session_id, url"),
-      supabase.from("native_schedule_sessions").select("id, parsed_date"),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("schedule_past_session_logs")
+          .select("id, raw_date, url")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return { data: data as { raw_date: string; url: string }[] | null, error };
+      }),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("schedule_past_sessions")
+          .select("raw_date, parsed_date")
+          .order("raw_date", { ascending: true })
+          .range(from, to);
+        return {
+          data: data as { raw_date: string; parsed_date: string }[] | null,
+          error,
+        };
+      }),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("native_schedule_session_logs")
+          .select("id, native_session_id, url")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return {
+          data: data as { native_session_id: string; url: string }[] | null,
+          error,
+        };
+      }),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("native_schedule_sessions")
+          .select("id, parsed_date")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return { data: data as { id: string; parsed_date: string }[] | null, error };
+      }),
     ]);
-    videoCodesByDay = videoMap;
+    videoCodesByDay = videoMap.codesByDay;
+    for (const [name, r] of [
+      ["schedule_past_session_logs", logs],
+      ["schedule_past_sessions", parents],
+      ["native_schedule_session_logs", nlogs],
+      ["native_schedule_sessions", nparents],
+    ] as const) {
+      if (r.error || r.truncated) {
+        console.warn(
+          `[fflogs] fetchExistingLogCodesByDay ${name} incomplete:`,
+          r.error?.message ?? "truncated",
+        );
+      }
+    }
     const parsedByRawDate = new Map(
-      ((parents.data ?? []) as { raw_date: string; parsed_date: string }[]).map(
-        (p) => [p.raw_date, p.parsed_date],
-      ),
+      parents.rows.map((p) => [p.raw_date, p.parsed_date]),
     );
-    for (const l of (logs.data ?? []) as { raw_date: string; url: string }[]) {
+    for (const l of logs.rows) {
       const parsed = parsedByRawDate.get(l.raw_date);
       const ms = parsed ? new Date(parsed).getTime() : NaN;
       add(
@@ -1767,14 +1838,9 @@ async function fetchExistingLogCodesByDay(supabase: SupabaseLike): Promise<{
       );
     }
     const parsedByNativeId = new Map(
-      ((nparents.data ?? []) as { id: string; parsed_date: string }[]).map(
-        (p) => [p.id, p.parsed_date],
-      ),
+      nparents.rows.map((p) => [p.id, p.parsed_date]),
     );
-    for (const l of (nlogs.data ?? []) as {
-      native_session_id: string;
-      url: string;
-    }[]) {
+    for (const l of nlogs.rows) {
       const parsed = parsedByNativeId.get(l.native_session_id);
       const ms = parsed ? new Date(parsed).getTime() : NaN;
       add(
