@@ -392,12 +392,23 @@ async function syncFflogsFightsUnlocked(opts?: {
     opts?.deadlineAtMs,
   );
 
-  const [refs, categories, sessionCookie] = await Promise.all([
+  const [refsRes, categories, sessionCookie] = await Promise.all([
     collectReportRefs(db),
     loadCategories(db),
     // private レポートの fallback 用 (fflogs.ts の scrape と同じ保管場所)。
     getSecretValue("fflogs_session_cookie").catch(() => null),
   ]);
+  // RD-4 (2026-12-08 監査): 候補 (動画リンク・日付ログ・除外リスト) を読めない
+  // まま進むと、除外したレポートが復活したり、動画リンク由来のカテゴリが
+  // 付かずに未分類で取り込まれたりする。読めなければ今回は取り込まない。
+  if (refsRes.error) {
+    console.warn("[fflogs-fights] report refs read failed:", refsRes.error);
+    return {
+      ok: false,
+      reason: "取り込み候補 (動画リンク・日付ログ・除外リスト) を読めませんでした — 時間をおいてもう一度試してください",
+    };
+  }
+  const refs = refsRes.refs;
   // 自動発見 (W-5, 2026-09-07 / 経路ごとの ON/OFF は L-4, 2026-09-08)。
   // URL が貼られるまで portal がレポートを知れなかった状態を、guild と
   // 接続アカウントのレポート一覧で埋める。どこを見るかは固定の運用で
@@ -443,7 +454,7 @@ async function syncFflogsFightsUnlocked(opts?: {
         // blocklist を見ているので、発見側でも同じ表を引く (小さい表で、
         // ここを省くと「誤取り込みで消したのに毎回復活する」になる)。
         // 経路ごとには引かない — 同じ表を 2 回読む意味が無い。
-        const { data: blockedRows } = await db
+        const { data: blockedRows, error: blockedErr } = await db
           .from("fflogs_report_blocklist")
           .select("report_code");
         const blockedCodes = new Set(
@@ -451,7 +462,13 @@ async function syncFflogsFightsUnlocked(opts?: {
             (r) => r.report_code,
           ),
         );
-        for (const route of usable) {
+        // RD-4 (2026-12-08 監査): 除外リストが読めないまま発見すると、除外した
+        // レポートを「新しい」として入れてしまう。今回の発見は見送る。
+        if (blockedErr) {
+          console.warn("[fflogs-fights] blocklist read failed:", blockedErr.message);
+          notes.push("除外リストを読めなかったため、今回の発見は見送りました");
+        }
+        for (const route of blockedErr ? [] : usable) {
           if (discovered >= AUTO_DISCOVERY_LIMIT) {
             notes.push(
               `${AUTO_ROUTE_LABEL[route]}: 今回の発見枠が埋まったので次回に回します`,
@@ -1336,23 +1353,39 @@ async function syncFflogsFightsUnlocked(opts?: {
  * export はテストからの直接検証用 (ページ / action からは使わない)。
  */
 export async function bridgeSyncedReportsToVideos(db: Db): Promise<number> {
+  // RD-4 (2026-12-08 監査): どちらも順序なしの 1 回読みで、1000 行を超えると
+  // 黙って切れていた (auto の wipe 直後は logs_url の無い動画 = ほぼ全動画、
+  // 台帳も 1 レポート 1 行で増え続ける)。失敗も見ていなかった。一意な順序で
+  // ページを繰って取り切り、読めなければ投げる (呼び出し側が warn して次へ)。
   const [videosRes, reportsRes] = await Promise.all([
-    db
-      .from("category_links")
-      .select("id, title, posted_at, category_id")
-      .eq("kind", "video")
-      .is("logs_url", null),
-    db
-      .from("fflogs_report_syncs")
-      .select("report_code, category_id, report_start_ms")
-      .eq("ok", true)
-      .not("category_id", "is", null)
-      .not("report_start_ms", "is", null),
+    fetchAllPages(async (from, to) => {
+      const { data, error } = await db
+        .from("category_links")
+        .select("id, title, posted_at, category_id")
+        .eq("kind", "video")
+        .is("logs_url", null)
+        .order("id", { ascending: true })
+        .range(from, to);
+      return { data, error };
+    }),
+    fetchAllPages(async (from, to) => {
+      const { data, error } = await db
+        .from("fflogs_report_syncs")
+        .select("report_code, category_id, report_start_ms")
+        .eq("ok", true)
+        .not("category_id", "is", null)
+        .not("report_start_ms", "is", null)
+        .order("report_code", { ascending: true })
+        .range(from, to);
+      return { data, error };
+    }),
   ]);
+  const readErr = videosRes.error ?? reportsRes.error;
+  if (readErr) throw new Error(`bridge read failed: ${readErr.message}`);
 
   // 日付キー + カテゴリ → 動画 id[] の索引を作る (クエリは上の 2 本だけ)。
   const videoIndex = new Map<string, string[]>();
-  for (const v of videosRes.data ?? []) {
+  for (const v of videosRes.rows) {
     const ymd = resolveVideoJstYmd(
       (v.title as string) ?? "",
       (v.posted_at as string | null) ?? null,
@@ -1369,7 +1402,7 @@ export async function bridgeSyncedReportsToVideos(db: Db): Promise<number> {
   if (videoIndex.size === 0) return 0;
 
   let updated = 0;
-  for (const r of reportsRes.data ?? []) {
+  for (const r of reportsRes.rows) {
     const startMs = Number(r.report_start_ms);
     if (!Number.isFinite(startMs)) continue;
     const key = `${jstYmdKey(toJstYmd(startMs))}:${r.category_id as string}`;
@@ -1412,18 +1445,70 @@ type Db =
  * portal が既に知っている report URL を集めて code に正規化する。
  * 新しいマッチングはしない (§ 冒頭のコメント参照)。
  */
-async function collectReportRefs(db: Db): Promise<Map<string, ReportRef>> {
+async function collectReportRefs(
+  db: Db,
+): Promise<{ refs: Map<string, ReportRef>; error: string | null }> {
   const out = new Map<string, ReportRef>();
   // 2026-08-30: 誤取り込みで除外したレポートは候補から外す。動画リンクや
   // 日付ログから参照され続けるため、ここで弾かないと毎回復活する。
-  const { data: blocked } = await db
-    .from("fflogs_report_blocklist")
-    .select("report_code");
-  const blockedCodes = new Set(
-    ((blocked ?? []) as Array<{ report_code: string }>).map(
-      (r) => r.report_code,
-    ),
-  );
+  // RD-4 (2026-12-08 監査): 読み取りの失敗を見ていなかった (除外リストが
+  // 読めないと除外したレポートが復活する)。4 つとも一意な順序でページを
+  // 繰って取り切り、失敗したら呼び出し側に返す。
+  const [blocked, links, pastLogs, nativeLogs] = await Promise.all([
+    fetchAllPages(async (from, to) => {
+      const { data, error } = await db
+        .from("fflogs_report_blocklist")
+        .select("report_code")
+        .order("report_code", { ascending: true })
+        .range(from, to);
+      return { data: data as Array<{ report_code: string }> | null, error };
+    }),
+    fetchAllPages(async (from, to) => {
+      const { data, error } = await db
+        .from("category_links")
+        .select("id, category_id, logs_url")
+        .eq("kind", "video")
+        .not("logs_url", "is", null)
+        .order("id", { ascending: true })
+        .range(from, to);
+      return {
+        data: data as Array<{ category_id: string; logs_url: string | null }> | null,
+        error,
+      };
+    }),
+    fetchAllPages(async (from, to) => {
+      const { data, error } = await db
+        .from("schedule_past_session_logs")
+        .select("id, url, raw_date")
+        .order("id", { ascending: true })
+        .range(from, to);
+      return {
+        data: data as Array<{ url: string | null; raw_date: string | null }> | null,
+        error,
+      };
+    }),
+    fetchAllPages(async (from, to) => {
+      const { data, error } = await db
+        .from("native_schedule_session_logs")
+        .select("id, url, native_schedule_sessions!inner(raw_date)")
+        .order("id", { ascending: true })
+        .range(from, to);
+      return {
+        data: data as Array<{
+          url: string | null;
+          native_schedule_sessions:
+            | { raw_date: string | null }
+            | { raw_date: string | null }[]
+            | null;
+        }> | null,
+        error,
+      };
+    }),
+  ]);
+  const readErr =
+    blocked.error ?? links.error ?? pastLogs.error ?? nativeLogs.error;
+  if (readErr) return { refs: out, error: readErr.message };
+  const blockedCodes = new Set(blocked.rows.map((r) => r.report_code));
   const put = (
     url: string | null,
     categoryId: string | null,
@@ -1441,49 +1526,22 @@ async function collectReportRefs(db: Db): Promise<Map<string, ReportRef>> {
     out.set(code, { code, categoryId, sessionDate });
   };
 
-  const [links, pastLogs, nativeLogs] = await Promise.all([
-    db
-      .from("category_links")
-      .select("category_id, logs_url")
-      .eq("kind", "video")
-      .not("logs_url", "is", null),
-    db.from("schedule_past_session_logs").select("url, raw_date"),
-    db
-      .from("native_schedule_session_logs")
-      .select("url, native_schedule_sessions!inner(raw_date)"),
-  ]);
-
-  for (const r of links.data ?? []) {
-    put(
-      (r as { logs_url: string | null }).logs_url,
-      (r as { category_id: string }).category_id,
-      null,
-    );
+  for (const r of links.rows) {
+    put(r.logs_url, r.category_id, null);
   }
   // 2026-10-05: 日程の rawDate (`2026/10/04(日) 21:30~0:00`) をそのまま
   // session_date に入れていた。`YYYY-MM-DD` にそろえる (`session-date.ts`)。
-  for (const r of pastLogs.data ?? []) {
-    put(
-      (r as { url: string | null }).url,
-      null,
-      normalizeSessionDate((r as { raw_date: string | null }).raw_date),
-    );
+  for (const r of pastLogs.rows) {
+    put(r.url, null, normalizeSessionDate(r.raw_date));
   }
-  for (const r of nativeLogs.data ?? []) {
-    const joined = (
-      r as {
-        native_schedule_sessions:
-          | { raw_date: string | null }
-          | { raw_date: string | null }[]
-          | null;
-      }
-    ).native_schedule_sessions;
+  for (const r of nativeLogs.rows) {
+    const joined = r.native_schedule_sessions;
     const rawDate = Array.isArray(joined)
       ? (joined[0]?.raw_date ?? null)
       : (joined?.raw_date ?? null);
-    put((r as { url: string | null }).url, null, normalizeSessionDate(rawDate));
+    put(r.url, null, normalizeSessionDate(rawDate));
   }
-  return out;
+  return { refs: out, error: null };
 }
 
 

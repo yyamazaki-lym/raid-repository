@@ -29,6 +29,22 @@ export function jstDayKey(ms: number): string {
   return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
 }
 
+/**
+ * `ms` を含む JST 暦日の「0:00 〜 翌 0:00」を UTC ISO 文字列で返す
+ * (RD-2、2026-12-08 監査)。`parsed_date` (timestamptz) を SQL 側の範囲で
+ * 絞るために使う。`jstDayKey(ms)` と同じ日を指す (`start` 以上 `end` 未満の
+ * 時刻はすべて同じ `jstDayKey` になる)。
+ */
+export function jstDayUtcRange(ms: number): { startIso: string; endIso: string } {
+  const d = new Date(ms + JST_OFFSET_MS);
+  const startMs =
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - JST_OFFSET_MS;
+  return {
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(startMs + 24 * 60 * 60 * 1000).toISOString(),
+  };
+}
+
 /** JST の hour (0-23)。 */
 export function getJstHour(now: Date = new Date()): number {
   return new Date(now.getTime() + JST_OFFSET_MS).getUTCHours();

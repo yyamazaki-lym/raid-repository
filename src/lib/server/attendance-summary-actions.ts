@@ -2,6 +2,7 @@
 
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { createRedisSwr } from "./redis-swr";
+import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
 import { hashArg, nextSwrDeps } from "./redis-swr-next";
 import { SWR_NAMESPACE } from "./redis-swr-store";
 import { limitDemoGuest } from "./external-fetch-guard";
@@ -322,18 +323,46 @@ async function computeAttendanceSummary(viewer: {
     // (本番の runtime log で確認)。同期式の記号は下の
     // `syncSymbolsFromSnapshot` が `attendances` から作るので、そもそも
     // この読み取りは要らない。
+    //
+    // RD-3 (2026-12-08 監査): 以前は 90 日ぶんの全予定の ID を 1 つの `.in()` に
+    // 入れ、順序もページも無しで読んでいた。出欠は予定 × 人数で増えるので
+    // 1000 行の上限で黙って切れ、切れた日の回答が「未回答」に化けていた。
+    //   - 読むのは集計に入る予定だけ (中止・有志練習は `summarizeAttendanceHistory`
+    //     が記号を見ずに外すので読まない)。⚠ 確定 (DECISION) だけには絞らない —
+    //     集計は候補 (CANDIDATE) の日も数えるので、絞るとその日の全員が
+    //     未回答に化ける (`attendance-history.ts` の除外条件を参照)。
+    //   - ID を塊に割り (`.in()` の URL 長)、各塊を主キー順にページを繰って取り切る。
     const nativeSessionIds = syncMode
       ? []
       : sessionRows
+          .filter((s) => s.status !== "CANCELLED" && s.is_optional !== true)
           .map((s) => s.id)
           .filter((id): id is string => typeof id === "string");
     const [attendancesRes, actualsRes] = await Promise.all([
-      nativeSessionIds.length > 0
-        ? db
-            .from("native_schedule_attendances")
-            .select("session_id, discord_user_id, symbol")
-            .in("session_id", nativeSessionIds)
-        : Promise.resolve({ data: [], error: null }),
+      Promise.all(
+        chunk(nativeSessionIds).map((ids) =>
+          fetchAllPages(async (from, to) => {
+            const { data, error } = await db
+              .from("native_schedule_attendances")
+              .select("session_id, discord_user_id, symbol")
+              .in("session_id", ids)
+              .order("session_id", { ascending: true })
+              .order("discord_user_id", { ascending: true })
+              .range(from, to);
+            return {
+              data: data as
+                | Array<{ session_id: string; discord_user_id: string; symbol: string }>
+                | null,
+              error,
+            };
+          }),
+        ),
+      ).then((parts) => ({
+        rows: parts.flatMap((p) => p.rows),
+        error:
+          parts.find((p) => p.error)?.error ??
+          (parts.some((p) => p.truncated) ? { message: "truncated" } : null),
+      })),
       // 出席実績は上限で切れないよう塊 + ページで取り切る (2026-09-09)。
       // ⚠ **order を外さないこと** — 順序なしの range() は行の重複 / 抜けを
       // 生む。順序が付いているかは check-attendance-actuals-paging.mjs が
@@ -361,11 +390,7 @@ async function computeAttendanceSummary(viewer: {
     }
 
     const symbolsBySession = new Map<string, Record<string, string>>();
-    for (const a of (attendancesRes.data ?? []) as Array<{
-      session_id: string;
-      discord_user_id: string;
-      symbol: string;
-    }>) {
+    for (const a of attendancesRes.rows) {
       const bag = symbolsBySession.get(a.session_id) ?? {};
       bag[a.discord_user_id] = a.symbol;
       symbolsBySession.set(a.session_id, bag);

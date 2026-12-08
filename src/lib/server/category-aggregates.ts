@@ -144,14 +144,23 @@ export async function fetchTimeToClearByCategory(): Promise<
     maxFirstClearMs + 30 * 24 * 60 * 60 * 1000,
   ).toISOString();
 
-  const { data: videos, error: vErr } = await supabase
-    .from("category_links")
-    // 2026-10-07: id と url も読む (`challengeTime` が使う)。
-    .select("id, category_id, title, url, duration_seconds, posted_at, created_at")
-    .in("category_id", catIds)
-    .eq("kind", "video")
-    .or(`posted_at.lte.${postedAtCapIso},posted_at.is.null`);
-  if (vErr || !videos) return {};
+  // RD-4 (2026-12-08 監査): 1 回の SELECT (順序なし) だと 1000 行の上限で黙って
+  // 切れ、どの動画が落ちるかも不定だった (クリアまでの時間が少なく出る)。
+  // id 順にページを繰って取り切る。失敗・打ち切りは従来どおり `{}`。
+  const videosRes = await fetchAllPages(async (from, to) => {
+    const { data, error } = await supabase
+      .from("category_links")
+      // 2026-10-07: id と url も読む (`challengeTime` が使う)。
+      .select("id, category_id, title, url, duration_seconds, posted_at, created_at")
+      .in("category_id", catIds)
+      .eq("kind", "video")
+      .or(`posted_at.lte.${postedAtCapIso},posted_at.is.null`)
+      .order("id", { ascending: true })
+      .range(from, to);
+    return { data, error };
+  });
+  if (videosRes.error || videosRes.truncated) return {};
+  const videos = videosRes.rows;
 
   // Annotate each video with its effective ISO timestamp (title >
   // posted_at > created_at) so subsequent comparisons all use the

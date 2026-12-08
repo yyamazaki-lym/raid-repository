@@ -126,6 +126,7 @@ import {
   isProgressModel,
 } from "@/lib/content-model";
 import { fflogsLogDedupeKey, parseFflogsReportCode } from "@/lib/fflogs-url";
+import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
 import {
   detectMitigationIcons,
   type MitigationIconResult,
@@ -1765,24 +1766,92 @@ export async function dedupeSessionLogs(): Promise<DedupeSessionLogsResult> {
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
   const supabase = await createClient();
 
-  const [videoCodesByDay, logsRes, parentsRes, nlogsRes, nparentsRes] =
+  // RD-4 (2026-12-08 監査): 5 つの読み取りはどれも削除の判断材料なので、
+  // **全行を読めたときだけ** 削除する。以前は順序なしの 1 回読みで 1000 行を
+  // 超えると黙って切れ、親 (日付) と動画の読み取りは失敗も見ていなかった。
+  // 動画の集計が部分的だと「同日の動画と別のレポート」と誤判定して正しい
+  // auto 行を消し得た。一意な順序でページを繰って取り切り、失敗・打ち切りが
+  // 1 つでもあれば何も消さずに失敗で返す。
+  const [videoCodes, logsRes, parentsRes, nlogsRes, nparentsRes] =
     await Promise.all([
       fetchVideoLogCodesByDay(supabase),
-      supabase
-        .from("schedule_past_session_logs")
-        .select("id, raw_date, url, source, created_at"),
-      supabase.from("schedule_past_sessions").select("raw_date, parsed_date"),
-      supabase
-        .from("native_schedule_session_logs")
-        .select("id, native_session_id, url, source, created_at"),
-      supabase
-        .from("native_schedule_sessions")
-        .select("id, raw_date, parsed_date"),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("schedule_past_session_logs")
+          .select("id, raw_date, url, source, created_at")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return {
+          data: data as
+            | {
+                id: string;
+                raw_date: string;
+                url: string;
+                source: string;
+                created_at: string;
+              }[]
+            | null,
+          error,
+        };
+      }),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("schedule_past_sessions")
+          .select("raw_date, parsed_date")
+          .order("raw_date", { ascending: true })
+          .range(from, to);
+        return {
+          data: data as { raw_date: string; parsed_date: string }[] | null,
+          error,
+        };
+      }),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("native_schedule_session_logs")
+          .select("id, native_session_id, url, source, created_at")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return {
+          data: data as
+            | {
+                id: string;
+                native_session_id: string;
+                url: string;
+                source: string;
+                created_at: string;
+              }[]
+            | null,
+          error,
+        };
+      }),
+      fetchAllPages(async (from, to) => {
+        const { data, error } = await supabase
+          .from("native_schedule_sessions")
+          .select("id, raw_date, parsed_date")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return {
+          data: data as
+            | { id: string; raw_date: string; parsed_date: string }[]
+            | null,
+          error,
+        };
+      }),
     ]);
-  if (logsRes.error)
-    return { ok: false, reason: dbError("logs 取得", logsRes.error) };
-  if (nlogsRes.error)
-    return { ok: false, reason: dbError("native logs 取得", nlogsRes.error) };
+  if (!videoCodes.complete)
+    return { ok: false, reason: "動画の Logs を読み切れなかったため整理を中止しました" };
+  for (const [label, r] of [
+    ["logs 取得", logsRes],
+    ["日付の取得", parentsRes],
+    ["native logs 取得", nlogsRes],
+    ["native 日付の取得", nparentsRes],
+  ] as const) {
+    if (r.error) return { ok: false, reason: dbError(label, r.error) };
+    if (r.truncated) {
+      return { ok: false, reason: "Logs の件数が上限を超えたため整理を中止しました" };
+    }
+  }
+  const videoCodesByDay = videoCodes.codesByDay;
 
   type LogRow = {
     id: string;
@@ -1799,19 +1868,9 @@ export async function dedupeSessionLogs(): Promise<DedupeSessionLogsResult> {
   };
 
   const parsedByRawDate = new Map(
-    ((parentsRes.data ?? []) as { raw_date: string; parsed_date: string }[]).map(
-      (p) => [p.raw_date, p.parsed_date],
-    ),
+    parentsRes.rows.map((p) => [p.raw_date, p.parsed_date]),
   );
-  const nativeParents = new Map(
-    (
-      (nparentsRes.data ?? []) as {
-        id: string;
-        raw_date: string;
-        parsed_date: string;
-      }[]
-    ).map((p) => [p.id, p]),
-  );
+  const nativeParents = new Map(nparentsRes.rows.map((p) => [p.id, p]));
   const toDayKey = (parsedDate: string | undefined): string | null => {
     const ms = parsedDate ? new Date(parsedDate).getTime() : NaN;
     return Number.isFinite(ms) ? jstYmdKey(toJstYmd(ms)) : null;
@@ -1819,13 +1878,7 @@ export async function dedupeSessionLogs(): Promise<DedupeSessionLogsResult> {
 
   // sync は raw_date、native は native_session_id 単位でグループ化。
   const syncGroups = new Map<string, Group>();
-  for (const r of (logsRes.data ?? []) as {
-    id: string;
-    raw_date: string;
-    url: string;
-    source: string;
-    created_at: string;
-  }[]) {
+  for (const r of logsRes.rows) {
     const g = syncGroups.get(r.raw_date) ?? {
       label: r.raw_date,
       dayKey: toDayKey(parsedByRawDate.get(r.raw_date)),
@@ -1840,13 +1893,7 @@ export async function dedupeSessionLogs(): Promise<DedupeSessionLogsResult> {
     syncGroups.set(r.raw_date, g);
   }
   const nativeGroups = new Map<string, Group>();
-  for (const r of (nlogsRes.data ?? []) as {
-    id: string;
-    native_session_id: string;
-    url: string;
-    source: string;
-    created_at: string;
-  }[]) {
+  for (const r of nlogsRes.rows) {
     const parent = nativeParents.get(r.native_session_id);
     const g = nativeGroups.get(r.native_session_id) ?? {
       label: parent?.raw_date ?? r.native_session_id,
@@ -1931,18 +1978,20 @@ export async function dedupeSessionLogs(): Promise<DedupeSessionLogsResult> {
   processGroups(syncGroups, deleteIdsSync);
   processGroups(nativeGroups, deleteIdsNative);
 
-  if (deleteIdsSync.length > 0) {
+  // 全行を読むようになったので削除の ID も多くなり得る。`.in()` の URL 長を
+  // 抑えるため塊に割る。
+  for (const ids of chunk(deleteIdsSync)) {
     const { error } = await supabase
       .from("schedule_past_session_logs")
       .delete()
-      .in("id", deleteIdsSync);
+      .in("id", ids);
     if (error) return { ok: false, reason: dbError("重複 logs 削除", error) };
   }
-  if (deleteIdsNative.length > 0) {
+  for (const ids of chunk(deleteIdsNative)) {
     const { error } = await supabase
       .from("native_schedule_session_logs")
       .delete()
-      .in("id", deleteIdsNative);
+      .in("id", ids);
     if (error)
       return { ok: false, reason: dbError("native 重複 logs 削除", error) };
   }

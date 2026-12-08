@@ -71,8 +71,10 @@ try {
 
 console.log("\n配線");
 const sync = read("src/lib/server/fflogs-fights.ts");
-check("書き込み: 日程の Logs の rawDate をそろえる", /normalizeSessionDate\(\(r as \{ raw_date: string \| null \}\)\.raw_date\)/.test(sync), true);
-check("書き込み: 自前作成式の日程の rawDate もそろえる", /put\(\(r as \{ url: string \| null \}\)\.url, null, normalizeSessionDate\(rawDate\)\);/.test(sync), true);
+// 2026-12-08 (RD-4): collectReportRefs がページで取り切る形になり、行に型が
+// 付いたので `(r as {...})` のキャストが外れた (`put(r.url, null, ...)`)。
+check("書き込み: 日程の Logs の rawDate をそろえる", /put\(r\.url, null, normalizeSessionDate\(r\.raw_date\)\);/.test(sync), true);
+check("書き込み: 自前作成式の日程の rawDate もそろえる", /put\(r\.url, null, normalizeSessionDate\(rawDate\)\);/.test(sync), true);
 check("台帳から読む日付もそろえる (取り直しの判定)", /sessionDate: normalizeSessionDate\(row\.session_date as string \| null\),/.test(sync), true);
 const progSrc = read("src/lib/fflogs-progress.ts");
 check("読み取り: fightDate がそろえる", /return normalizeSessionDate\(f\.sessionDate\) \?\? jstYmdString\(new Date\(f\.startMs\)\);/.test(progSrc), true);

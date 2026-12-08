@@ -88,11 +88,25 @@ export async function runScheduleSnapshot(): Promise<{
     // 行を消すと同じ raw_date の手入力ログまで巻き添え削除されてしまう
     // (再入力でしか復旧できないサイレントなデータ喪失)。親を残せば cascade は
     // 起きないため、手動ログのある日付は snapshot 行を残す方を優先する。
-    const { data: manualLogRows } = await supabase
+    //
+    // RD-5 (2026-12-08 監査): この SELECT の失敗を素通しすると protectedDates が
+    // 空になり、守るはずの手入力ログまで DELETE の cascade で消える (戻せない)。
+    // 読めなかったら掃除も保存もせずに失敗で返す (次の実行で取り直す)。
+    const { data: manualLogRows, error: manualLogErr } = await supabase
       .from("schedule_past_session_logs")
       .select("raw_date")
       .in("raw_date", candidateRawDates)
       .eq("source", "manual");
+    if (manualLogErr) {
+      return {
+        ok: false,
+        reason: dbError("手入力ログの確認", manualLogErr),
+        scanned: 0,
+        inserted: 0,
+        updated: 0,
+        cleanedCandidates: 0,
+      };
+    }
     const protectedDates = new Set(
       (manualLogRows ?? []).map((r) => r.raw_date as string),
     );
@@ -100,11 +114,21 @@ export async function runScheduleSnapshot(): Promise<{
       (d) => !protectedDates.has(d),
     );
     if (deletableDates.length > 0) {
-      const { count } = await supabase
+      const { count, error: cleanupErr } = await supabase
         .from("schedule_past_sessions")
         .delete({ count: "exact" })
         .in("raw_date", deletableDates)
         .eq("source", "snapshot");
+      if (cleanupErr) {
+        return {
+          ok: false,
+          reason: dbError("候補日の掃除", cleanupErr),
+          scanned: 0,
+          inserted: 0,
+          updated: 0,
+          cleanedCandidates: 0,
+        };
+      }
       cleanedCandidates = count ?? 0;
     }
   }
@@ -153,10 +177,23 @@ export async function runScheduleSnapshot(): Promise<{
 
   // Detect existing rows so we can report inserted vs updated.
   const rawDates = rows.map((r) => r.raw_date);
-  const { data: existing } = await supabase
+  // RD-5 (2026-12-08 監査): この SELECT の失敗を素通しすると manualParentDates が
+  // 空になり、admin が手で作った行 (source='manual') を 'snapshot' で上書きして
+  // しまう (以後の候補日の掃除の巻き添え対象に落ちる)。読めなければ保存しない。
+  const { data: existing, error: existingErr } = await supabase
     .from("schedule_past_sessions")
     .select("raw_date, source")
     .in("raw_date", rawDates);
+  if (existingErr) {
+    return {
+      ok: false,
+      reason: dbError("既存の過去日程の確認", existingErr),
+      scanned: rows.length,
+      inserted: 0,
+      updated: 0,
+      cleanedCandidates,
+    };
+  }
   const existingSet = new Set(
     (existing ?? []).map((r) => r.raw_date as string),
   );

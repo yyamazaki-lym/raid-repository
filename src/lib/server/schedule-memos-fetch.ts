@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/server";
  */
 import type { ScheduleSessionMemo } from "@/lib/schedule-memos-client";
 import { parseMemoSeverity } from "@/lib/memo-severity";
+import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
 
 type ScheduleSessionMemoRow = {
   id: string;
@@ -46,28 +47,53 @@ function rowToMemo(row: ScheduleSessionMemoRow): ScheduleSessionMemo {
 
 /**
  * 全 schedule session memo を rawDate でバケット化した Map を返す。
- * 引数の rawDates が指定された場合は `.in()` で絞り込み、未指定なら
- * 全件取得 (運用上 memo 行数は十分小さい)。
+ * 引数の rawDates が指定された場合は `.in()` で絞り込み (塊に割る)、未指定なら
+ * 全件取得。
+ *
+ * RB-2 (2026-12-08 監査): 以前は 1 回の SELECT (created_at 昇順) で、メモが
+ * 1000 件を超えると PostgREST の上限で **新しいメモから** 黙って消えていた。
+ * (created_at, id) の一意な順序でページを繰って取り切る。途中で失敗したら
+ * 従来どおり空 (部分的なメモ一覧を正しいものとして出さない)。
  */
 export async function fetchScheduleMemosByDateBulk(
   rawDates?: string[],
 ): Promise<Record<string, ScheduleSessionMemo[]>> {
   try {
     const supabase = await createClient();
-    let query = supabase
-      .from("schedule_session_memos")
-      .select("*")
-      .order("created_at", { ascending: true });
-    if (rawDates && rawDates.length > 0) {
-      query = query.in("raw_date", rawDates);
-    }
-    const { data, error } = await query;
-    if (error) {
-      console.warn("[schedule-memos-fetch] bulk fetch error:", error.message);
+    const pageOf = (dates: string[] | null) =>
+      fetchAllPages(async (from, to) => {
+        let query = supabase
+          .from("schedule_session_memos")
+          .select("*")
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true });
+        if (dates) query = query.in("raw_date", dates);
+        const { data, error } = await query.range(from, to);
+        return { data: data as ScheduleSessionMemoRow[] | null, error };
+      });
+    const results =
+      rawDates && rawDates.length > 0
+        ? await Promise.all(chunk(rawDates).map((dates) => pageOf(dates)))
+        : [await pageOf(null)];
+    const failed = results.find((r) => r.error || r.truncated);
+    if (failed) {
+      console.warn(
+        "[schedule-memos-fetch] bulk fetch error:",
+        failed.error?.message ?? "truncated",
+      );
       return {};
     }
+    // 塊ごとの結果をまとめたあとも作成順に並べ直す (塊をまたぐと順序が崩れる)。
+    const rows = results.flatMap((r) => r.rows);
+    if (results.length > 1) {
+      rows.sort(
+        (a, b) =>
+          Date.parse(a.created_at) - Date.parse(b.created_at) ||
+          a.id.localeCompare(b.id),
+      );
+    }
     const out: Record<string, ScheduleSessionMemo[]> = {};
-    for (const row of (data ?? []) as ScheduleSessionMemoRow[]) {
+    for (const row of rows) {
       const memo = rowToMemo(row);
       const list = out[memo.rawDate];
       if (list) list.push(memo);
