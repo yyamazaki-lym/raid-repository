@@ -26,6 +26,16 @@ import type { ReleaseEntry } from "./changelog";
 export const RELEASES_ARCHIVE: ReleaseEntry[] = [
   {
     version: "2.19",
+    date: "2026-11-25",
+    parts: [
+      {
+        title:
+          "🩹 軽減表: ジョブ名・アビリティ名の行をシートで隠していても、列の名前と担当ジョブを読めるようにした (「自分の担当だけ」の絞り込みが効くように)",
+      },
+    ],
+  },
+  {
+    version: "2.19",
     date: "2026-11-22",
     parts: [
       {
