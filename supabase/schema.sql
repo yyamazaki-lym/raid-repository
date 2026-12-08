@@ -830,6 +830,14 @@ CREATE TRIGGER set_updated_at_schedule_session_memos
 -- 予定の日時の変更に合わせて日付をまとめて書き換える関数
 -- (`update_native_placeholder_raid_times`、SECURITY DEFINER = current_user が
 -- 関数の所有者) と、データの取り込み (service role) は従来どおり対象外。
+--
+-- 2026-12-08 精査 RB-2: ブラウザからの書き込みでは **作成日時 (`created_at`)
+-- を DB が決める。** メモは作成日時の古い順に並ぶので、REST を直接叩いて
+-- `created_at` を 1970 年などにすると、どうでもよいメモを先頭に固定できた。
+-- INSERT は now() に置き換え、UPDATE は元の値に戻す (UPDATE で作成日時だけを
+-- 書き換えた場合もトリガーが走るよう、下の列の一覧に `created_at` を足した)。
+-- データの取り込み (service role) は書き出した作成日時をそのまま戻せるよう
+-- 対象外のまま。
 CREATE OR REPLACE FUNCTION public.schedule_session_memos_enforce_limit()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -842,6 +850,14 @@ DECLARE
   -- ブラウザから直接書いたとき。関数 (DEFINER) の中と取り込み (service role) は別のロール。
   from_client boolean := current_user = 'authenticated';
 BEGIN
+  -- RB-2: 作成日時はブラウザに決めさせない (取り込みは対象外)。
+  IF from_client THEN
+    IF TG_OP = 'INSERT' THEN
+      NEW.created_at := now();
+    ELSE
+      NEW.created_at := OLD.created_at;
+    END IF;
+  END IF;
   IF TG_OP = 'UPDATE' THEN
     IF NOT from_client THEN
       RETURN NEW;
@@ -896,7 +912,7 @@ $fn$;
 DROP TRIGGER IF EXISTS schedule_session_memos_limit
   ON public.schedule_session_memos;
 CREATE TRIGGER schedule_session_memos_limit
-  BEFORE INSERT OR UPDATE OF raw_date, author_user_id, body
+  BEFORE INSERT OR UPDATE OF raw_date, author_user_id, body, created_at
   ON public.schedule_session_memos
   FOR EACH ROW EXECUTE FUNCTION public.schedule_session_memos_enforce_limit();
 
@@ -1520,6 +1536,91 @@ DROP TRIGGER IF EXISTS set_updated_at_native_schedule_attendances
 CREATE TRIGGER set_updated_at_native_schedule_attendances
   BEFORE UPDATE ON public.native_schedule_attendances
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- 2026-12-08 精査 RB-1: **過去の予定と中止の予定の出欠は、ブラウザからは
+-- 書き換えられない。** 画面は過去の行を「記録閲覧のみ」にしているが、
+-- Server Action (`upsertNativeScheduleAttendanceAction`) と 7a の RLS
+-- (admin または本人) は日付を見ておらず、メンバーが自分の過去の回答を
+-- 書き換えて、出席サマリーの「○ と答えたのに欠席」を消せた。Action 側でも
+-- 同じ確かめをして分かりやすい文言を返すが、PostgREST を直接叩く経路は
+-- ここでしか止まらないので DB でも弾く。
+--
+-- - 過去 = 予定の時刻 (`parsed_date`) が **JST の今日 0:00 より前**。画面の
+--   過去 / 未来の境界 (`src/lib/schedule/jst-cutoff.ts` の `jstTodayStartMs`、
+--   13d の `update_native_placeholder_raid_times`) と同じ
+-- - INSERT / UPDATE / DELETE のすべて (DELETE = 「未回答に戻す」も書き換え)。
+--   UPDATE で予定を付け替える場合は、元と先の両方を見る
+-- - **admin も対象**。過去の出欠を代わりに直す画面は無く (出欠の入力は本人の
+--   行だけで、過去の行は admin でも閲覧のみ)、直す必要があればデータの
+--   取り込み (service role) か SQL Editor で行う
+-- - 弾くのは **ブラウザからの書き込み (current_user = 'authenticated') だけ**。
+--   Discord のボタン (service role、アプリ側で同じ確かめをする)・データの
+--   取り込み・メンバーの削除 (service role)・予定やメンバーを消したときの
+--   ON DELETE CASCADE (表の所有者の権限で走る) は従来どおり通す
+--   (`schedule_session_memos_enforce_limit` と同じ見分け方)
+-- - 予定が見えない (無い) ときは何もしない。INSERT / UPDATE は外部キーが
+--   弾き、RLS で予定を読めない人 (メンバー外) は 7a の書き込みの規則で弾かれる
+-- - 弾くときは `attendance_session_past` / `attendance_session_cancelled` を
+--   返す。Action はこの語で見分けて説明に置き換える
+CREATE OR REPLACE FUNCTION public.native_schedule_attendances_enforce_open()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  -- ブラウザから直接書いたとき (PostgREST の authenticated)。
+  from_client boolean := current_user = 'authenticated';
+  today_start timestamptz;
+  ids uuid[];
+  sid uuid;
+  s_status text;
+  s_date timestamptz;
+BEGIN
+  IF NOT from_client THEN
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
+  END IF;
+  -- JST の今日 0:00 (13d と同じ式)。
+  today_start :=
+    ((now() AT TIME ZONE 'Asia/Tokyo')::date)::timestamp AT TIME ZONE 'Asia/Tokyo';
+  IF TG_OP = 'INSERT' THEN
+    ids := ARRAY[NEW.session_id];
+  ELSIF TG_OP = 'DELETE' THEN
+    ids := ARRAY[OLD.session_id];
+  ELSE
+    ids := ARRAY[OLD.session_id, NEW.session_id];
+  END IF;
+  FOREACH sid IN ARRAY ids LOOP
+    SELECT status, parsed_date INTO s_status, s_date
+      FROM public.native_schedule_sessions
+     WHERE id = sid;
+    IF NOT FOUND THEN
+      CONTINUE;
+    END IF;
+    IF s_status = 'CANCELLED' THEN
+      RAISE EXCEPTION 'attendance_session_cancelled'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    IF s_date < today_start THEN
+      RAISE EXCEPTION 'attendance_session_past'
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END LOOP;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+
+DROP TRIGGER IF EXISTS native_schedule_attendances_open_only
+  ON public.native_schedule_attendances;
+CREATE TRIGGER native_schedule_attendances_open_only
+  BEFORE INSERT OR UPDATE OR DELETE
+  ON public.native_schedule_attendances
+  FOR EACH ROW EXECUTE FUNCTION public.native_schedule_attendances_enforce_open();
 
 -- ---- 5f. native_schedule_session_logs (FFLogs link、TODO #73) ---------
 -- 2.5 (2026-06-10): native スケジュールの確定済 session (status='DECISION')

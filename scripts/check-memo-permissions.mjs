@@ -142,8 +142,10 @@ check("同時の INSERT を 1 件ずつにする", /pg_advisory_xact_lock\(/.tes
 // 2026-10-07 (セキュリティ精査 M-3): 作成に加えて、ブラウザから直接書いた UPDATE
 // (日付・所有者・本文) も確かめる。予定の日時に合わせて日付をまとめて書き換える
 // 関数 (DEFINER) と取り込み (service role) は止めない (current_user が別)。
-check("作成と、日付・所有者・本文の書き換えで走る",
-  /CREATE TRIGGER schedule_session_memos_limit\s*BEFORE INSERT OR UPDATE OF raw_date, author_user_id, body\s*ON public\.schedule_session_memos/.test(schema), true);
+// 2026-12-08 (精査 RB-2): 作成日時だけの書き換えでも走らせ、元の値に戻す
+// (check-audit-2026-12-08-db-rules.mjs)。
+check("作成と、日付・所有者・本文・作成日時の書き換えで走る",
+  /CREATE TRIGGER schedule_session_memos_limit\s*BEFORE INSERT OR UPDATE OF raw_date, author_user_id, body, created_at\s*ON public\.schedule_session_memos/.test(schema), true);
 check("書き換えはブラウザから (authenticated) のときだけ確かめる (日付の付け替えの関数・取り込みは止めない)",
   /from_client boolean := current_user = 'authenticated';/.test(trigBody) && /IF TG_OP = 'UPDATE' THEN\s*IF NOT from_client THEN\s*RETURN NEW;/.test(trigBody), true);
 check("所有者の付け替えは拒否する (S-11 の迂回)",

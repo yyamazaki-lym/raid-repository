@@ -76,9 +76,8 @@ try {
     fightId: 1,
     tag: "aoe-hit",
     scope: "team",
-    discordUserId: null,
     note: null,
-    createdById: null,
+    mine: false,
     createdAt: "2026-09-08T12:00:00Z",
     ...over,
   });
@@ -126,7 +125,7 @@ try {
       note({ tag: "aoe-hit" }),
       note({ tag: "aoe-hit", note: "P2 の散開" }),
       note({ tag: "mit-missing" }),
-      note({ scope: "self", discordUserId: "u1", tag: "position", note: "秘密のメモ" }),
+      note({ scope: "self", mine: true, tag: "position", note: "秘密のメモ" }),
     ],
     labelOf: (t) => `[${t}]`,
     selfLabel: (n) => `(個人メモ ${n} 件)`,
@@ -153,7 +152,7 @@ try {
     m
       .buildPullNotesDigest({
         header: "H",
-        notes: [note({ scope: "self", discordUserId: "u1" })],
+        notes: [note({ scope: "self", mine: true })],
         labelOf: (t) => t,
         selfLabel: (n) => `self ${n}`,
         emptyLabel: "- なし",

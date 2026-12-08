@@ -13,8 +13,9 @@ import {
 // 読み取りと共有ヘルパは素のモジュール側 (Server Component から直接呼ぶため)。
 import {
   fetchCategoryPullNotes,
+  pullNoteViewerOf,
   redactPullNotesForGuest,
-  toPullNote,
+  toPullNotes,
   type CategoryPullNotesResult,
   type NoteRow,
 } from "./pull-notes-read";
@@ -58,8 +59,12 @@ const NOTES_PER_DAY_LIMIT = 200;
  */
 const DEMO_GUEST_NOTES_LIMIT = { limit: 60, windowMs: 60_000 };
 
+/**
+ * 2026-12-08 精査 RB-3: 見ている人の Discord ID (`viewerId`) は返さない。
+ * 「自分の注釈か」は各注釈の `mine` で server が決める。
+ */
 export type PullNotesResult =
-  | { ok: true; notes: PullNote[]; viewerId: string; isAdmin: boolean }
+  | { ok: true; notes: PullNote[]; isAdmin: boolean }
   | { ok: false; reason: string };
 
 /** pull 1 本ぶんの注釈 (展開行が開いたときに引く)。 */
@@ -87,13 +92,14 @@ export async function fetchPullNotesAction(
       .eq("fight_id", fightId)
       .order("created_at", { ascending: true });
     if (error) return { ok: false, reason: "注釈を取得できませんでした" };
-    const notes = ((data ?? []) as NoteRow[]).map(toPullNote);
+    // 2026-12-08 精査 RB-3: Discord ID は返さず、本人限定の注釈は本人と admin だけ。
+    const viewer = pullNoteViewerOf(user);
+    const notes = toPullNotes((data ?? []) as NoteRow[], viewer);
     return {
       ok: true,
-      // 2026-10-01 監査 S-4: 公開デモのゲストには ID を伏せて返す。
+      // 2026-10-01 監査 S-4: 公開デモのゲストには本人限定を除いて返す。
       notes: user.isDemoGuest ? redactPullNotesForGuest(notes) : notes,
-      viewerId: user.discordId,
-      isAdmin: userIsAdmin(user.roles),
+      isAdmin: viewer.isAdmin,
     };
   } catch (e) {
     console.warn("[pull-notes] fetch failed:", e);

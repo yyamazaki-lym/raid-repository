@@ -152,6 +152,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "No check column was found in this sheet, so the icon row cannot be identified.",
     "この動画はすでに紐づいています":
       "This video is already linked",
+    "この予定は見つかりません (削除された可能性があります)":
+      "This session was not found (it may have been deleted)",
     "その pull が見つかりません":
       "That pull was not found",
     "そのタグは既に付いています":
@@ -276,6 +278,12 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Failed to refetch logs for attendance reconciliation",
     "出席サマリーの取得に失敗しました":
       "Failed to load the attendance summary",
+    "中止になった予定の出欠は変更できません":
+      "Attendance cannot be changed for a cancelled session",
+    "過去の予定の出欠は変更できません":
+      "Attendance cannot be changed for a past session",
+    "出欠の選択肢が変わりました。画面を読み込み直してから選んでください":
+      "The attendance options have changed. Reload the page and choose again",
     "別の FFLogs 同期が実行中です — 数分後にもう一度実行してください":
       "Another FFLogs sync is running — try again in a few minutes",
     "動画の ID が不正です":
@@ -725,6 +733,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "save the attendance",
     "出欠削除":
       "delete the attendance",
+    "出欠の確認":
+      "check the attendance",
     "列名の保存":
       "save the column names",
     "動画 logs_url クリア":

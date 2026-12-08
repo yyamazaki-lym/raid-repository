@@ -47,6 +47,7 @@ import "server-only";
 
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+import { kvNamespace } from "./kv-namespace";
 
 export type RateLimitResult = {
   /** True iff the request is within the limit. */
@@ -160,8 +161,10 @@ function getRedis(): Redis | null {
  * 器の名前の頭に付けるプロジェクトの区別 (2026-10-08)。本番とデモが同じ
  * Upstash の DB を使っても、同じ IP の数が混ざらないようにする。Vercel では
  * プロジェクトの本番 URL (本番とデモで別の値)、それ以外は "local"。
+ * 2026-12-08 (RA-2): preview のデプロイは `:preview` を足して本番と別の器に
+ * する (preview にも本番の URL が入るため)。本番の値は従来のまま。
  */
-const RL_NAMESPACE = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || "local";
+const RL_NAMESPACE = kvNamespace();
 
 const ratelimiters = new Map<string, Ratelimit>();
 function getRatelimiter(

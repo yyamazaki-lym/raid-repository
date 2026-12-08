@@ -66,10 +66,16 @@ export type PullNote = {
   /** 既知リスト外は "other" に寄せずそのまま持つ (表示側でラベルを補う)。 */
   tag: string;
   scope: PullNoteScope;
-  /** `scope === "self"` のときの本人のメンバーキー。 */
-  discordUserId: string | null;
   note: string | null;
-  createdById: string | null;
+  /**
+   * 見ている人が付けた注釈か (削除ボタンを出すかどうか)。server が決める。
+   *
+   * ⚠ 2026-12-08 精査 RB-3: 付けた人・対象の人の Discord ID は**返さない**。
+   * 以前は `createdById` / `discordUserId` を全メンバーに返していたが、画面が
+   * 使うのは「自分のものか」だけで、ID の一覧は「誰がどの pull に何を付けたか」
+   * をそのまま列挙できる形だった。
+   */
+  mine: boolean;
   createdAt: string;
 };
 

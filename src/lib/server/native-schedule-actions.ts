@@ -20,6 +20,9 @@ import {
 } from "./native-schedule-discord";
 import { NATIVE_CHOICE_VALUES_KEY } from "@/lib/schedule/settings-keys";
 import { getActiveNativeScheduleId } from "@/lib/schedule/native-active";
+import { parseChoiceValues } from "@/lib/schedule/native-fetch";
+import { jstTodayStartMs } from "@/lib/schedule/jst-cutoff";
+import { fetchAppSetting } from "@/lib/supabase/app-settings";
 import { isMemberRole } from "@/lib/member-roles";
 import { isJobKey } from "@/lib/jobs";
 import { normalizeScheduleAliases } from "@/lib/schedule/attendance-sync-symbols";
@@ -986,15 +989,40 @@ export type UpsertNativeScheduleAttendanceInput = {
   leaveAt?: string | null;
 };
 
+/** 出欠記号の正規化 (制御文字を空白に・空白を 1 つに・32 文字まで)。 */
+function normalizeSymbol(raw: string): string {
+  return raw
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 32);
+}
+
+/**
+ * DB のトリガー (`native_schedule_attendances_enforce_open`、2026-12-08 RB-1) が
+ * 弾いたときの説明。先の確かめの後に日付が変わった・中止になった場合に当たる。
+ */
+function lockedAttendanceReason(error: { message?: string }): string | null {
+  const message = error.message ?? "";
+  if (message.includes("attendance_session_past")) {
+    return "過去の予定の出欠は変更できません";
+  }
+  if (message.includes("attendance_session_cancelled")) {
+    return "中止になった予定の出欠は変更できません";
+  }
+  return null;
+}
+
 /**
  * 本人 (= 認証済 Discord メンバー) が自分の attendance row を upsert する。
  * admin gate ではなく `requireDiscordMember()` で auth user 確定 → RLS の
  * self-row policy (WITH CHECK) が `discord_id = discord_user_id` 比較で
  * 通すか拒否する。client から他人の row を改竄しても DB が拒否する設計。
  *
- * symbol は事前 validate しない (凡例マスターは admin が動的編集できるため、
- * server 側で許容セットを固定すると新しい記号を追加した瞬間に弾かれる)。
- * 空文字列のときは row 削除扱い (= 「未回答」に戻す)。
+ * symbol は **保存時点の凡例** (`native_schedule_choice_values`) と突き合わせる
+ * (2026-12-08 RB-1。凡例マスターは admin が動的編集できるので、固定の許容セット
+ * ではなく毎回読む)。空文字列のときは row 削除扱い (= 「未回答」に戻す)。
+ * 過去の予定・中止の予定・出欠表に居ない (無効の) メンバーは書けない。
  */
 export async function upsertNativeScheduleAttendanceAction(
   input: UpsertNativeScheduleAttendanceInput,
@@ -1016,11 +1044,7 @@ export async function upsertNativeScheduleAttendanceAction(
   // 書ける唯一の通知本文 (native-schedule-discord の cron 通知) 流入経路なので、
   // 制御文字 (改行/タブ含む) を空白化し長さを制限して、複数行フィッシング文や
   // 長文の注入を防ぐ。凡例は短い記号前提なので 32 文字制限は実運用に影響しない。
-  const symbol = (input.symbol ?? "")
-    .replace(/\p{Cc}/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 32);
+  const symbol = normalizeSymbol(input.symbol ?? "");
   // P3-g (2026-06-19 監査): comment も symbol と同じ脅威モデル (本人=非 admin が
   // anon key + 自分の JWT で書ける唯一の経路、将来 UI/通知に露出した際の注入面)。
   // symbol と対称に制御文字を空白化し 200 字に制限する (現状 UI 未露出だが予防的に)。
@@ -1039,13 +1063,78 @@ export async function upsertNativeScheduleAttendanceAction(
   }
   const timesAllowed = symbolAllowsTimes(symbol);
 
+  // 2026-12-08 精査 RB-1: 書く前に予定・本人・記号を確かめる (Discord のボタンの
+  // 経路 `answerAttendanceFromDiscord` と同じ確かめ)。以前は日付も状態も見ずに
+  // 書いたので、過去の予定の回答を書き換えて出席サマリーの「○ と答えたのに
+  // 欠席」を消せた。画面は過去の行を「記録閲覧のみ」にしている。DB のトリガー
+  // (`native_schedule_attendances_enforce_open`) も同じ規則で弾くが、ここで先に
+  // 分かりやすい文言を返す。admin も同じ (過去の出欠を代わりに直す画面は無い)。
+  const [sessionRes, memberRes, choiceCsv, currentRes] = await Promise.all([
+    supabase
+      .from("native_schedule_sessions")
+      .select("id, status, parsed_date")
+      .eq("id", sessionId)
+      .maybeSingle(),
+    supabase
+      .from("native_schedule_members")
+      .select("discord_user_id, is_active")
+      .eq("discord_user_id", member.discordId)
+      .maybeSingle(),
+    fetchAppSetting(NATIVE_CHOICE_VALUES_KEY),
+    supabase
+      .from("native_schedule_attendances")
+      .select("symbol")
+      .eq("session_id", sessionId)
+      .eq("discord_user_id", member.discordId)
+      .maybeSingle(),
+  ]);
+  const readError = sessionRes.error ?? memberRes.error ?? currentRes.error;
+  if (readError) return { ok: false, reason: dbError("出欠の確認", readError) };
+  const session = sessionRes.data as {
+    id: string;
+    status: string;
+    parsed_date: string;
+  } | null;
+  if (!session) {
+    return { ok: false, reason: "この予定は見つかりません (削除された可能性があります)" };
+  }
+  if (session.status === "CANCELLED") {
+    return { ok: false, reason: "中止になった予定の出欠は変更できません" };
+  }
+  if (new Date(session.parsed_date).getTime() < jstTodayStartMs()) {
+    return { ok: false, reason: "過去の予定の出欠は変更できません" };
+  }
+  const memberRow = memberRes.data as { is_active: boolean } | null;
+  if (!memberRow || memberRow.is_active !== true) {
+    return {
+      ok: false,
+      reason: "メンバー一覧にあなたの行がありません (幹部に追加を依頼してください)",
+    };
+  }
+  // 記号は **いまの** 凡例にあるものだけ (凡例は admin が変えられるので、固定の
+  // 一覧ではなく保存時に読む)。凡例から外れた記号のままで予定時刻だけを
+  // 直せるよう、いま保存されている記号と同じなら通す。
+  const currentSymbol = (currentRes.data as { symbol: string } | null)?.symbol ?? null;
+  if (
+    symbol &&
+    symbol !== currentSymbol &&
+    !parseChoiceValues(choiceCsv).values.some((c) => normalizeSymbol(c) === symbol)
+  ) {
+    return {
+      ok: false,
+      reason: "出欠の選択肢が変わりました。画面を読み込み直してから選んでください",
+    };
+  }
+
   if (!symbol) {
     const { error } = await supabase
       .from("native_schedule_attendances")
       .delete()
       .eq("session_id", sessionId)
       .eq("discord_user_id", member.discordId);
-    if (error) return { ok: false, reason: dbError("出欠削除", error) };
+    if (error) {
+      return { ok: false, reason: lockedAttendanceReason(error) ?? dbError("出欠削除", error) };
+    }
     // 下の保存と同じ理由で revalidatePath は呼ばない (2026-10-07)。
     return { ok: true };
   }
@@ -1063,7 +1152,9 @@ export async function upsertNativeScheduleAttendanceAction(
       },
       { onConflict: "session_id,discord_user_id" },
     );
-  if (error) return { ok: false, reason: dbError("出欠保存", error) };
+  if (error) {
+    return { ok: false, reason: lockedAttendanceReason(error) ?? dbError("出欠保存", error) };
+  }
   // 2026-08-30 (Tier2-8): 全員入力で開催を自動確定するオプション。
   // 既定 OFF で、ON のときだけ条件 (全員回答 + 参加可能人数) を見て
   // CANDIDATE → DECISION に上げる。失敗しても出欠保存は成功済みなので
