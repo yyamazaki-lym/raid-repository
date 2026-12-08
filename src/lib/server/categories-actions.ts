@@ -86,14 +86,16 @@ function resolvePostedAt(
   // 2026-10-01 監査 U-11: 年はアプリの TZ (JST) で読む。UTC 年だと
   // 1/1 00:00〜09:00 JST の投稿が前年に解決され、TOP の表示
   // (video-jst-date.ts) と食い違っていた。
-  const youtubeYear = meta.uploadDate
-    ? toJstYmd(new Date(meta.uploadDate).getTime()).y
+  // 2026-12-08: 年だけでなく暦日を渡し、年なしの日付は投稿日に最も近い年で
+  // 読む (12/31 の練習を 1/1 に上げると翌年の 12/31 になっていた)。
+  const youtubeYmd = meta.uploadDate
+    ? toJstYmd(new Date(meta.uploadDate).getTime())
     : null;
-  const existingYear = existing
-    ? toJstYmd(new Date(existing).getTime()).y
+  const existingYmd = existing
+    ? toJstYmd(new Date(existing).getTime())
     : null;
-  const fallbackYear = youtubeYear ?? existingYear ?? undefined;
-  const titleIso = titleDateToIso(title, fallbackYear);
+  const yearHint = youtubeYmd ?? existingYmd ?? undefined;
+  const titleIso = titleDateToIso(title, yearHint);
   if (titleIso) return titleIso;
   if (meta.uploadDate) return meta.uploadDate;
   return null;
@@ -951,10 +953,9 @@ export async function backfillFirstClearFromExistingVideos(
       const postedAt = (v.posted_at as string | null) ?? null;
       const createdAt = v.created_at as string;
       // 2026-10-01 監査 U-11: 年ヒントはアプリの TZ (JST) の年。
-      const fallbackYear = toJstYmd(
-        new Date(postedAt ?? createdAt).getTime(),
-      ).y;
-      const titleD = extractDateFromTitle(v.title as string, fallbackYear);
+      // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
+      const yearHint = toJstYmd(new Date(postedAt ?? createdAt).getTime());
+      const titleD = extractDateFromTitle(v.title as string, yearHint);
       if (titleD) {
         // 22:00 JST = 13:00 UTC — pick a stable raid-hour so two
         // videos posted on the same day sort consistently against

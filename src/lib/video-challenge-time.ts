@@ -115,7 +115,13 @@ function titleDate(v: Pick<ChallengeVideo, "title" | "postedAt">): {
   const postedMs = v.postedAt ? Date.parse(v.postedAt) : Number.NaN;
   const postedJst = Number.isFinite(postedMs) ? new Date(postedMs + APP_UTC_OFFSET_MS) : null;
   // 全角の日付 (`２０２６ １０ ０１`) も読めるよう NFKC でそろえてから読む。
-  const d = extractDateFromTitle(norm(v.title), postedJst?.getUTCFullYear());
+  // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
+  const d = extractDateFromTitle(
+    norm(v.title),
+    postedJst
+      ? { y: postedJst.getUTCFullYear(), m: postedJst.getUTCMonth() + 1, d: postedJst.getUTCDate() }
+      : undefined,
+  );
   if (d) return { fromTitle: d, day: Date.UTC(d.y, d.m - 1, d.d) / DAY_MS };
   if (postedJst) {
     return {

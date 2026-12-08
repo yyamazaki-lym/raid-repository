@@ -272,9 +272,10 @@ export function earliestClearIso(
   for (const v of videos) {
     if (!isClearTitleForCategory(v.title, categoryName)) continue;
     const t = Date.parse(v.publishedAt);
-    const year = Number.isFinite(t) ? jstYmd(new Date(t)).y : undefined;
+    // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
+    const yearHint = Number.isFinite(t) ? jstYmd(new Date(t)) : undefined;
     const iso =
-      titleDateToIso(v.title, year) ??
+      titleDateToIso(v.title, yearHint) ??
       (Number.isFinite(t) ? new Date(t).toISOString() : null);
     if (iso !== null && (best === null || iso < best)) best = iso;
   }

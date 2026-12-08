@@ -10,8 +10,15 @@
  *   - "time to clear" duration aggregation
  *
  * Year-explicit formats (YYYY MM DD) are matched first since they're
- * unambiguous. Year-less formats fall back to `fallbackYear` (typically
- * the year of the video's posted_at or the current year).
+ * unambiguous. Year-less formats need `yearHint` — the JST calendar date
+ * of the video's posted_at (or created_at).
+ *
+ * 2026-12-08 (年末の年なし日付): 年なしの日付は **前年・同年・翌年のうち
+ * 投稿日に最も近い年** にする。以前は投稿日の年 (数値) だけを受け取って
+ * いたので、12/31 夜の練習の「【12/31】」を 1/1 に投稿した動画が 1 年先
+ * (翌年の 12/31) になっていた。年だけを渡す形はなくした (渡し忘れを tsc で
+ * 止めるため)。最も近い年でも投稿日から 200 日を超えるとき (2/29 の
+ * ように前後の年に無い日) は null。
  *
  * Returns null when no date can be inferred from the title.
  *
@@ -19,11 +26,18 @@
  * suite is available to non-FFLogs code paths (clear-date backfill,
  * etc).
  */
+export type TitleYearHint = { y: number; m: number; d: number };
+
+/** 年なしの日付を採る、投稿日からの最大の隔たり (日)。 */
+const MAX_YEARLESS_DISTANCE_DAYS = 200;
+
 export function extractDateFromTitle(
   title: string | null | undefined,
-  fallbackYear?: number,
+  yearHint?: TitleYearHint,
 ): { y: number; m: number; d: number } | null {
   if (!title) return null;
+  const fallbackYear = yearHint?.y;
+  const reference = yearHint ?? null;
   // 実在する暦日のみ許可する。`2月31日` / `4/31` のような存在しない日は
   // `Date` が翌月へ繰り上がる (例 2月31日 → 3月2/3日) ので、組み立てた日付の
   // 月日が入力と一致しなければ弾く。うるう年 (2/29) も自動で正しく判定される。
@@ -31,6 +45,24 @@ export function extractDateFromTitle(
     if (m < 1 || m > 12 || d < 1 || d > 31) return false;
     const dt = new Date(Date.UTC(y, m - 1, d));
     return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  };
+  // 年なしの月日に年を付ける。投稿日の暦日があれば、前年・同年・翌年の
+  // うち投稿日に最も近い日を選ぶ (12/31 の練習を 1/1 に上げた・1/2 の
+  // 予定を 12/30 に上げた、の両方を正しく読む)。
+  const withYear = (m: number, d: number) => {
+    if (fallbackYear === undefined || !reference) return null;
+    const refDay = Date.UTC(reference.y, reference.m - 1, reference.d);
+    let best: { y: number; m: number; d: number } | null = null;
+    let bestDist = Infinity;
+    for (const y of [fallbackYear - 1, fallbackYear, fallbackYear + 1]) {
+      if (!validate(y, m, d)) continue;
+      const dist = Math.abs(Date.UTC(y, m - 1, d) - refDay);
+      if (dist < bestDist) {
+        best = { y, m, d };
+        bestDist = dist;
+      }
+    }
+    return bestDist <= MAX_YEARLESS_DISTANCE_DAYS * 86_400_000 ? best : null;
   };
 
   // Year-explicit: 「2026 04 01」「2026/04/01」「2026-04-01」「2026年4月1日」
@@ -58,18 +90,16 @@ export function extractDateFromTitle(
   // Japanese: 「4月1日」「04月01日」
   const jp = title.match(/(?<!\d)(\d{1,2})月\s*(\d{1,2})日/);
   if (jp) {
-    const m = parseInt(jp[1]!, 10);
-    const d = parseInt(jp[2]!, 10);
-    if (validate(fallbackYear, m, d)) return { y: fallbackYear, m, d };
+    const r = withYear(parseInt(jp[1]!, 10), parseInt(jp[2]!, 10));
+    if (r) return r;
   }
 
   // Slash: "4/1" or "04/01" — boundary ensures we don't match parts of
   // longer numeric tokens like "1080/120".
   const slash = title.match(/(?<![\d\/])(\d{1,2})\/(\d{1,2})(?![\d\/])/);
   if (slash) {
-    const m = parseInt(slash[1]!, 10);
-    const d = parseInt(slash[2]!, 10);
-    if (validate(fallbackYear, m, d)) return { y: fallbackYear, m, d };
+    const r = withYear(parseInt(slash[1]!, 10), parseInt(slash[2]!, 10));
+    if (r) return r;
   }
 
   // Compact 4-digit: "0401" — risky, only inside 【...】 or [...] to
@@ -77,9 +107,8 @@ export function extractDateFromTitle(
   // numbers.
   const c4Bracket = title.match(/[【\[]\s*(\d{2})(\d{2})\s*[】\]]/);
   if (c4Bracket) {
-    const m = parseInt(c4Bracket[1]!, 10);
-    const d = parseInt(c4Bracket[2]!, 10);
-    if (validate(fallbackYear, m, d)) return { y: fallbackYear, m, d };
+    const r = withYear(parseInt(c4Bracket[1]!, 10), parseInt(c4Bracket[2]!, 10));
+    if (r) return r;
   }
 
   return null;
@@ -98,9 +127,9 @@ export function extractDateFromTitle(
  */
 export function titleDateToIso(
   title: string | null | undefined,
-  fallbackYear?: number,
+  yearHint?: TitleYearHint,
 ): string | null {
-  const d = extractDateFromTitle(title, fallbackYear);
+  const d = extractDateFromTitle(title, yearHint);
   if (!d) return null;
   // 22:00 JST = 13:00 UTC
   return new Date(Date.UTC(d.y, d.m - 1, d.d, 13, 0, 0)).toISOString();

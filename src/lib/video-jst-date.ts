@@ -57,6 +57,7 @@ export function resolveVideoJstYmd(
 ): JstYmd | null {
   const postedMs = postedAt ? new Date(postedAt).getTime() : NaN;
   const postedJst = Number.isNaN(postedMs) ? null : toJstYmd(postedMs);
-  const titleD = extractDateFromTitle(title ?? "", postedJst?.y);
+  // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
+  const titleD = extractDateFromTitle(title ?? "", postedJst ?? undefined);
   return titleD ?? postedJst;
 }
