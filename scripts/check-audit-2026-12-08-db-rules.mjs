@@ -25,7 +25,8 @@
  *        - schema: `add_pull_note` が advisory lock → 数える → 入れるを 1 回で行う。
  *          EXECUTE は service_role だけ。取り込み (同じ service role の upsert) は
  *          対象外 (トリガーにしない)
- *        - Server Action: 追加はこの関数を通し、関数の語を既存の説明に置き換える
+ *        - Server Action: 追加はこの関数を通し、関数の語を既存の説明に置き換える。
+ *          schema 適用前の数分 (関数が無い: PGRST202 / 42883) だけ従来の INSERT に戻す
  *
  * トリガーを実際に流した確かめ (ロールごとの可否・CASCADE・2 回の適用) は PGlite
  * で行い、結果は PR に残した (PGlite は依存に入れていない)。ここではその前提が
@@ -284,10 +285,40 @@ console.log("\nRB-4 ミス注釈の 1 日の上限 (Server Action)");
 {
   const src = tsCode(read("src/lib/server/pull-notes-actions.ts"));
   const add = fnBody(src, "export async function addPullNoteAction(");
-  check("追加は add_pull_note を通す (表へ直接 INSERT しない)", add.includes('db.rpc("add_pull_note", {') && !add.includes('.from("fflogs_pull_notes").insert('), true);
+  const rpcAt = add.indexOf('db.rpc("add_pull_note", {');
+  const fallbackAt = add.indexOf("if (error && isMissingFunctionError(error)) {");
+  const insertAt = add.indexOf('db.from("fflogs_pull_notes").insert({');
+  check("追加は add_pull_note を通す", rpcAt > 0, true);
   check(
     "  └ 作成者と個人タグの相手は server 側の本人の ID",
-    /p_discord_user_id: input\.scope === "self" \? user\.discordId : null,/.test(add) && /p_created_by_id: user\.discordId,/.test(add),
+    /const discordUserId = input\.scope === "self" \? user\.discordId : null;/.test(add) &&
+      /p_discord_user_id: discordUserId,/.test(add) &&
+      /p_created_by_id: user\.discordId,/.test(add),
+    true,
+  );
+  // schema 適用前の数分だけ、関数が無いときに限って従来の INSERT に戻す (デプロイ順の穴)。
+  check(
+    "  └ 表へ直接 INSERT するのは「関数が無い」ときの戻り経路の中だけ (1 か所)",
+    rpcAt < fallbackAt && fallbackAt < insertAt && add.split('.from("fflogs_pull_notes").insert(').length === 2,
+    true,
+  );
+  const fallback = add.slice(fallbackAt, add.indexOf("\n    }\n", fallbackAt));
+  check(
+    "  └ 戻り経路は console.warn を残し、同じ値 (本人の ID・pull の行のカテゴリ) で入れる",
+    /console\.warn\("\[pull-notes\] add_pull_note が無い/.test(fallback) &&
+      /category_id: categoryId,/.test(fallback) &&
+      /discord_user_id: discordUserId,/.test(fallback) &&
+      /created_by_id: user\.discordId,/.test(fallback),
+    true,
+  );
+  check(
+    "  └ 「関数が無い」は PGRST202 (schema cache) と 42883 (undefined_function) だけ",
+    /function isMissingFunctionError\(error: \{ code\?: string \| null \}\): boolean \{\s*return error\.code === "PGRST202" \|\| error\.code === "42883";\s*\}/.test(src),
+    true,
+  );
+  check(
+    "  └ 戻した結果の 23505・上限の語も同じ扱いを通る (判定は戻り経路の後)",
+    insertAt < add.indexOf('if (error.code === "23505")') && insertAt < add.indexOf('.includes("pull_note_limit_per_day")'),
     true,
   );
   check(

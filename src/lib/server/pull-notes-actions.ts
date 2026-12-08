@@ -60,6 +60,17 @@ const NOTES_PER_DAY_LIMIT = 200;
 const DEMO_GUEST_NOTES_LIMIT = { limit: 60, windowMs: 60_000 };
 
 /**
+ * DB の関数が無いことを示すエラーか (2026-12-08 監査 RB-4)。supabase-js の
+ * `PostgrestError.code` は PostgREST の応答の code をそのまま持つ:
+ * - `PGRST202`: PostgREST の schema cache に関数が無い (404)
+ * - `42883`: Postgres の undefined_function (cache には有るが DB に無い。404)
+ * ⚠ export しない ("use server" のファイル)。
+ */
+function isMissingFunctionError(error: { code?: string | null }): boolean {
+  return error.code === "PGRST202" || error.code === "42883";
+}
+
+/**
  * 1 日の上限に達したときの返り値。先に数えて弾いたときと、DB の関数
  * `add_pull_note` が `pull_note_limit_per_day` で弾いたとき (並列の追加) の両方で
  * 同じ説明を出す (2026-12-08 監査 RB-4)。⚠ export しない ("use server" のファイル)。
@@ -192,18 +203,36 @@ export async function addPullNoteAction(
     // (schema.sql 6b-10) で 1 回に行う。以前は上の count と INSERT が別々の往復で、
     // 並列に投げると全部が上限未満を読んで全部が入った。関数は同じ人の追加を
     // advisory lock で 1 件ずつにし、ロックを取ってから数え直す。
-    const { error } = await db.rpc("add_pull_note", {
+    // ⚠ 個人タグの相手は **引数で受け取らない**。呼び出した本人の ID を
+    // ここで埋めるので、他人に個人タグを付ける経路が存在しない。
+    const discordUserId = input.scope === "self" ? user.discordId : null;
+    let { error } = await db.rpc("add_pull_note", {
       p_report_code: code,
       p_fight_id: input.fightId,
       p_category_id: categoryId,
       p_tag: input.tag,
       p_scope: input.scope,
-      // ⚠ 個人タグの相手は **引数で受け取らない**。呼び出した本人の ID を
-      // ここで埋めるので、他人に個人タグを付ける経路が存在しない。
-      p_discord_user_id: input.scope === "self" ? user.discordId : null,
+      p_discord_user_id: discordUserId,
       p_note: note || null,
       p_created_by_id: user.discordId,
     });
+    if (error && isMissingFunctionError(error)) {
+      // 2026-12-08 監査 RB-4: schema 適用前の数分だけの経路。適用後は通らない。
+      // main へのマージで Vercel のデプロイと schema の自動適用が並んで走るので、
+      // 新しいアプリが先に動くと `add_pull_note` がまだ無い。その間は従来どおり
+      // 表へ直接入れる (上限は先に数えた分だけ。並列の穴はこの数分だけ残る)。
+      console.warn("[pull-notes] add_pull_note が無いので表へ直接入れます (schema 適用前):", error.code);
+      ({ error } = await db.from("fflogs_pull_notes").insert({
+        report_code: code,
+        fight_id: input.fightId,
+        category_id: categoryId,
+        tag: input.tag,
+        scope: input.scope,
+        discord_user_id: discordUserId,
+        note: note || null,
+        created_by_id: user.discordId,
+      }));
+    }
     if (error) {
       // 同じ pull に同じタグを二重に付けた (式 UNIQUE 違反) は「既にある」。
       if (error.code === "23505") {
