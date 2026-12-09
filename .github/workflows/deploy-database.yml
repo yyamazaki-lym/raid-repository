@@ -25,12 +25,23 @@ on:
 permissions:
   contents: read
 
+# 2026-12-09: 続けてマージしたときに 2 本が同時に同じ DB へ流れないよう、
+# 1 本ずつにする。走っている方は止めない (途中で止めると、適用の後ろにある
+# 回帰ガードが走らないまま終わる)。待っている古い方は新しい方に置き換わるが、
+# 流すのは常に main の先頭の schema.sql なので困らない。
+concurrency:
+  group: deploy-database-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     # workflow_dispatch はどのブランチからでも起動できるので、main 以外の
     # (レビュー前の) schema.sql が本番 / デモの DB に流れないよう main に限る。
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # ふだんは 2 分以内。ロック待ちなどで psql が帰ってこないときに、既定の
+    # 6 時間 DB の接続をつかんだままにしない。
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
 

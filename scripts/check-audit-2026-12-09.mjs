@@ -355,6 +355,60 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
   }
 }
 
+// =========================================================
+// 束 E: schema と、適用のワークフロー
+// =========================================================
+{
+  const schemaRaw = read("supabase/schema.sql");
+  /** SQL の行コメントを落とす (検査で見る文に `--` を含む文字列は無い)。 */
+  const sql = schemaRaw
+    .split("\n")
+    .map((l) => l.replace(/--.*$/, ""))
+    .join("\n");
+
+  console.log("RH-6 適用のたびに走る、名前で選ぶコンテンツの DELETE が無い");
+  check("旧 seed の片付けの DELETE を外した", !/DELETE FROM public\.categories\b/.test(sql));
+  check("対照: ほかの DELETE は読めている", /DELETE FROM public\.\w+/.test(sql));
+
+  console.log("RH-7 並び順の RPC を service role に名指しで配る");
+  const execRoles = between(sql, "exec_roles text := CASE", "END;");
+  check("デモ: anon, authenticated, service_role", has(execRoles, "THEN 'anon, authenticated, service_role'"));
+  check("本番: authenticated, service_role", has(execRoles, "ELSE 'authenticated, service_role'"));
+  check("そのまま GRANT に渡す", has(sql, "EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %s', fn, exec_roles);"));
+  for (const [file, client] of [
+    ["src/lib/server/discord-import.ts", "supabase"],
+    ["src/lib/server/youtube-playlist-import.ts", "db"],
+  ]) {
+    const body = src(file);
+    const call = between(body, `error: nextOrderErr } = await ${client}.rpc(`, "const ");
+    check(`${file}: RPC の失敗を受け取る`, has(call, '"next_category_link_sort_order"'));
+    check(`${file}: 失敗をログに出す`, has(call, "if (nextOrderErr) { console.warn("));
+  }
+
+  console.log("schema の冒頭の説明が今の権限と合っている");
+  const head = schemaRaw.slice(0, schemaRaw.indexOf("-- ---- 1. Helpers"));
+  check("「anon が読み書きできる」と書いていない", !/Anon key has full read\/write/i.test(head));
+  check("メンバーの確認の関数を指している", head.includes("is_portal_member()") && head.includes("is_portal_admin()"));
+
+  console.log("RJ-1 DB への適用は 1 本ずつ・時間切れつき");
+  for (const [file, group] of [
+    [".github/workflows/deploy-database.yml", "deploy-database-production"],
+    [".github/workflows/deploy-database-demo.yml", "deploy-database-demo"],
+  ]) {
+    const yml = read(file)
+      .split("\n")
+      .filter((l) => !/^\s*#/.test(l))
+      .join("\n");
+    check(`${file}: 同時に 1 本`, has(yml, `concurrency: group: ${group} cancel-in-progress: false`));
+    check(`${file}: 時間切れ`, /\n\s+timeout-minutes: \d+\n/.test(yml));
+  }
+  const ci = read(".github/workflows/ci.yml")
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  check("ci.yml: 時間切れ", /\n\s+timeout-minutes: \d+\n/.test(ci));
+}
+
 if (failures > 0) {
   console.log(`\n${failures} 件の検査が失敗しました`);
   process.exitCode = 1;

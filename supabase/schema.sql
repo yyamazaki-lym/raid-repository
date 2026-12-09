@@ -2,9 +2,17 @@
 -- Raid Repository — Supabase schema (Phase 2)
 -- ============================================================
 -- Single-tenant: each raid group runs their own Supabase + Vercel.
--- Anon key has full read/write via RLS (no auth model).
 --
--- Run in Supabase Dashboard → SQL Editor → New query → Run.
+-- 権限 (RLS):
+--   - 読み取りは、アプリがギルドのメンバーと確かめた authenticated だけ
+--     (1 章の `is_portal_member()`)。公開デモ (`app.public_demo`) だけ anon にも開く (7-0)
+--   - 書き込みは、確認が新しいメンバー / admin だけ
+--     (`is_portal_verified_member()` / `is_portal_admin()`)
+--   - ポリシーを張らない表は service role (サーバー) だけが読み書きする
+--
+-- 適用: main に入ると GitHub Actions (`deploy-database.yml` /
+-- `deploy-database-demo.yml`) が psql で流す。手で流すなら
+-- Supabase Dashboard → SQL Editor → New query → Run。
 -- Idempotent: safe to re-run.
 -- ============================================================
 
@@ -2702,8 +2710,8 @@ ALTER TABLE public.fflogs_notify_state           ENABLE ROW LEVEL SECURITY;
 -- `current_setting(..., true)` は missing_ok なので未設定でもエラーにならない。
 --
 -- なお `app_settings` はアプリ側の読み取りを service role に寄せた
--- (`src/lib/supabase/app-settings.ts`)。cron 4 本と demo の匿名描画は
--- そちら経由なので、このトグルとは独立に動く。
+-- (`src/lib/supabase/app-settings.ts`)。cron の route (`src/app/api/cron/` の
+-- 全部) と demo の匿名描画はそちら経由なので、このトグルとは独立に動く。
 DO $$
 BEGIN
   IF coalesce(current_setting('app.public_demo', true), '') = 'true' THEN
@@ -3086,22 +3094,12 @@ BEGIN
   END LOOP;
 END $$;
 
--- ---- 9. Migration: cleanup 旧 seed (TODO #8 follow-up, 2026-05-01) ----
--- 当初 (1.x 系) は `arc-heavy` / `arc-cruiser` / `arc-lightheavy` の 3 件を
--- name=`アルカディア:〜` で seed していたが、Section 11 で導入した
--- `arcadion-heavy` (name=`至天の座アルカディア：ヘビー級`) と内容が重複し
--- 始めたため、`arcadion-*` に統合する方針に変更。
---
--- 安全策: name が **旧 seed の初期値のまま** (= ユーザー編集が入っていない)
--- 行のみ削除。カスタマイズ済の name の行は意図的に残置 (誤削除防止)。
--- 旧 seed の categories には子テーブル参照が無いので CASCADE 影響なし。
-DELETE FROM public.categories
-WHERE slug IN ('arc-heavy','arc-cruiser','arc-lightheavy')
-  AND name IN (
-    'アルカディア:ヘビー級',
-    'アルカディア:クルーザー級',
-    'アルカディア:ライトヘビー級'
-  );
+-- ---- 9. (欠番) 旧 seed の片付け — 2026-12-09 に撤去 -------------------
+-- 2026-05-01 から、1.x 系の seed が入れた 3 件のコンテンツを、名前が初期値の
+-- ままなら消す DELETE をここに置いていた。片付けは当時 1 度流れれば済むのに、
+-- この schema は main に入るたびに流れるので、**後から同じ URL 識別子と同じ名前で
+-- 作ったコンテンツ** (リンク・動画・ログごと) が次の適用で消える形になっていた。
+-- 名前が初期値のままの旧 seed の行は、これまでの適用で消えているので、文ごと外した。
 
 -- ---- 9.5. Secrets table (TODO #35, 2.1) -----------------------------
 -- 機密値 (FFLogs session cookie / OAuth access+refresh token 等) を
@@ -3338,8 +3336,9 @@ CREATE POLICY "category-strategy-images authenticated delete"
 --   * pg_cron: 毎時 0 分 UTC = JST 毎時 0 分発火 (DB 内 scheduler、秒単位精度)
 --   * pg_net.http_get: Vercel route URL に Bearer auth で GET (async)
 --   * vault: CRON_SECRET を暗号化保管 (Vercel env と同値、ユーザーが手動登録)
---   * route 側 HH gate: getJstHour() === target hour のみ実通知
---     (`app_settings.native_schedule_discord_notify_hour`、PR #66 実装済)
+--   * route 側 HH gate: getJstHour() が target hour 以降 (上限 20 時) で、
+--     その日の分をまだ送っていなければ実通知 (取りこぼした時刻は次の発火で拾う)
+--     (`app_settings.native_schedule_discord_notify_hour`)
 --
 -- 運用前提:
 --   1. Supabase Dashboard → SQL Editor で
@@ -3531,8 +3530,9 @@ RETURNS integer LANGUAGE sql SET search_path = public AS $$
 $$;
 
 -- 13d 節の mutating RPC と同じく PUBLIC から明示剥奪してから付与先を絞る。
--- read-only allocator なので実害は無いが、ACL 上で意図 (anon/authenticated のみ)
--- を明示し、security advisor の PUBLIC EXECUTE 指摘も消す。
+-- read-only allocator なので実害は無いが、ACL 上で意図を明示し、security advisor の
+-- PUBLIC EXECUTE 指摘も消す。最終的な配り先 (authenticated と service_role。公開デモ
+-- だけ anon も) は 15 章でまとめて決める。
 REVOKE EXECUTE ON FUNCTION public.next_category_sort_order() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.next_category_link_sort_order(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.next_category_sort_order() TO authenticated;
@@ -3546,7 +3546,7 @@ GRANT EXECUTE ON FUNCTION public.next_category_link_sort_order(uuid, text)
 -- TOCTOU が残っていた。実害は表示順の不安定化のみで cron 並列書き込みは
 -- 無いが、admin が複数 tab で同時に「テンプレ追加」を押す経路で衝突
 -- しうるため、PR #135 と同パターンの RPC を追加して 1 round-trip 化する。
--- ⚠ 2026-09-09: DEFINER から **INVOKER** に変更 (上の 13c と同じ理由)。
+-- ⚠ 2026-09-09: DEFINER から **INVOKER** に変更 (上の 13b と同じ理由)。
 --
 -- スコープ外: `loot_items` / `mitigation_phases` / `mitigation_entries` /
 -- `strategy_docs` は現行 portal に対応する insert UI が存在しない
@@ -4340,14 +4340,19 @@ DECLARE
       THEN 'service_role'
     ELSE 'authenticated, service_role'
   END;
+  -- 2026-12-09: service_role も名指しで配る。Discord / YouTube 再生リストの取り込み
+  -- (cron) は service role でこの RPC を呼ぶ。これまでは名指しの GRANT が無く、
+  -- Supabase の既定の権限に頼っていた。既定が付かないプロジェクトでは呼び出しが
+  -- 失敗し、取り込んだ行の並び順が 0 から振り直される (呼ぶ側は失敗を見ていなかった
+  -- ので、同じ日にログへ出すようにした)。
   exec_roles text := CASE
     WHEN coalesce(current_setting('app.public_demo', true), '') = 'true'
-      THEN 'anon, authenticated'
-    ELSE 'authenticated'
+      THEN 'anon, authenticated, service_role'
+    ELSE 'authenticated, service_role'
   END;
 BEGIN
-  IF exec_roles = 'authenticated' THEN
-    RAISE NOTICE '[GRANT] 並び順の RPC の EXECUTE を authenticated 限定にします';
+  IF exec_roles = 'authenticated, service_role' THEN
+    RAISE NOTICE '[GRANT] 並び順の RPC の EXECUTE を authenticated と service_role に限ります';
   ELSE
     RAISE NOTICE '[GRANT] app.public_demo=true — 並び順の RPC を anon にも開放します (公開デモ用。重い集計は service_role だけ)';
   END IF;

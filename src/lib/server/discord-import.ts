@@ -400,10 +400,22 @@ async function importChannel(
   // cron は同カテゴリ内で strategy / video を順次実行するため自身との
   // race は無いが、admin が同時に「Import now」を押したケース等で
   // category_links の sort_order が衝突するのを抑える。
-  const { data: nextOrderData } = await supabase.rpc(
+  //
+  // 2026-12-09: 失敗を黙って 0 に倒さない。取り込み自体は続ける (並び順が
+  // 既存の行と重なるだけで、行は入る) が、権限の付け忘れなどで RPC が呼べて
+  // いないことに気付けるよう、ログに出す。
+  const { data: nextOrderData, error: nextOrderErr } = await supabase.rpc(
     "next_category_link_sort_order",
     { p_category_id: cat.id, p_kind: kind },
   );
+  if (nextOrderErr) {
+    console.warn(
+      "[discord-import] sort order rpc failed, falling back to 0",
+      cat.slug,
+      kind,
+      nextOrderErr.message,
+    );
+  }
   const nextOrder = typeof nextOrderData === "number" ? nextOrderData : 0;
 
   // 5. Enrich (fetch title + YouTube meta) in parallel, then bulk insert.

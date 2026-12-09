@@ -204,10 +204,18 @@ async function importPlaylist(
 
   // 4. 並び順。公開日時の古い順に番号を振る (Discord 取り込みが古い投稿から
   //    入れるのと揃える)。
-  const { data: nextOrderData } = await db.rpc("next_category_link_sort_order", {
-    p_category_id: cat.id,
-    p_kind: "video",
-  });
+  //    2026-12-09: RPC の失敗を黙って 0 に倒さない (取り込みは続けるが、ログに出す)。
+  const { data: nextOrderData, error: nextOrderErr } = await db.rpc(
+    "next_category_link_sort_order",
+    { p_category_id: cat.id, p_kind: "video" },
+  );
+  if (nextOrderErr) {
+    console.warn(
+      "[youtube-playlist-import] sort order rpc failed, falling back to 0",
+      cat.slug,
+      nextOrderErr.message,
+    );
+  }
   const startSortOrder = typeof nextOrderData === "number" ? nextOrderData : 0;
   const rowsToInsert = [...fresh]
     .sort((a, b) => a.publishedAt.localeCompare(b.publishedAt))
