@@ -90,6 +90,21 @@ main だけをビルドする設定 (`vercel.json`) なので、ビルドでし�
 
 **決めること**: いつ上げるか。上げるときは、古い版を写しておいて新旧を並べて比べる。
 
+⚠ **next を上げるときは、`/api/fflogs/scrape-proxy` が Edge のまま出るかを必ず見る。**
+この route だけ `runtime = "edge"` で、FFLogs の Private / Unlisted の取得は Edge の IP から
+でしか通らない (Node の IP は恒常的に 403。`.claude/HANDOFF.md` の「FFLogs マッチング」)。
+Next 16.4 の同梱 docs (`route-segment-config/runtime.md`) は Edge Runtime を **deprecated** と
+書いていて、いずれ外れる前提で見ておく必要がある。2026-12-09 時点 (16.4.6) では Edge のまま:
+
+- 手元の `next build` の `.next/server/middleware-manifest.json` の `functions` に
+  `/api/fflogs/scrape-proxy/route` が載る (Node の route は載らない)
+- 配った後の応答の `X-Vercel-Id` が `hnd1::sin1::…` で、Node の route (`hnd1::hnd1::…`、
+  `vercel.json` の `regions`) と実行リージョンが違う (公開デモに資格情報なしで POST して 401 を
+  受け、ヘッダーだけ見た)
+
+版を上げた後に同じ 2 つを見て、Node に落ちていたら取得が 403 になる。代わりの中継の置き場
+(別のリージョンの Node で通るか・Routing Middleware で中継できるか) は未調査。
+
 ### 持ち越し
 
 | 印 | 中身 | 手を付けなかった理由 |
