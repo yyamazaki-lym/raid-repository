@@ -10,7 +10,7 @@
  *   1. 必須の環境変数が揃っているか / 形が正しいか
  *   2. 公開してはいけない値に `NEXT_PUBLIC_` が付いていないか
  *   3. Supabase に届くか (anon キー) + Discord ログインが有効か
- *   4. schema.sql が流れているか (主要テーブルの有無)
+ *   4. schema.sql が流れているか (schema.sql が作るテーブル全部の有無と、読める権限)
  *   5. Bot トークンが生きているか / Bot がサーバーに居るか
  *   6. SERVER MEMBERS INTENT が ON か (メンバー一覧を実際に 1 件引く)
  *   7. (任意) 公開済みサイトが応答するか (`--url https://…`)
@@ -56,6 +56,34 @@ async function get(url, headers) {
       error: e instanceof Error ? e.message : String(e),
     };
   }
+}
+
+/** schema.sql から取れなかったときに見る表 (初期からあるもの)。 */
+const FALLBACK_TABLES = [
+  "app_settings",
+  "categories",
+  "category_links",
+  "native_schedule_sessions",
+  "schedule_session_memos",
+];
+
+/**
+ * `supabase/schema.sql` が作る表の名前 (`CREATE TABLE IF NOT EXISTS public.<名前>`)。
+ * このファイルの場所から探すので、どの作業ディレクトリから呼んでも同じ結果になる。
+ * 読めない・1 つも取れないときは FALLBACK_TABLES を返す (`fromSchema: false`)。
+ */
+export function schemaTables(schemaPath = new URL("../supabase/schema.sql", import.meta.url)) {
+  try {
+    const sql = readFileSync(schemaPath, "utf8");
+    const names = [
+      ...sql.matchAll(/^[ \t]*CREATE TABLE IF NOT EXISTS public\.([a-z0-9_]+)/gim),
+    ].map((m) => m[1]);
+    const tables = [...new Set(names)];
+    if (tables.length > 0) return { tables, fromSchema: true };
+  } catch {
+    // 読めない (scripts だけを写して使っている等) → 下の fallback
+  }
+  return { tables: FALLBACK_TABLES, fromSchema: false };
 }
 
 /**
@@ -199,46 +227,73 @@ export async function runDoctor({ envPath = ".env.local", siteUrl } = {}) {
       );
     }
 
-    // schema.sql が流れているか (主要テーブルを service_role で 1 行だけ引く)
-    const tables = [
-      "app_settings",
-      "categories",
-      "category_links",
-      "native_schedule_sessions",
-      "schedule_session_memos",
-    ];
+    // schema.sql が流れているか (schema.sql が作る表を全部、service_role で聞く)。
+    //
+    // 2026-12-09 精査 RJ-4: 前は初期からある 5 表だけを見ていた。あとから足した表
+    // (練習ログ・出欠の突合 など) が無くても「適用済み」と出るので、schema.sql を
+    // 古い版のまま流したプロジェクトを見逃していた。表の一覧は schema.sql から取る
+    // (ここに名前を並べると、表を足すたびに古くなる)。
+    //
+    // ⚠ `limit=0` で聞く (行は 1 つも読まない)。`secrets` のような秘密の入った表も
+    // 一覧に入るので、有無を知るのに中身を取らない。
+    const { tables, fromSchema } = schemaTables();
     if (serviceKey === "") {
       ng("スキーマ確認", "service_role キーが無いので試せません");
     } else if (settings.status === 0) {
       // 届いていないので「未適用」とは言えない (原因を取り違えない)
       warning("スキーマ確認", "Supabase に届かないので試せません");
     } else {
-      const missing = [];
-      let failed = null;
-      for (const t of tables) {
-        const r = await get(`${supabaseUrl}/rest/v1/${t}?select=*&limit=1`, {
-          apikey: serviceKey,
-          Authorization: `Bearer ${serviceKey}`,
-        });
-        if (r.status === 200) continue;
-        // PostgREST は未作成のテーブルを 404 (PGRST205) で返す
-        if (r.status === 404) missing.push(t);
-        else failed = `${t}: HTTP ${r.status}`;
-      }
-      if (failed) {
+      const results = await Promise.all(
+        tables.map(async (t) => ({
+          table: t,
+          r: await get(`${supabaseUrl}/rest/v1/${t}?select=*&limit=0`, {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+          }),
+        })),
+      );
+      // PostgREST は未作成のテーブルを 404 (PGRST205) で返す
+      const missing = results.filter((x) => x.r.status === 404).map((x) => x.table);
+      // 表はあるが権限が無いときは 401 / 403 に Postgres の 42501 が付く (実測)。
+      // 鍵が違うときの 401 には付かないので、ここで見分ける。
+      const noGrant = results
+        .filter((x) => x.r.body?.code === "42501")
+        .map((x) => x.table);
+      const failed = results.filter(
+        (x) => x.r.status !== 200 && x.r.status !== 404 && x.r.body?.code !== "42501",
+      );
+      if (failed.length > 0) {
+        const first = failed[0];
         ng(
           "スキーマ確認",
-          failed,
+          `${first.table}: HTTP ${first.r.status}${first.r.error ? ` (${first.r.error})` : ""}${failed.length > 1 ? ` (ほか ${failed.length - 1} 表)` : ""}`,
           "service_role キーが正しいか確認してください",
         );
-      } else if (missing.length > 0) {
-        ng(
-          "schema.sql が未適用",
-          `見つからないテーブル: ${missing.join(", ")}`,
-          "Supabase → SQL Editor で supabase/schema.sql を実行 (または `npm run setup` のスキーマの手順)",
-        );
       } else {
-        ok("schema.sql 適用済み", `${tables.length} 個の主要テーブルを確認`);
+        if (missing.length > 0) {
+          ng(
+            "schema.sql が未適用 (または古い版のまま)",
+            `見つからないテーブル (${missing.length}/${tables.length}): ${missing.join(", ")}`,
+            "Supabase → SQL Editor で supabase/schema.sql を実行 (または `npm run setup` のスキーマの手順)。何度流しても安全です",
+          );
+        }
+        if (noGrant.length > 0) {
+          ng(
+            "表はあるが service_role で読めません",
+            `権限が無いテーブル: ${noGrant.join(", ")}`,
+            "Supabase → SQL Editor で、その表に service_role の権限 (GRANT) があるか確認してください (新しいプロジェクトでは、新しい表が Data API に自動では出ないことがあります)",
+          );
+        }
+        if (missing.length === 0 && noGrant.length === 0) {
+          ok("schema.sql 適用済み", `${tables.length} 個のテーブルを確認`);
+        }
+      }
+      if (!fromSchema) {
+        warning(
+          "テーブルの一覧を schema.sql から取れませんでした",
+          "初期からある 5 表だけを見ています",
+          "リポジトリの中 (supabase/schema.sql がある場所) で実行してください",
+        );
       }
     }
   }

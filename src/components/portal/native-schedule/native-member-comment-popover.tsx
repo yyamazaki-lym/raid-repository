@@ -13,6 +13,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  returnFocusOnKeyboardClose,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -39,7 +40,9 @@ import { useMessages } from "@/lib/i18n/client";
  * 本人 (`isOwn=true`) は popover 内で textarea + 保存 + クリア button で編集可能、
  * 他人 (`isOwn=false`) は popover 内で read-only 表示。
  *
- * popover 構造は TODO #72 教訓 (controlled unmount + finalFocus=false) を踏襲。
+ * popover 構造は TODO #72 教訓 (controlled unmount) を踏襲。閉じたあとのフォーカスは、
+ * hover で閉じたときは戻さず、キーボードで閉じたときだけ開いたボタンへ戻す
+ * (2026-12-09 精査 RI-1 の残り。`finalFocus`)。
  */
 
 type Props = {
@@ -70,7 +73,11 @@ export function NativeMemberCommentPopover({
   const router = useRouter();
   const [openInner, setOpenInner] = useState(false);
   const open = openProp ?? openInner;
+  // hover が外れてこちらで閉じたか。閉じたあとのフォーカスの戻し方を決めるのに使う
+  // (下の `finalFocus`)。開くたびに戻す。
+  const closedByHover = useRef(false);
   const setOpen = (next: boolean) => {
+    if (next) closedByHover.current = false;
     if (openProp === undefined) setOpenInner(next);
     onOpenChange?.(next);
   };
@@ -126,7 +133,10 @@ export function NativeMemberCommentPopover({
     // textarea focus 中 / server action 走行中は自動 close しない。
     if (isFocused || busy) return;
     cancelClose();
-    closeTimer.current = setTimeout(() => setOpen(false), 120);
+    closeTimer.current = setTimeout(() => {
+      closedByHover.current = true;
+      setOpen(false);
+    }, 120);
   };
 
   // hover handlers (desktop のみ)。tap デバイスでは Popover の click open で動く。
@@ -200,7 +210,18 @@ export function NativeMemberCommentPopover({
           align="center"
           sideOffset={6}
           className="glass-popup w-72 max-w-[80vw] p-0"
-          finalFocus={false}
+          // 2026-12-09 精査 RI-1 の残り: 前は `finalFocus={false}` で、どの閉じ方でも
+          // 開いたボタンへ戻さなかった (キーボードで保存・Esc のあと、フォーカスが
+          // ページの先頭へ飛ぶ)。hover が外れて閉じたときだけ戻さず (戻すとボタンに
+          // 白い枠が残る = TODO #72)、ほかは `returnFocusOnKeyboardClose` に任せる。
+          // 同期式の `comment-popover.tsx` と同じ作り (理由はそちらのコメント)。
+          finalFocus={(closeType) => {
+            if (closedByHover.current) {
+              closedByHover.current = false;
+              return false;
+            }
+            return returnFocusOnKeyboardClose(closeType);
+          }}
           onMouseEnter={hoverEnabled ? cancelClose : undefined}
           onMouseLeave={hoverEnabled ? scheduleClose : undefined}
         >

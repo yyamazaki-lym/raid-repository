@@ -26,9 +26,3 @@ export const getScheduleSourceUrl = cache(
     return env && env.length > 0 ? env : null;
   },
 );
-
-/** Default URL from build-time env, exposed so the settings UI can show it. */
-export function getDefaultScheduleSourceUrl(): string | null {
-  const env = process.env.NEXT_PUBLIC_SCHEDULE_URL?.trim();
-  return env && env.length > 0 ? env : null;
-}

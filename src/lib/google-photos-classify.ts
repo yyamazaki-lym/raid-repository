@@ -42,12 +42,3 @@ export function classifyGphotoInput(raw: string): GphotoInputKind {
   }
   return { kind: "invalid" };
 }
-
-/**
- * Google フォト系の URL かどうか (share / direct のいずれか) を boolean
- * で返す薄ラッパ。dialog の submit 経路分岐などで kind 詳細が要らない
- * ときに使う。
- */
-export function isGooglePhotosUrl(raw: string): boolean {
-  return classifyGphotoInput(raw).kind !== "invalid";
-}

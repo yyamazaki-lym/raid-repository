@@ -35,9 +35,7 @@ import {
 } from "./fflogs-oauth";
 import {
   fetchYouTubeMeta,
-  fetchYouTubeMetaWithDebug,
   pmap,
-  type YouTubeMetaDebug,
 } from "./youtube-duration";
 import {
   isClearTitleForCategory,
@@ -3425,40 +3423,6 @@ export type DurationBackfillResult = {
   /** YouTube URLs only — non-YouTube videos are not attempted. */
   skippedNonYoutube: number;
 };
-
-export type YouTubeDiagnosticResult = {
-  url: string;
-  durationSeconds: number | null;
-  uploadDate: string | null;
-  attempts: YouTubeMetaDebug["attempts"];
-};
-
-/**
- * Server Action: fetch one YouTube URL with full debug instrumentation.
- *
- * Surfaced in the maintenance menu so when the bulk backfill fails on
- * Vercel (consent gate, bot detection, IP-based block, regex miss), the
- * user can pick any one of their stored URLs and see exactly which step
- * failed — host attempted, HTTP status, html size, whether
- * lengthSeconds / uploadDate matched.
- */
-export async function diagnoseYouTubeUrl(
-  url: string,
-): Promise<YouTubeDiagnosticResult> {
-  // admin gate: 任意 URL を server fetch する保守メニュー専用診断。非 admin は
-  // 空結果。fetch 先は parseYouTubeId が ID を抽出できた YouTube URL に限られる。
-  const auth = await assertAdminResult();
-  if (!auth.ok) {
-    return { url, durationSeconds: null, uploadDate: null, attempts: [] };
-  }
-  const { meta, debug } = await fetchYouTubeMetaWithDebug(url);
-  return {
-    url,
-    durationSeconds: meta.durationSeconds,
-    uploadDate: meta.uploadDate,
-    attempts: debug.attempts,
-  };
-}
 
 /**
  * Server Action: walk every video link missing `duration_seconds` AND/OR

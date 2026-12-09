@@ -133,16 +133,6 @@ export function withActiveSchedule(
   return [{ id: newScheduleId(), url: active, name: null }, ...list];
 }
 
-/** 選択中 URL に対応する登録エントリ。無ければ null。 */
-export function findActiveSchedule(
-  list: readonly RegisteredSchedule[],
-  activeUrl: string | null | undefined,
-): RegisteredSchedule | null {
-  if (!activeUrl) return null;
-  const active = activeUrl.trim();
-  return list.find((s) => s.url === active) ?? null;
-}
-
 /**
  * 名前が無いときの代替表示。`?key=abcd1234` の key を短縮して出す
  * (URL 全体は長く、行が崩れるため)。key が取れない URL はホスト名。

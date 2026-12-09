@@ -72,8 +72,3 @@ export function translateMitigationTerm(raw: string): string {
   if (!key) return raw;
   return TERMS[key] ?? raw;
 }
-
-/** 英字を含むか (日本語化を試す価値がある文字列かの粗い判定)。 */
-export function hasLatinLetters(s: string): boolean {
-  return /[A-Za-z]/.test(s);
-}

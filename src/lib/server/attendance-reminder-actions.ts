@@ -21,7 +21,6 @@ import {
   REMINDER_CADENCES,
   type ReminderCadence,
   REMINDER_MEMBER_MAP_KEY,
-  REMINDER_TEMPLATE_KEY,
 } from "@/lib/schedule/attendance-reminder-keys";
 
 /**
@@ -140,14 +139,10 @@ export async function setAttendanceReminderExcludedAction(
   return saveSetting(REMINDER_EXCLUDED_KEY, JSON.stringify(cleaned));
 }
 
-export async function setAttendanceReminderTemplateAction(
-  template: string,
-): Promise<WriteResult> {
-  if (template.length > 2000) {
-    return { ok: false, reason: "テンプレートが長すぎます (最大 2000 文字)" };
-  }
-  return saveSetting(REMINDER_TEMPLATE_KEY, template);
-}
+// 催促の文面 (`attendance_reminder_template`) を書き換える Server Action は置かない。
+// 設定の画面に文面の入力欄が無く、呼ぶ所が 1 つも無いまま外から呼べる入口だけが
+// 残っていたので外した (2026-12-09 精査 RF-4)。文面は `attendance-reminder.ts` が
+// 読み、空なら既定の文面 (`REMINDER_DEFAULT_TEMPLATE`) を使う。
 
 export type AttendanceReminderSettings = {
   enabled: boolean;
