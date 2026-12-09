@@ -113,9 +113,11 @@
 |---|---|---|
 | W-8 死亡の直前 | 実 pull を 1 つ開いて直前の被弾が並ぶか | `parseDeathLeadUp` の入力側 (レスポンスの形) |
 | W-6 出席の自動突合 | 同期後のトーストで突合が 0 件でないか | `extractPlayerNames` の入力側 (参加者名が `composition` か `damageDone` か) |
-| 練習ログの手動の記録 (#499) | admin で手動の記録の保存・削除ができるか (デモでは読み取りまで実測) | `practice-log-manual-actions.ts` |
+| 練習ログの手動の記録 (#499) | admin で手動の記録の保存・削除ができるか (デモでは読み取りまで実測)。**後日行う (2026-12-09)** | `practice-log-manual-actions.ts` |
 | W-21 Discord の回答ボタン | 催促メッセージのボタンを実際に押して出欠に反映されるか | `/api/discord/interactions` の署名検証・`DISCORD_PUBLIC_KEY` |
-| C-4 週のまとめ | 火曜の同期後に Discord へ実際に投稿されるか (dev ではプレビューのみ確認) | 練習ログの通知設定の 4 つ目 |
+| C-4 週のまとめ | 火曜の同期後に Discord へ実際に投稿されるか (dev ではプレビューのみ確認)。**本番は OFF のまま (2026-12-09 決定)** — `app_settings` に `logs_notify_weekly_summary` の行が無く、送った印 `logs_weekly_summary_last_week` の行も無い。ON にしたら、次の火曜の 01:00 の回では送られず 04:00 の回のあとに印の行が付くかを見る (#532 の時刻の条件) | 練習ログの通知設定の 4 つ目・`isWeeklySummaryDueAt` |
+| 「中止だった」の直後の表示 (#533、2026-12-08 精査 RA-5) | 公開デモ (本物の Upstash) に admin でログインし、欠けている日のカードで「中止だった」を押した直後にその日が消えるか。手動の記録の保存・削除の直後も同じ。デモの DB につないだ dev (保存先はメモリ) では 0.5 秒で消えるのを実測済み。**後日行う (2026-12-09)** | `invalidateMissingPracticeDays` (`practice-log-missing-days.ts`) と、それを呼ぶ admin の Server Action 15 個 |
+| 「ウェブに公開」だけのシート (#533、2026-12-08 精査 RA-4) | 共有せず「ウェブに公開」しただけのシートを軽減表に貼り、全行の表の取得に Google がどう応えるか (ログイン画面か別の形か)。Google のアカウントで公開設定を変えて試す | `sheet-table.ts` の全行の表の「非公開だった」印 (`deniedTtlSeconds`) |
 
 ## 完了済み TODO
 
