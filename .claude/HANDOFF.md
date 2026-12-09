@@ -19,7 +19,7 @@
 
 ## 🔄 保留オペレーション
 
-- **CRON_SECRET の入れ替え** (2026-10-07 セキュリティ精査の残り、未実施)。Vercel の env と、pg_cron が使う Supabase の vault の secret (`cron_notify_native_schedule_bearer`、`supabase/schema.sql` の 13-0) を同じ値にそろえて替える (本番・デモそれぞれ)。作業者が手順書を持っている
+- **CRON_SECRET の入れ替えの後始末** (2026-10-07 セキュリティ精査の残り)。**値の入れ替えそのものは 2026-10-09 に本番・デモとも済んでいる** (Vercel の env と、pg_cron が使う Supabase の vault の secret `cron_notify_native_schedule_bearer` を新しい値にそろえ、再デプロイ後に毎時の cron 2 本が 200 で通るのを確認。この行は 2026-12-09 まで「未実施」のままで、作業者の手順書の記録と食い違っていた)。残りは、夜間の Vercel cron 3 本 (スナップショット・Discord 取り込み・FFLogs 同期) が新しい値で通っているかを設定の「自動処理」で見ることと、手元の後片付け。作業者が手順書を持っている (手順 10・12・13)
 
 (2026-10-02: 残っていた 2 項目をユーザー決定で閉じた — ① Discord 通知トグルは OFF のまま。固定の Discord 運用は別の方法で行っているので、OFF を正式な運用にもしない ② TODO #92 (日付メモの所有者) は 2026-09-09 に所有者限定で決着済み。あわせて所有者不明の行の削除開放 (S-10) と admin の代理作成 (S-11) も閉じ、1 人 1 日付 10 件の上限 (S-3) を入れた。旧い記述 (pg_cron 移管の観察記録・2026-05-08 の pre-check) は git 履歴を参照)
 
@@ -184,7 +184,7 @@
 | 4. DB | RLS write 制限 | `auth.jwt()->'app_metadata'->>'is_admin' = 'true'` |
 
 - **dev bypass**: `.env.local` の `DEV_AUTH_BYPASS=true` (NODE_ENV != production 時のみ偽 admin で短絡)。`DEV_AUTH_BYPASS_NON_ADMIN=true` で roles=[] 視点
-- **Service role bypass**: `SUPABASE_SERVICE_ROLE_KEY` 設定で server-side createClient が service role 化 (RLS バイパス、dev 用)
+- **Service role bypass**: dev bypass のとき (`NODE_ENV` が production でなく `DEV_AUTH_BYPASS=true`) に限り、`SUPABASE_SERVICE_ROLE_KEY` があれば server-side の `createClient()` が service role になる (RLS バイパス)。本番は鍵があっても `createClient()` は anon + セッションのままで、service role を使うのは `createSupabaseServiceRoleClient()` を名指しで呼ぶ所だけ。**dev で通っても RLS の確認にはならない** (anon / authenticated の権限は、鍵を指定したクライアントで確かめる)
 - **Admin 判定**: `DISCORD_ADMIN_ROLE_IDS` 未設定なら **全員 false (fail-closed)**。2026-06-09 に fail-open (未設定 = 全員 admin) から変更済
 - **Public demo mode**: `PUBLIC_DEMO_MODE=true` で proxy gate を skip (実セッション cookie は app 層へ素通し)。TODO #91 (2.7) から実セッション優先 — guild member は本物の roles を取得 (owner は編集可能)、セッションなし / 非メンバーは roles=[] ゲスト fallback (redirect なし、read-only)。ログイン導線は demo ゲスト時のみ設定ダイアログ footer に Sign in 表示
 
@@ -212,7 +212,7 @@
 
 ### Rate limit / エラー汎用化
 
-- `/auth/callback` + `/api/cron/*` に 10 req / 30 sec の固定ウィンドウ (`@/lib/rate-limit.ts`)。Upstash Redis (KV_REST_API_* か UPSTASH_REDIS_REST_*) があれば全インスタンスで共有、無ければ・失敗したらインスタンスごとのメモリに縮退。本番・デモとも Upstash 接続済み
+- `proxy.ts` の `RATE_LIMIT_RULES` が経路ごとに固定ウィンドウを掛ける (`@/lib/rate-limit.ts`): `/auth/callback` と `/api/cron/*` は 10 req / 30 sec、`/api/page-title` は 30 req / 60 sec、`/api/fflogs/scrape-proxy` と `/api/discord/interactions` は 60 req / 60 sec。経路でなく操作に掛ける回数制限は別にある (外部へ取りに行く Server Action は `server/external-fetch-guard.ts`、メンバーの確認のやり直しは `server/membership-revalidation.ts`)。Upstash Redis (KV_REST_API_* か UPSTASH_REDIS_REST_*) があれば全インスタンスで共有、無ければ・失敗したらインスタンスごとのメモリに縮退。本番・デモとも Upstash 接続済み
 - `dbError(label, error)` (`@/lib/server/db-error.ts`) で「{label}に失敗しました」を返し、生 PG エラーは `console.warn("[db-error] {label}:", detail)` で server log のみ
 
 ## 既知のペインポイント (再触らない方が良い)
@@ -277,7 +277,7 @@ node ./node_modules/typescript/bin/tsc --noEmit
 node ./node_modules/next/dist/bin/next build
 ```
 
-dev server は `.claude/launch.json` の `portal-dev` 設定 (port 3000)。Claude Preview から起動可。
+dev server は `.claude/launch.json` の `portal-dev` 設定 (`npm run dev`、ポートは `autoPort` で空いている番号)。Claude Preview から起動可。
 
 **ローカル env**: `.env.local` を main repo (`D:\workd\raid-repository\.env.local`) からコピー。`.env*` は gitignore 済。`.env.local` には dev で Discord OAuth gate を抜けるため `DEV_AUTH_BYPASS=true` を含めること (NODE_ENV !== "production" 時のみ偽 admin で短絡、Vercel 本番では fail-safe で無効化)。新 worktree でも main repo の `.env.local` をそのまま流用可。
 
@@ -292,6 +292,8 @@ node D:/workd/raid-repository/node_modules/typescript/bin/tsc --noEmit
 ## コミット & Push 運用
 
 **確定フロー**: 実装 → `tsc --noEmit` → commit → 直後に `git push origin main` 自動実行 → 結果 (commit range) を事後報告。
+
+⚠ **2026-12-09 時点の実際の流れは PR 経由**: main から作業ブランチ → `tsc` / `eslint` / `scripts/check-*.mjs` → push → PR → CI (`lint`) が緑 → squash マージ。main へ入ると Vercel が本番とデモを配り、`supabase/schema.sql` が変わっていれば DB にも流れる。マージするとリモートのブランチは自動で消える (GitHub の設定)。上の「直後に push」は Stop フックの自動 push として残っているが、main に直接 commit する作業はしていない (`docs/backlog.md` の G-2 も参照)。
 
 **改行ありメッセージ**: PowerShell の `Out-File -Encoding utf8` は BOM 混入するので必ず:
 
@@ -310,7 +312,7 @@ Remove-Item $path
 
 ## バージョン更新
 
-`src/lib/changelog.ts` の `RELEASES[0]` に新エントリ追加 (or 当日中に複数 part を追加)。`MAJOR.MINOR (YYYY-MM-DD)` 方式、patch は使わない。
+`MAJOR.MINOR (YYYY-MM-DD)` 方式、patch は使わない。同じ日の追加は `src/lib/changelog.ts` の先頭のエントリに part を足し、本文を `docs/release-notes/v<version>-<date>.md` の同じ見出しの下に書く。**日付が変わる新しいエントリは 5 点セット** (前の先頭を固定値にする → 新しい先頭を足す → `changelog-meta.ts` を更新 → 前の先頭を `changelog-archive.ts` の先頭へ移す → release notes の md を作る)。手順の正本は `src/lib/changelog-meta.ts` の docstring、食い違いは `scripts/check-changelog.mjs` が CI で落とす。画面に見えない変更は版も項目も足さない。
 
 ## Claude Code 自動化セットアップ
 
