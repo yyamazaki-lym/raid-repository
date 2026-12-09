@@ -82,6 +82,9 @@ import {
   recategorizeFflogsReportsAction,
   assignFflogsReportsToCategoryAction,
   type FflogsReportDiag,
+  listBlockedFflogsReportsAction,
+  unblockFflogsReportAction,
+  type BlockedFflogsReport,
   setCategoryMinDifficultyAction,
   syncFflogsFightsAction,
 } from "@/lib/server/fflogs-fights-actions";
@@ -295,6 +298,30 @@ export function LogsView({
     setDiag(null);
     setImportOpen(false);
     router.refresh();
+  };
+  // 2026-12-09 監査 RF-4: 除外しているレポートの一覧と解除。削除の確認は
+  // 「あとで解除できる」と案内していたのに、解除する画面が無かった。
+  // ダイアログを開いたときに読む (全コンテンツ共通の一覧。読めなければ出さない)。
+  const [blockedReports, setBlockedReports] = useState<BlockedFflogsReport[]>([]);
+  const [unblockingCode, setUnblockingCode] = useState<string | null>(null);
+  const openImport = () => {
+    setImportOpen(true);
+    void listBlockedFflogsReportsAction().then((r) => {
+      if (r.ok) setBlockedReports(r.reports);
+    });
+  };
+  const onUnblockReport = async (code: string) => {
+    setUnblockingCode(code);
+    const r = await unblockFflogsReportAction(code);
+    setUnblockingCode(null);
+    if (!r.ok) {
+      toast.error(r.reason);
+      return;
+    }
+    setBlockedReports((prev) => prev.filter((b) => b.code !== code));
+    // 診断の結果に「除外リストに入っています」が残らないよう、出し直してもらう。
+    setDiag(null);
+    toast.success(m.logsImport.unblocked);
   };
   const [importing, setImporting] = useState(false);
   const importCodes = useMemo(
@@ -920,7 +947,7 @@ export function LogsView({
       type="button"
       variant="outline"
       size="sm"
-      onClick={() => setImportOpen(true)}
+      onClick={openImport}
       className="gap-1.5 text-[11px] tracking-normal"
     >
       <ClipboardPaste className="h-3.5 w-3.5" aria-hidden />
@@ -1162,6 +1189,58 @@ export function LogsView({
             </div>
           )}
         </div>
+        {/* 2026-12-09 監査 RF-4: 除外しているレポート。1 件も無ければ出さない。 */}
+        {blockedReports.length > 0 && (
+          <section
+            aria-labelledby="blocked-reports-title"
+            className="flex flex-col gap-1.5 rounded-md border border-border/40 bg-secondary/10 px-3 py-2"
+          >
+            <h3
+              id="blocked-reports-title"
+              className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase"
+            >
+              {m.logsImport.blockedTitle(blockedReports.length)}
+            </h3>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {m.logsImport.blockedHint}
+            </p>
+            <ul className="flex flex-col text-[11px] leading-relaxed">
+              {blockedReports.map((b) => (
+                <li
+                  key={b.code}
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-border/30 py-1.5"
+                >
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <a
+                      href={`https://www.fflogs.com/reports/${encodeURIComponent(b.code)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono break-all text-foreground underline underline-offset-2"
+                    >
+                      {b.code}
+                    </a>
+                    <span className="text-muted-foreground">
+                      {m.logsImport.blockedOn(b.blockedOn)}
+                    </span>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0 text-[11px] tracking-normal"
+                    onClick={() => onUnblockReport(b.code)}
+                    disabled={unblockingCode !== null}
+                    aria-label={m.logsImport.unblockLabel(b.code.slice(0, 8))}
+                  >
+                    {unblockingCode === b.code
+                      ? m.logsImport.unblocking
+                      : m.logsImport.unblock}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <DialogFooter>
           <Button
             type="button"

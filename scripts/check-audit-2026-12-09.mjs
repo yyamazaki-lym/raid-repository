@@ -619,6 +619,22 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
   }
 }
 
+// =========================================================
+// 束 E: 案内している操作に画面がある (RF-4)
+// =========================================================
+console.log("RF-4 除外したレポートは画面から解除できる");
+{
+  const view = src("src/app/(portal)/category/[slug]/logs/logs-view.tsx");
+  const actions = src("src/lib/server/fflogs-fights-actions.ts");
+  check("一覧を読む action がある (admin だけ)", has(between(actions, "export async function listBlockedFflogsReportsAction", "export async function unblockFflogsReportAction"), "const auth = await assertAdminResult(); if (!auth.ok) return"));
+  check("解除の action は admin だけで、コードの形を確かめる", has(between(actions, "export async function unblockFflogsReportAction", "export async function setCategoryMinDifficultyAction"), "assertAdminResult()") && between(actions, "export async function unblockFflogsReportAction", "export async function setCategoryMinDifficultyAction").includes("{8,64}$/.test(code)"));
+  check("画面が一覧を読み、解除を呼ぶ", view.includes("listBlockedFflogsReportsAction()") && view.includes("unblockFflogsReportAction(code)"));
+  check("解除のボタンは、どのレポートのものか名前で分かる", has(view, "aria-label={m.logsImport.unblockLabel("));
+  const dict = read("src/lib/i18n/dict/logs.ts");
+  check("削除の確認は、無い画面 (設定) を案内しない", !dict.includes("設定から解除できます") && !dict.includes("can be undone in settings"));
+  check("削除の確認は、解除する場所の名前を画面の見出しと同じ語で言う", dict.includes("「URL から取り込む」の「除外しているレポート」から解除できます") && dict.includes('button: "URL から取り込む"') && dict.includes("blockedTitle: (n: number) => `除外しているレポート (${n})`"));
+}
+
 if (failures > 0) {
   console.log(`\n${failures} 件の検査が失敗しました`);
   process.exitCode = 1;

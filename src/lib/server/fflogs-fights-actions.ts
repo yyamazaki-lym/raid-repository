@@ -8,6 +8,7 @@ import { syncFflogsFights } from "./fflogs-fights";
 import { deleteAttendanceActualsForReport } from "./attendance-actuals";
 import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 import { httpUrlError } from "@/lib/url-validation";
+import { jstYmdString } from "@/lib/jst-date";
 import { parseYouTubeId } from "@/lib/youtube";
 import {
   extractFflogsReportCodes,
@@ -451,13 +452,57 @@ export async function deleteFflogsReportAction(
   return { ok: true, removedFights: removed?.length ?? 0 };
 }
 
-/** 除外を解除する (次回同期で取り込み直される)。 */
+export type BlockedFflogsReport = {
+  code: string;
+  /** 除外した日 (JST の YYYY-MM-DD)。 */
+  blockedOn: string;
+};
+
+/**
+ * 除外しているレポートの一覧 (2026-12-09 監査 RF-4)。
+ *
+ * 削除の確認は「あとで解除できる」と案内していたのに、解除する画面が無かった
+ * (`unblockFflogsReportAction` を呼ぶ所が 1 つも無かった)。「URL から取り込む」の
+ * ダイアログに一覧を出し、そこから除外を解けるようにする。
+ * 新しい順に 200 件まで (誤取り込みの後始末なので、ふつうは数件)。
+ */
+export async function listBlockedFflogsReportsAction(): Promise<
+  { ok: true; reports: BlockedFflogsReport[] } | { ok: false; reason: string }
+> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("fflogs_report_blocklist")
+    .select("report_code, created_at")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error) return { ok: false, reason: dbError("除外リストの取得", error) };
+  return {
+    ok: true,
+    reports: ((data ?? []) as Array<{ report_code: string; created_at: string }>).map(
+      (r) => ({
+        code: r.report_code,
+        blockedOn: jstYmdString(new Date(r.created_at)),
+      }),
+    ),
+  };
+}
+
+/**
+ * 除外を解除する。pull は戻さない — 動画や日付のログから参照されていれば次の
+ * 同期で、そうでなければ URL を貼って取り込み直す。
+ */
 export async function unblockFflogsReportAction(
   reportCode: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const auth = await assertAdminResult();
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
   const code = reportCode.trim();
+  // 削除の側と同じ形だけ受ける (2026-12-09)。
+  if (!/^[A-Za-z0-9]{8,64}$/.test(code)) {
+    return { ok: false, reason: "レポートコードが不正です" };
+  }
   const supabase = await createClient();
   const { error } = await supabase
     .from("fflogs_report_blocklist")

@@ -322,7 +322,7 @@ export const ja = {
     deleteConfirmTitle: (code: string) =>
       `レポート ${code} を練習ログから削除しますか？`,
     deleteConfirmDescription:
-      "このレポートの pull をすべて削除し、以後の同期でも取り込まないようにします (設定から解除できます)。",
+      "このレポートの pull をすべて削除し、以後の同期でも取り込まないようにします (「URL から取り込む」の「除外しているレポート」から解除できます)。",
     deleteFailed: (reason: string) => `削除失敗: ${reason}`,
     deleted: (n: number) => `${n} pull を削除し、今後は取り込みません`,
   },
@@ -385,6 +385,15 @@ export const ja = {
       `${reports} レポート / ${fights} pull をこのコンテンツに割り当てました`,
     toastDone: (reports: number, pulls: number) =>
       `取り込み完了 — ${reports} レポート / ${pulls} pull`,
+    // 2026-12-09 監査 RF-4: 除外しているレポートの一覧と解除
+    blockedTitle: (n: number) => `除外しているレポート (${n})`,
+    blockedHint:
+      "誤取り込みとして削除したレポートです。除外を解いても pull は自動では戻りません — 上の欄に URL を貼って取り込み直してください (動画や日付に紐づいていれば、次の同期でも戻ります)。",
+    blockedOn: (date: string) => `${date} に除外`,
+    unblock: "除外を解く",
+    unblocking: "解除中...",
+    unblockLabel: (code: string) => `レポート ${code} の除外を解く`,
+    unblocked: "除外を解きました",
   },
   logsDifficulty: {
     button: "取り込み設定",
@@ -897,7 +906,7 @@ export const en: LogsMessages = {
     failuresTitle: (n) => `Reports that failed in this sync (${n})`,
     deleteConfirmTitle: (code) => `Remove report ${code} from practice logs?`,
     deleteConfirmDescription:
-      "Deletes every pull from this report and skips it in future syncs (can be undone in settings).",
+      "Deletes every pull from this report and skips it in future syncs (you can undo this under “Excluded reports” in “Import from URL”).",
     deleteFailed: (reason) => `Delete failed: ${reason}`,
     deleted: (n) =>
       `Removed ${n} ${plural(n, "pull", "pulls")}; the report will no longer be imported`,
@@ -958,6 +967,14 @@ export const en: LogsMessages = {
       `Assigned ${reports} ${plural(reports, "report")} / ${fights} ${plural(fights, "pull")} to this content`,
     toastDone: (reports, pulls) =>
       `Imported — ${reports} ${plural(reports, "report")} / ${pulls} ${plural(pulls, "pull")}`,
+    blockedTitle: (n) => `Excluded reports (${n})`,
+    blockedHint:
+      "Reports deleted as wrong imports. Removing the exclusion does not bring the pulls back by itself — paste the URL above to import it again (if a video or a date still points to it, the next sync also restores it).",
+    blockedOn: (date) => `excluded on ${date}`,
+    unblock: "Remove exclusion",
+    unblocking: "Removing...",
+    unblockLabel: (code) => `Remove the exclusion for report ${code}`,
+    unblocked: "Exclusion removed",
   },
   logsDifficulty: {
     button: "Import settings",
