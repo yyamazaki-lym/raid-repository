@@ -1,5 +1,6 @@
 import "server-only";
 import { discordFetch } from "@/lib/server/discord-api";
+import { clampDiscordContent } from "@/lib/schedule/attendance-reminder-core";
 import {
   discordTimestamp,
   formatAttendanceTimesHint,
@@ -82,7 +83,11 @@ type SessionRow = {
 
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
-async function fetchTimeDefaults(): Promise<{
+/**
+ * 時刻を入れていない予定 (start_time / end_time が NULL) に当てる既定の時刻。
+ * 画面・確定通知・催促 (`attendance-reminder.ts`) で同じ値を使う。
+ */
+export async function fetchTimeDefaults(): Promise<{
   startTime: string;
   endTime: string;
 }> {
@@ -536,7 +541,10 @@ async function postToDiscord(input: {
           "User-Agent": "RaidRepositoryBot/0.1",
         },
         body: JSON.stringify({
-          content: input.content,
+          // 2026-12-09 監査 RF-2: Discord の本文は 2000 字まで。差し込みを
+          // 入れたあとの長さで超えると 400 で送信ごと失敗するので、送る
+          // 直前に収める (催促と同じ clampDiscordContent)。
+          content: clampDiscordContent(input.content),
           allowed_mentions: input.roleId
             ? { roles: [input.roleId] }
             : { parse: [] },

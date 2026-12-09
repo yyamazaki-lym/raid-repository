@@ -510,7 +510,7 @@ export const ja = {
     inputAria: "FFLogs URL",
     errHttp: "FFLogs URL は http:// か https:// で始めてください",
     errNotReport:
-      "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/abc123)",
+      "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/aBcD1234efGH5678)",
     errDuplicate: "同じレポートの URL が既に紐付いています",
     errAddFailed: (reason: string) => `Logs URL 追加失敗: ${reason}`,
     errDeleteFailed: (reason: string) => `Logs URL 削除失敗: ${reason}`,
@@ -1177,7 +1177,7 @@ export const en: CoreMessages = {
     inputAria: "FFLogs URL",
     errHttp: "The FFLogs URL must start with http:// or https://",
     errNotReport:
-      "Enter an FFLogs report URL (e.g. https://www.fflogs.com/reports/abc123)",
+      "Enter an FFLogs report URL (e.g. https://www.fflogs.com/reports/aBcD1234efGH5678)",
     errDuplicate: "A URL for the same report is already linked",
     errAddFailed: (reason) => `Failed to add the Logs URL: ${reason}`,
     errDeleteFailed: (reason) => `Failed to delete the Logs URL: ${reason}`,

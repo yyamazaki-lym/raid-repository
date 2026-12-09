@@ -187,6 +187,174 @@ console.log("RE-12 お気に入りは、action が投げても楽観値を取り
   );
 }
 
+// =========================================================
+// 束 C: サーバー側 (RF-2 / RF-3 / RF-5 / RG-2 / RG-6 / RG-8 / RH-5 / 取り込みの印 / DNS)
+// =========================================================
+console.log("RF-2 Discord の本文は送る直前に 2000 字へ収める");
+for (const p of [
+  "src/lib/server/native-schedule-discord.ts",
+  "src/lib/server/logs-notify.ts",
+  "src/lib/server/logs-weekly-summary.ts",
+]) {
+  const post = between(src(p), "async function postToDiscord(", "catch (err)");
+  check(`${p}: 送る本文を収める`, has(post, "content: clampDiscordContent(input.content)"));
+}
+{
+  const action = src("src/lib/server/native-schedule-actions.ts");
+  check("開催通知のテンプレートの保存は 2000 字まで", has(action, "trimmed.length > 2000") && !has(action, "trimmed.length > 4000"));
+  const ui = src("src/components/portal/settings/native-discord-notify-section.tsx");
+  check("入力欄も 2000 字まで", has(ui, "maxLength={2000}") && !has(ui, "maxLength={4000}"));
+}
+
+console.log("RF-3 FFLogs のレポートの URL は 1 つの判定で見る");
+{
+  const actions = src("src/lib/server/categories-actions.ts");
+  // 正規表現の中の `//` はコメント落としに食われるので、ここは元のソースで見る。
+  check(
+    "サーバー: 文字列を含むかだけの判定が無い",
+    !read("src/lib/server/categories-actions.ts").includes("/fflogs\\.com\\/reports\\//i.test("),
+  );
+  check(
+    "サーバー: 2 か所とも parseFflogsReportCode",
+    squash(actions).split("if (parseFflogsReportCode(t) === null)").length - 1 === 2,
+  );
+  for (const p of [
+    "src/components/portal/session-memo-popover.tsx",
+    "src/components/portal/native-schedule/native-fflogs-link-popover.tsx",
+  ]) {
+    const f = src(p);
+    check(`${p}: 緩い式が無い`, !f.includes("FFLOGS_REPORT_RE"));
+    check(`${p}: parseFflogsReportCode で見る`, has(f, "if (parseFflogsReportCode(value) === null)"));
+  }
+}
+
+console.log("RF-5 / RH-5 コンテンツの URL 識別子はサーバーでも確かめ、重複はそれと分かる理由で返す");
+{
+  const actions = src("src/lib/server/categories-actions.ts");
+  const create = between(actions, "export async function createCategoryAction(", "const CATEGORY_UPDATE_KEYS");
+  const update = between(actions, "export async function updateCategoryAction(", "const STORAGE_CLEANUP_BUCKETS");
+  check("作成: 形を確かめる", has(create, "if (!isValidCategorySlug(input?.slug))"));
+  check("作成: 重複はそれと分かる理由", has(create, 'if (isUniqueViolation(error)) return { ok: false, reason: "duplicate slug" };'));
+  check("更新: slug を変えるときも形を確かめる", has(update, "normalized.slug !== undefined && !isValidCategorySlug(normalized.slug)"));
+  check("更新: 重複はそれと分かる理由", has(update, 'if (isUniqueViolation(error)) return { ok: false, reason: "duplicate slug" };'));
+  const dialog = src("src/components/portal/category-form-dialog.tsx");
+  check("画面: サーバーと同じ式で見る", has(dialog, "if (!isValidCategorySlug(trimmedSlug))") && !dialog.includes("SLUG_RE"));
+  check("画面: 重複の案内は理由の duplicate を見る", has(dialog, 'result.reason.includes("duplicate")'));
+  const link = between(actions, "export async function createCategoryLinkAction(", "export async function updateCategoryLinkAction(");
+  check("リンクの二重登録は原因が分かる文で返す", has(link, 'reason: "同じ URL が既に登録されています"'));
+}
+
+console.log("RG-2 催促は、時刻を入れていない予定に既定の時刻を当てる");
+{
+  const f = src("src/lib/server/attendance-reminder.ts");
+  check("開始", has(f, "startTime: session.start_time ?? timeDefaults.startTime"));
+  check("終了", has(f, "endTime: session.end_time ?? timeDefaults.endTime"));
+  check("空文字を当てない", !has(f, 'session.start_time ?? ""'));
+}
+
+console.log("RG-6 「全 logs URL クリア」は自前作成式の予定のログも消す");
+{
+  const actions = src("src/lib/server/categories-actions.ts");
+  const clear = between(actions, "export async function clearAllFflogsLinks(", "export async function addSessionLogsUrl(");
+  check("native の表を消す", has(clear, '.from("native_schedule_session_logs") .delete()'));
+  check("件数は過去予定に合算する", has(clear, "(ses?.length ?? 0) + (nativeSes?.length ?? 0)"));
+}
+
+console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動いている仕組みの印)");
+{
+  const f = src("src/lib/server/safe-fetch.ts");
+  check("解決先の確認を覚えるのは 60 秒", has(f, "const RESOLUTION_OK_TTL_MS = 60 * 1000;"));
+  const actions = src("src/lib/server/data-import-actions.ts");
+  check("断る側は分ける側と同じ上限", has(actions, "const IMPORT_ROWS_MAX = IMPORT_BATCH_MAX_ROWS;"));
+  check("動いている仕組みの印は書かない", has(actions, "!isRuntimeStateSettingKey(String(r.key ?? \"\"))"));
+  // 印のキーは data-export.ts に文字列で写してある。定義元と一致していること。
+  const exportSrc = read("src/lib/data-export.ts");
+  const defs = [
+    ["src/lib/cron-status.ts", /CRON_STATUS_KEY_PREFIX = "([^"]+)"/],
+    ["src/lib/server/sync-lease-db.ts", /FFLOGS_LINK_LEASE_KEY = "([^"]+)"/],
+    ["src/lib/server/sync-lease-db.ts", /FFLOGS_FIGHTS_LEASE_KEY = "([^"]+)"/],
+    ["src/lib/schedule/attendance-reminder-keys.ts", /REMINDER_LAST_SENT_KEY = "([^"]+)"/],
+    ["src/lib/server/logs-weekly-summary.ts", /WEEKLY_SUMMARY_LAST_SENT_KEY = "([^"]+)"/],
+  ];
+  for (const [p, re] of defs) {
+    const value = re.exec(read(p))?.[1] ?? null;
+    check(`${p} の ${re.source.split(" ")[0]} が写しにある`, value !== null && exportSrc.includes(`"${value}"`));
+  }
+}
+
+// 純関数は tsc で JS にして動かす (check-data-import.mjs と同じやり方)。
+{
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const outDir = mkdtempSync(join(tmpdir(), "audit-1209-check-"));
+  try {
+    let compiled = true;
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          "node_modules/typescript/bin/tsc", "src/lib/data-import.ts", "src/lib/category-slug.ts",
+          "--outDir", outDir, "--rootDir", "src/lib",
+          "--target", "es2022", "--module", "es2022", "--moduleResolution", "bundler", "--strict",
+        ],
+        { stdio: "pipe" },
+      );
+    } catch {
+      compiled = false;
+    }
+    check("純関数を JS にできる (data-import / category-slug)", compiled);
+    if (compiled) {
+      for (const f of readdirSync(outDir)) {
+        if (!f.endsWith(".js")) continue;
+        const fp = join(outDir, f);
+        writeFileSync(fp, readFileSync(fp, "utf8").replace(/(from\s+["'])(\.\.?\/[^"']+?)(?<!\.js)(["'])/g, "$1$2.js$3"));
+      }
+      const imp = await import(pathToFileURL(join(outDir, "data-import.js")).href);
+      const exp = await import(pathToFileURL(join(outDir, "data-export.js")).href);
+      const slug = await import(pathToFileURL(join(outDir, "category-slug.js")).href);
+
+      console.log("RG-8 小さい行の表でも、1 塊は件数の上限を超えない");
+      const small = Array.from({ length: 12000 }, (_, i) => ({ link_id: `l${i}`, discord_user_id: "1" }));
+      const chunks = imp.chunkRowsBySize(small);
+      check("上限の値が公開されている", imp.IMPORT_BATCH_MAX_ROWS === 5000);
+      check("どの塊も上限以内", chunks.every((c) => c.length <= 5000));
+      check("行は落とさない", chunks.reduce((n, c) => n + c.length, 0) === small.length);
+
+      console.log("取り込みは、動いている仕組みの印を読まない");
+      const parsed = imp.parseExportFile({
+        format: exp.EXPORT_FORMAT,
+        version: exp.EXPORT_VERSION,
+        part: "settings",
+        tables: {
+          app_settings: [
+            { key: "schedule_url", value: "https://example.com/" },
+            { key: "cron_status:fflogs-sync", value: "{}" },
+            { key: "fflogs_link_sync_lease", value: "x" },
+            { key: "fflogs_fights_sync_lease", value: "x" },
+            { key: "attendance_reminder_last_sent_date", value: "2026-12-01" },
+            { key: "logs_weekly_summary_last_week", value: "2026-11-24" },
+          ],
+        },
+      });
+      const table = parsed.ok ? parsed.value.tables[0] : null;
+      check("設定は残す", table?.rows.map((r) => r.key).join(",") === "schedule_url");
+      check("印は飛ばした数に入る", table?.skipped === 5);
+      check("人が決めた設定は印ではない", exp.isRuntimeStateSettingKey("logs_notify_weekly_summary") === false);
+
+      console.log("RF-5 URL 識別子の形");
+      const good = ["ab", "p1", "arcadion-heavy", "a".repeat(42)];
+      const bad = ["", "a", "a/b", "A-b", " ab", "ab ", "-ab", "a..b", "a".repeat(43), null, 12];
+      check("受け付ける形", good.every((s) => slug.isValidCategorySlug(s)));
+      check("断る形", bad.every((s) => !slug.isValidCategorySlug(s)));
+    }
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
 if (failures > 0) {
   console.log(`\n${failures} 件の検査が失敗しました`);
   process.exitCode = 1;

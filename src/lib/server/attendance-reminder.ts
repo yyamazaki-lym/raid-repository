@@ -7,6 +7,7 @@ import { fetchAppSetting } from "@/lib/supabase/app-settings";
 import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { fetchScheduleRaw } from "@/lib/schedule/next-session";
 import { claimMarker, type MarkerClaimOps } from "@/lib/schedule/marker-claim";
+import { fetchTimeDefaults } from "@/lib/server/native-schedule-discord";
 import { parseChoiceValues } from "@/lib/schedule/native-fetch";
 import { NATIVE_CHOICE_VALUES_KEY } from "@/lib/schedule/settings-keys";
 import {
@@ -331,7 +332,7 @@ async function collectFromSync(targetDayKey: string): Promise<Collected[]> {
 async function collectFromNative(targetMs: number): Promise<Collected[]> {
   const supabase = createSupabaseServiceRoleClient();
   const { startIso, endIso } = jstDayUtcRange(targetMs);
-  const [sessionsRes, schedulesRes] = await Promise.all([
+  const [sessionsRes, schedulesRes, timeDefaults] = await Promise.all([
     supabase
       .from("native_schedule_sessions")
       // W-18 (2026-09-08): is_optional を追加 (有志練習は催促しない)。
@@ -347,6 +348,10 @@ async function collectFromNative(targetMs: number): Promise<Collected[]> {
       .from("native_schedules")
       .select("id, name, sort_order")
       .order("sort_order", { ascending: true }),
+    // 2026-12-09 監査 RG-2: 時刻を入れていない予定には既定の時刻を当てる
+    // (画面と確定通知は当てている)。以前は空文字のままで、催促の文面の
+    // `{time_start}` / `{discord_time}` が空になった。
+    fetchTimeDefaults(),
   ]);
   if (sessionsRes.error) {
     throw new ReminderReadError("予定", sessionsRes.error.message);
@@ -432,8 +437,8 @@ async function collectFromNative(targetMs: number): Promise<Collected[]> {
     return {
       rawDate: session.raw_date,
       dayOfWeek: session.day_of_week,
-      startTime: session.start_time ?? "",
-      endTime: session.end_time ?? "",
+      startTime: session.start_time ?? timeDefaults.startTime,
+      endTime: session.end_time ?? timeDefaults.endTime,
       members: members.map((m) => ({
         name: m.display_name,
         answered: !isUnanswered(symbols.get(m.discord_user_id)),

@@ -3,9 +3,13 @@
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
-import { isSensitiveSettingKey } from "@/lib/data-export";
+import {
+  isRuntimeStateSettingKey,
+  isSensitiveSettingKey,
+} from "@/lib/data-export";
 import { isSafeUrl } from "@/lib/url-safe";
 import {
+  IMPORT_BATCH_MAX_ROWS,
   IMPORT_KEY_BATCH,
   importKeyColumns,
   keyString,
@@ -25,8 +29,11 @@ import {
  * 取り込みにも効くので、上限を超える日付の行は失敗として返る。
  */
 
-/** 1 回に受け取る行の数の上限 (塊はバイト数で分けるが、念のため件数でも縛る)。 */
-const IMPORT_ROWS_MAX = 5000;
+/**
+ * 1 回に受け取る行の数の上限。塊を分ける側 (`chunkRowsBySize`) と同じ値を使う
+ * (2026-12-09 監査 RG-8。別々の値だと、分けた塊をここが断る)。
+ */
+const IMPORT_ROWS_MAX = IMPORT_BATCH_MAX_ROWS;
 /** `in()` は値を URL に載せるので、確認の照会は小さく分ける。 */
 const IN_CHUNK = 100;
 
@@ -122,10 +129,18 @@ export async function applyImportBatchAction(input: {
   const v = checkInput(input?.part, input?.table, input?.rows, IMPORT_ROWS_MAX);
   if (!v.ok) return v;
   // 手で作ったファイルに秘密になり得る設定キーが入っていても書かない。
-  const rows =
+  const withoutSecrets =
     input.table === "app_settings"
       ? v.rows.filter((r) => !isSensitiveSettingKey(String(r.key ?? "")))
       : v.rows;
+  // 動いている仕組みの印 (送信済みの印・同期の排他・cron の結果) も書かない
+  // (2026-12-09。過去の値へ戻ると催促などがもう一度飛ぶ)。
+  const rows =
+    input.table === "app_settings"
+      ? withoutSecrets.filter(
+          (r) => !isRuntimeStateSettingKey(String(r.key ?? "")),
+        )
+      : withoutSecrets;
   if (rows.length === 0) return { ok: true, written: 0 };
   // 2026-10-07 セキュリティ精査: リンクの URL は画面で href / src になるので、
   // 通常の登録 (Server Action の isSafeUrl) と同じく http(s) に限る。取り込みは

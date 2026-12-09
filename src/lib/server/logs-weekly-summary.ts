@@ -1,5 +1,6 @@
 import "server-only";
 import { discordFetch } from "@/lib/server/discord-api";
+import { clampDiscordContent } from "@/lib/schedule/attendance-reminder-core";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
 import { fetchManualDaysWith } from "@/lib/supabase/practice-log-manual";
@@ -360,7 +361,11 @@ async function postToDiscord(input: {
           "Content-Type": "application/json",
           "User-Agent": "RaidRepositoryBot/0.1",
         },
-        body: JSON.stringify({ content: input.content, allowed_mentions: { parse: [] } }),
+        // 2026-12-09 監査 RF-2: 2000 字を超えると 400 で送信ごと失敗する。
+        body: JSON.stringify({
+          content: clampDiscordContent(input.content),
+          allowed_mentions: { parse: [] },
+        }),
         timeoutMs: 15000,
       },
     );
