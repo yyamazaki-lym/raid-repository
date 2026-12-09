@@ -26,6 +26,8 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    # ふだんは 5〜6 分。検査の台本が固まったときに既定の 6 時間待たない。
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
 

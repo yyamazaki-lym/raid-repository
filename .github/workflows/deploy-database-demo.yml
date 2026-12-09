@@ -28,12 +28,20 @@ on:
 permissions:
   contents: read
 
+# 2026-12-09: 続けてマージしたときに 2 本が同時に同じ DB へ流れないよう、
+# 1 本ずつにする (deploy-database.yml と同じ。走っている方は止めない)。
+concurrency:
+  group: deploy-database-demo
+  cancel-in-progress: false
+
 jobs:
   deploy-demo:
     # workflow_dispatch はどのブランチからでも起動できるので、main 以外の
     # (レビュー前の) schema.sql が本番 / デモの DB に流れないよう main に限る。
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # ふだんは 2 分以内。psql が帰ってこないときに既定の 6 時間つかんだままにしない。
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
 

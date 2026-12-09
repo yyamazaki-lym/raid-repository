@@ -311,10 +311,10 @@ export async function createCategoryAction(
 
   const supabase = await createClient();
   // 2.x (2026-06-09) TODO #10: sort_order は schema 側 RPC
-  // `next_category_sort_order()` (SECURITY DEFINER) で計算。1 round-trip
-  // 化 + RLS の影響を受けず確実に最新 max を返せる。INSERT との完全な
-  // atomic 化ではないが、JS 側で SELECT してから INSERT する従来パター
-  // ンよりは race window が短い。
+  // `next_category_sort_order()` で計算 (2026-09-09 から SECURITY INVOKER。
+  // categories はメンバー全員が全行を読めるので、INVOKER でも最新の max が
+  // 返る)。1 round-trip 化。INSERT との完全な atomic 化ではないが、JS 側で
+  // SELECT してから INSERT する従来パターンよりは race window が短い。
   const { data: nextOrderData, error: rpcErr } = await supabase.rpc(
     "next_category_sort_order",
   );

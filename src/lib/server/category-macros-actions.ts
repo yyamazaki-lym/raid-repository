@@ -28,7 +28,7 @@ export async function createCategoryMacroAction(input: {
   if (!auth.ok) return { ok: false, reason: auth.reason };
 
   const supabase = await createClient();
-  // sort_order は SECURITY DEFINER RPC で計算 (TODO #83、client 経路と同じ)。
+  // sort_order は RPC (SECURITY INVOKER。schema.sql 13c) で計算 (TODO #83、client 経路と同じ)。
   const { data: nextOrderData, error: rpcErr } = await supabase.rpc(
     "next_category_macro_sort_order",
     { p_category_id: input.categoryId },

@@ -26,7 +26,7 @@ export async function createCategoryWaymarkAction(input: {
   if (!auth.ok) return { ok: false, reason: auth.reason };
 
   const supabase = await createClient();
-  // sort_order は SECURITY DEFINER RPC で計算 (13c / 6b-7 と同じ TOCTOU 回避)。
+  // sort_order は RPC (SECURITY INVOKER) で計算 (13c / 6b-7 と同じ TOCTOU 回避)。
   const { data: nextOrderData, error: rpcErr } = await supabase.rpc(
     "next_category_waymark_sort_order",
     { p_category_id: input.categoryId },
