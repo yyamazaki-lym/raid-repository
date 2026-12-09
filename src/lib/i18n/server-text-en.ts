@@ -877,6 +877,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "add the exclusion",
     "除外解除":
       "remove the exclusion",
+    "除外リストの取得":
+      "load the exclusion list",
     "難易度設定の保存":
       "save the difficulty setting",
     // 2026-11-08: 練習ログの手動の記録。
