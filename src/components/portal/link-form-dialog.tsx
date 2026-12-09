@@ -5,7 +5,7 @@ import {
   LINK_TITLE_MAX,
   LINK_URL_MAX,
 } from "@/lib/text-limits";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Save, AlertTriangle, Pencil, Wand2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -90,6 +90,16 @@ export function LinkFormDialog({
   const [urlFieldError, setUrlFieldError] = useState<string | null>(null);
   const [logsFieldError, setLogsFieldError] = useState<string | null>(null);
 
+  // 2026-12-09 監査 RE-7: サーバーを待ったあとに「まだ開いているか」を読み
+  // 直すための写し。タイトルの自動取得を待つ間に閉じても、以前はそのまま
+  // リンクが追加されていた。
+  const openRef = useRef(open);
+  const urlRef = useRef(url);
+  useEffect(() => {
+    openRef.current = open;
+    urlRef.current = url;
+  });
+
   // Reset form when opening (handles consecutive opens with stale state).
   useEffect(() => {
     if (open) {
@@ -120,6 +130,8 @@ export function LinkFormDialog({
         "/api/page-title?url=" + encodeURIComponent(u),
       );
       const data = (await res.json()) as { title?: string; error?: string };
+      // 待っている間に閉じた / URL を打ち直したなら、結果は捨てる。
+      if (!openRef.current || urlRef.current.trim() !== u) return;
       if (!res.ok || !data.title) {
         toast.error(m.linkForm.titleFetchFailed(data.error ?? "no title"));
         return;
@@ -134,6 +146,9 @@ export function LinkFormDialog({
   };
 
   const onSubmit = async () => {
+    // タイトルの自動取得を待つ間は `busy` が立っていないので、ここで二重の
+    // 送信を止める (以前は待ちの間にもう一度押すと 2 件追加された)。
+    if (busy || fetchingTitle) return;
     setError(null);
     let t = title.trim();
     const u = url.trim();
@@ -163,6 +178,11 @@ export function LinkFormDialog({
           "/api/page-title?url=" + encodeURIComponent(u),
         );
         const data = (await res.json()) as { title?: string; error?: string };
+        // 待っている間に閉じたなら、追加しない (キャンセルした扱い)。
+        if (!openRef.current) {
+          setFetchingTitle(false);
+          return;
+        }
         if (!res.ok || !data.title) {
           setFetchingTitle(false);
           return setError(m.linkForm.titleFetchFailedManual);
@@ -417,7 +437,7 @@ export function LinkFormDialog({
             type="button"
             size="sm"
             onClick={onSubmit}
-            disabled={busy}
+            disabled={busy || fetchingTitle}
             className="gap-1.5 text-[11px] tracking-normal"
           >
             {busy ? (

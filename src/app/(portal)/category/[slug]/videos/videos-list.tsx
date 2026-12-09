@@ -480,7 +480,19 @@ export function VideosList({
       });
       // 2. Server へ反映。realtime UPDATE で live が更新されたら、
       //    上の useEffect が optimistic エントリを破棄する。
-      const result = await setCategoryLinkFavorite(video.id, next);
+      //
+      // 2026-12-09 監査 RE-12: 通信が切れると Server Action は結果を返さず
+      // 投げる。受け止めないと楽観値を取り下げる行まで届かず、保存されて
+      // いない ★ が画面に残った。
+      let result: Awaited<ReturnType<typeof setCategoryLinkFavorite>>;
+      try {
+        result = await setCategoryLinkFavorite(video.id, next);
+      } catch (e) {
+        result = {
+          ok: false,
+          reason: e instanceof Error ? e.message : String(e),
+        };
+      }
       if (!result.ok) {
         // 失敗時は optimistic を取り下げて元の状態に戻す。
         setOptimisticFavorites((prev) => {

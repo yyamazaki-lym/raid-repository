@@ -180,10 +180,16 @@ export function useRealtimeTable<Row, T extends { id: string }>(opts: {
     };
   }, []);
 
+  // 2026-12-09 監査 RE-11: 読み直しは「最後に始めたもの」だけを採る。変更が
+  // 続けて届くと読み直しが重なり、先に始めた遅い応答が後から着いて、新しい
+  // 内容を古い内容で上書きすることがあった (次の変更が来るまで古いまま)。
+  const refetchSeq = useRef(0);
   const refetch = useCallback(async () => {
+    const seq = ++refetchSeq.current;
     try {
       const next = await optsRef.current.load();
       if (cancelledRef.current) return;
+      if (seq !== refetchSeq.current) return;
       setItems(next);
     } catch (e) {
       console.warn(`[realtime:${optsRef.current.table}] refetch failed:`, e);

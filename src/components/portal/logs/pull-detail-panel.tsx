@@ -226,20 +226,31 @@ export function PullDetailPanel({
         notes={notes}
         busy={busy}
         onAdd={(tag, scope, note) =>
-          startTransition(async () => {
-            const r = await addPullNoteAction({
-              reportCode,
-              fightId,
-              categoryId,
-              tag,
-              scope,
-              note,
+          // 追加できたかを返す (2026-12-09 監査 RE-10)。入力欄は結果を見て
+          // から畳む — 以前は押した瞬間に消していて、上限などで断られると
+          // 打った一言が残らなかった。
+          new Promise<boolean>((resolve) => {
+            startTransition(async () => {
+              let added = false;
+              try {
+                const r = await addPullNoteAction({
+                  reportCode,
+                  fightId,
+                  categoryId,
+                  tag,
+                  scope,
+                  note,
+                });
+                if (!r.ok) {
+                  toast.error(r.reason);
+                  return;
+                }
+                added = true;
+                await reloadNotes();
+              } finally {
+                resolve(added);
+              }
             });
-            if (!r.ok) {
-              toast.error(r.reason);
-              return;
-            }
-            await reloadNotes();
           })
         }
         onDelete={async (id) => {
@@ -393,7 +404,12 @@ function PullNotesBlock({
   m: Messages;
   notes: { list: PullNote[]; isAdmin: boolean } | null;
   busy: boolean;
-  onAdd: (tag: string, scope: PullNoteScope, note: string | null) => void;
+  /** 追加できたら true。false のときは入力を残す。 */
+  onAdd: (
+    tag: string,
+    scope: PullNoteScope,
+    note: string | null,
+  ) => Promise<boolean>;
   onDelete: (id: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
@@ -514,8 +530,9 @@ function PullNotesBlock({
           />
           <button
             type="button"
-            onClick={() => {
-              onAdd(tag, scope, text.trim() || null);
+            onClick={async () => {
+              const added = await onAdd(tag, scope, text.trim() || null);
+              if (!added) return;
               setAdding(false);
               setText("");
             }}

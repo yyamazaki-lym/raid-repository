@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -108,9 +108,38 @@ export function OffsetDialog({
     onSaved();
   };
 
+  // 2026-12-09 監査 RE-4: 「候補を探す」「タイトルから」はサーバーを待つ。
+  // 待つ前の `target` をそのまま書き戻すと、待っている間に打った内容が消え、
+  // 閉じたダイアログは古い内容で開き直り、別の動画を開いていればそこへ
+  // 入った。待ったあとは「いま開いているもの」を読み直し、同じ動画・同じ
+  // URL のままのときだけ、いまの内容へ足す。
+  const latestTarget = useRef(target);
+  useEffect(() => {
+    latestTarget.current = target;
+  });
+  const [looking, setLooking] = useState(false);
+  /** 待つ前と同じ動画を同じ URL のまま開いていれば、いまの内容を返す。 */
+  const stillEditing = (started: OffsetTarget): OffsetTarget | null => {
+    const now = latestTarget.current;
+    if (!now) return null;
+    if (now.reportCode !== started.reportCode) return null;
+    if (now.id !== started.id) return null;
+    if (now.videoUrl !== started.videoUrl) return null;
+    return now;
+  };
+
   const autofill = async () => {
-    if (!target) return;
-    const result = await suggestVideoForReportAction(target.reportCode);
+    if (!target || looking) return;
+    const started = target;
+    setLooking(true);
+    let result: Awaited<ReturnType<typeof suggestVideoForReportAction>>;
+    try {
+      result = await suggestVideoForReportAction(started.reportCode);
+    } finally {
+      setLooking(false);
+    }
+    const now = stillEditing(started);
+    if (!now) return;
     if (!result.ok) {
       toast.error(result.reason);
       return;
@@ -119,7 +148,7 @@ export function OffsetDialog({
       toast.error(m.logsOffset.errNoVideo);
       return;
     }
-    onChange({ ...target, videoUrl: result.videoUrl });
+    onChange({ ...now, videoUrl: result.videoUrl });
   };
 
   /**
@@ -129,12 +158,21 @@ export function OffsetDialog({
    * 保存は人が押す (既存の秒数を勝手に書き換えない)。
    */
   const fromTitle = async () => {
-    if (!target) return;
+    if (!target || looking) return;
     if (firstPullStartMs === null || anchors.length === 0) {
       toast.error(m.logsOffset.titleNoPulls);
       return;
     }
-    const result = await fetchVideoTitleAction(target.videoUrl);
+    const started = target;
+    setLooking(true);
+    let result: Awaited<ReturnType<typeof fetchVideoTitleAction>>;
+    try {
+      result = await fetchVideoTitleAction(started.videoUrl);
+    } finally {
+      setLooking(false);
+    }
+    const now = stillEditing(started);
+    if (!now) return;
     if (!result.ok) {
       toast.error(result.reason);
       return;
@@ -161,7 +199,7 @@ export function OffsetDialog({
       toast.error(m.logsOffset.titleTimeMismatch(result.title));
       return;
     }
-    onChange({ ...target, offset: String(seconds) });
+    onChange({ ...now, offset: String(seconds) });
     toast.success(m.logsOffset.titlePicked(seconds));
   };
 
@@ -200,6 +238,7 @@ export function OffsetDialog({
                 variant="outline"
                 size="sm"
                 onClick={autofill}
+                disabled={looking}
                 className="shrink-0 text-[11px]"
               >
                 {m.logsOffset.autofill}
@@ -234,7 +273,7 @@ export function OffsetDialog({
               variant="outline"
               size="sm"
               onClick={fromTitle}
-              disabled={!target?.videoUrl.trim()}
+              disabled={looking || !target?.videoUrl.trim()}
               title={m.logsOffset.fromTitleHelp}
               className="self-start text-[11px]"
             >

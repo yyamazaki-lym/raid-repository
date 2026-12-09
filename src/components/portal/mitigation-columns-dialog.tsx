@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
@@ -93,6 +93,11 @@ export function MitigationColumnsDialog({
       Object.entries(initialLabels).map(([k, v]) => [k, v]),
     ),
   );
+  /** いまの入力 (サーバーを待ったあとに読み直す用。`onDetect` を参照)。 */
+  const latestLabels = useRef(labels);
+  useEffect(() => {
+    latestLabels.current = labels;
+  });
   const [bulk, setBulk] = useState("");
   const [showDiag, setShowDiag] = useState(false);
   /** 列番号 → アイコン URL (「アイコンから判定」実行後に埋まる)。 */
@@ -163,7 +168,11 @@ export function MitigationColumnsDialog({
       const nextIcons: Record<string, string> = {};
       const filled: Record<string, string> = {};
       // 前回の自動判定ぶんは一旦外す (選び直し = 前回が誤りだったということ)。
-      const base: Record<string, string> = { ...labels };
+      //
+      // 2026-12-09 監査 RE-8: 土台は「いまの入力」。判定を始めた時点の
+      // `labels` を土台にすると、サーバーを待っている間に打った名前が、
+      // 判定の結果を入れるときに消えた。
+      const base: Record<string, string> = { ...latestLabels.current };
       for (const k of autoFilled) delete base[k];
       for (const icon of r.icons) {
         const key = String(icon.column);
