@@ -231,8 +231,9 @@ async function importChannel(
   // のような古いコンテンツでは、その後の練習動画が積み上がってチャンネル内の
   // 100 件 limit を押し出してしまい、取り込み不可だった。`?before=<message_id>`
   // で過去メッセージを遡れるよう pagination 対応。上限 MAX_MESSAGE_PAGES で
-  // Vercel function timeout (Hobby plan 25s, Pro plan 60s+) に到達しない範囲に
-  // 抑える。100 件未満が返ったら終端 (= チャンネル全件取得済) として break。
+  // 関数の時間切れ (cron の route は `maxDuration = 300`、取り込みの持ち時間は
+  // その内側) に到達しない範囲に抑える。100 件未満が返ったら終端
+  // (= チャンネル全件取得済) として break。1 回に見るのは最大 500 件。
   const MAX_MESSAGE_PAGES = 5;
   let messages: DiscordMessage[];
   try {

@@ -14,12 +14,14 @@ import { recordCronRun } from "@/lib/server/cron-status";
  * Vercel Hobby cron が sub-daily 限定のため毎時発火を pg_cron に逃がしている。
  *
  * 当日通知の目標時刻は `app_settings.native_schedule_discord_notify_hour`
- * (default 12 = 12:00 JST)。route 側 HH gate で目標時のみ実通知し、それ以外の
- * hour は 0 投稿で early return する。
+ * (default 12 = 12:00 JST)。目標時より前は 0 投稿で early return し、目標時
+ * 以降は当日のうち毎時やり直す (2026-06-24 から。送れた予定は
+ * `last_notified_at` で二度送らない。実効の目標時は 20 時で頭打ち)。
  *
  * Authorization は `assertCronAuth` (src/lib/server/cron-auth.ts) に集約。
- * `Authorization: Bearer ${CRON_SECRET}` (pg_cron が vault から取得) または
- * `x-vercel-cron` ヘッダで通過。
+ * `Authorization: Bearer ${CRON_SECRET}` (pg_cron が vault から取得) で通過。
+ * `x-vercel-cron` ヘッダだけで通るのは Vercel の preview のデプロイだけ
+ * (本番は Bearer が必須)。
  *
  * `app_settings.native_schedule_discord_notify_enabled='false'` の
  * ときは早期 return (`{ ok: true, skipped: "disabled" }`) で Discord 投稿 0。

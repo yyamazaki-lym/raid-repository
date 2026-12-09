@@ -30,7 +30,7 @@ Zum Anklicken und Ausprobieren. **Eine eigene Demo brauchst du nicht.**
 - Zusätzlich zu ○ × △ können Mitglieder **verspätete Ankunft oder frühes Gehen** als Uhrzeit eintragen (erscheint als `21:30〜` neben dem Symbol)
 - **Automatische Erinnerung** an Mitglieder ohne Antwort, optional **automatische Bestätigung**, sobald alle geantwortet haben. Mit Antwort-Knöpfen an der Erinnerung können Mitglieder **direkt in Discord antworten** (nativer Modus, optional)
 - Discord-Vorlagen unterstützen `{discord_relative}` / `{discord_time}` — Discord zeigt sie in der Zeitzone der lesenden Person
-- **Notizen pro Termin** mit Wichtigkeitsstufe. Verfassende und Admins dürfen sie bearbeiten; ältere Notizen ohne hinterlegte Urheberschaft darf jedes Mitglied aufräumen
+- **Notizen pro Termin** mit Wichtigkeitsstufe. Nur Verfassende und Admins dürfen sie bearbeiten oder löschen; ältere Notizen ohne hinterlegte Urheberschaft räumen die Admins auf
 - **Anwesenheitsübersicht** — gleicht die Antworten (○ × △) mit den tatsächlichen Übungs-Logs der letzten 90 Tage ab und listet die Abweichungen. Funktioniert in beiden Modi
 
 ### Inhalte (Kategorien)
@@ -75,7 +75,7 @@ Daten aus FFLogs, pro Pull importiert.
 ### Außerdem
 
 - **Befehlspalette** (Strg+K) — Suche über Inhalte, Tabs und Aktionen hinweg
-- **Discord-Auto-Import** — mit hinterlegten Kanal-IDs holt ein täglicher Lauf um 01:00 JST URLs aus den letzten 100 Nachrichten in den passenden Tab (per Knopf auch sofort)
+- **Discord-Auto-Import** — mit hinterlegten Kanal-IDs holt ein täglicher Lauf um 01:00 JST URLs aus bis zu den letzten 500 Nachrichten in den passenden Tab (per Knopf auch sofort)
 - **YouTube-Playlist-Import** — nicht gelistete Videos erscheinen nicht in der Videoliste eines Kanals; leg sie in eine Playlist und hinterleg diese, dann holt sie derselbe tägliche Lauf in den Video-Tab (braucht einen YouTube-API-Schlüssel)
 - **Benachrichtigungen zu den Übungs-Logs** — neue Reports, neuer Bestwert, erster Clear und dienstagmorgens eine **Wochenzusammenfassung** (Pulls, weitester Fortschritt, erste Durchbrüche und Clears der Vorwoche) in Discord. Jede Art einzeln schaltbar, standardmäßig alle aus
 - **Lernpfad** — geordnete Checkliste für neue Mitglieder: Video → Aufstellung → Makro → Mitigation

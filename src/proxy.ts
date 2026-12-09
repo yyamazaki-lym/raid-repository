@@ -15,7 +15,7 @@ import {
  *
  * フロー:
  *   1. updateSession() で Supabase セッションを refresh + getUser() で検証
- *   2. PUBLIC_PATH (login / OAuth callback / cron / health 等) はそのまま通す
+ *   2. PUBLIC_PATH (login / OAuth callback / cron 等) はそのまま通す
  *   3. 未ログイン → /login (next= で元 URL を保持)
  *   4. ログイン済みだが Discord guild メンバーでない → /auth/denied
  *

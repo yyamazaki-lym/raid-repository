@@ -1,6 +1,6 @@
 # Raid Repository — 引き継ぎノート
 
-> 2.19 (2026-11-25) 時点。完了済 TODO の見出しは `src/lib/changelog.ts` (最新) / `src/lib/changelog-archive.ts` (過去)、本文は `docs/release-notes/`、古い完了記録と過去版番号は `.claude/done.md`。
+> 2.19 (2026-12-09) 時点。完了済 TODO の見出しは `src/lib/changelog.ts` (最新) / `src/lib/changelog-archive.ts` (過去)、本文は `docs/release-notes/`、古い完了記録と過去版番号は `.claude/done.md`。
 >
 > **残タスクの正本は `docs/backlog.md`。** このファイルは番号体系の索引とコード外の判断待ちを持つ (下記「TODO 番号の体系」)。
 >
@@ -14,7 +14,7 @@
 - **Path**: `D:\workd\raid-repository`
 - **Stack**: Next.js 16.4 (Turbopack) / React 19.2 / Supabase / Tailwind v4 / @base-ui/react / Upstash Redis (レート制限・キャッシュ)
 - **Deploy**: Vercel auto-deploy from `main`
-- **Version**: `2.19 (2026-11-25)`。`package.json#version` は `1.9.38` のまま (履歴マーカー)、UI は `RELEASES[0].version + .date` を表示 (値は `src/lib/changelog-meta.ts`)
+- **Version**: `2.19 (2026-12-09)`。`package.json#version` は `1.9.38` のまま (履歴マーカー)、UI は `RELEASES[0].version + .date` を表示 (値は `src/lib/changelog-meta.ts`)
 - **Next.js 16 注意**: 破壊的変更含む。`node_modules/next/dist/docs/` を参照すること (詳細は `AGENTS.md`)
 
 ## 🔄 保留オペレーション
@@ -118,6 +118,16 @@
 | C-4 週のまとめ | 火曜の同期後に Discord へ実際に投稿されるか (dev ではプレビューのみ確認)。**本番は OFF のまま (2026-12-09 決定)** — `app_settings` に `logs_notify_weekly_summary` の行が無く、送った印 `logs_weekly_summary_last_week` の行も無い。ON にしたら、次の火曜の 01:00 の回では送られず 04:00 の回のあとに印の行が付くかを見る (#532 の時刻の条件) | 練習ログの通知設定の 4 つ目・`isWeeklySummaryDueAt` |
 | 「中止だった」の直後の表示 (#533、2026-12-08 精査 RA-5) | 公開デモ (本物の Upstash) に admin でログインし、欠けている日のカードで「中止だった」を押した直後にその日が消えるか。手動の記録の保存・削除の直後も同じ。デモの DB につないだ dev (保存先はメモリ) では 0.5 秒で消えるのを実測済み。**後日行う (2026-12-09)** | `invalidateMissingPracticeDays` (`practice-log-missing-days.ts`) と、それを呼ぶ admin の Server Action 15 個 |
 | 「ウェブに公開」だけのシート (#533、2026-12-08 精査 RA-4) | 共有せず「ウェブに公開」しただけのシートを軽減表に貼り、全行の表の取得に Google がどう応えるか (ログイン画面か別の形か)。Google のアカウントで公開設定を変えて試す | `sheet-table.ts` の全行の表の「非公開だった」印 (`deniedTtlSeconds`) |
+| 軽減表の列名を層ごとに (#539、2026-12-09 精査 RE-1) | 本番の軽減表で「層 A の列名のダイアログで名前を打つ → 保存せず閉じる → 層 B で開く」と、A で打った内容が出ないか (デモには軽減表の URL が無く、画面で測れていない) | `mitigation/page.tsx` の `key={activeGid}` |
+| 画面の入力の取りこぼし (#539、RE-3〜RE-12) | 保存を伴うので押して確かめていない。通知の設定でチャンネル ID を保存しても書きかけのテンプレートが残るか / コンテンツの新規作成で Discord・難易度・タブの設定が保存されるか (RE-6) を優先して見る | `native-discord-notify-section.tsx`・`category-form-dialog.tsx` の `followUp` |
+| 催促の時刻 (#540、RG-2) | 時刻を入れていない予定の催促に、既定の時刻が出るか | `attendance-reminder.ts` の時刻の補い |
+| URL 識別子の重複の案内 (#540、RH-5) | コンテンツの追加で既にある URL 識別子を入れると「このURL識別子は既に使用されています」と出るか | `categories-actions.ts` の 23505 の扱い |
+| 「全 logs URL クリア」(#540、RG-6) | 自前作成式の予定に紐づけたログも消え、件数が過去予定に合算されるか (**消す操作なので、試すなら消してよい状態で**) | `clearAllFflogsLinks` |
+| 2000 字を超える通知 (#540、RF-2) | 長い開催通知・週のまとめが、送信の失敗でなく 2000 字に収めて届くか | `postToDiscord` の手前の `clampDiscordContent` |
+| キーボードと読み上げ (#542、RI-1 / RI-6 / RI-10) | 出欠・時刻・Logs の URL の小窓を Esc / Enter で閉じると開いたボタンへ戻るか (Logs の URL の小窓はデモに対象の予定が無く未実測)。読み上げソフトで「○ 参加可」と読まれるか・保存の失敗が読まれるか | `ui/popover.tsx` の `returnFocusOnKeyboardClose` |
+| 通知の閉じるボタン (#542、RI-9) | スマホの幅で、通知の閉じるボタンが押せる位置・大きさで出るか (dev のスマホ幅では通知そのものを撮れなかった)。エラーが 8 秒残るか | `ui/sonner.tsx` |
+| 英語表示 (#542、RI-3 / RI-4 / RI-12) | 英語に切り替えて、日付の曜日・FFLogs の取り込み失敗の理由・数え方 (1 pull / 2 pulls) が英語か (dev では 15 画面で日本語の曜日 0 件) | `localizeDateLabel`・`i18n/plural.ts` |
+| 除外したレポートの解除 (#543、RF-4) | 「URL から取り込む」に「除外しているレポート」が出て、「除外を解く」のあと URL を貼って取り込み直せるか (dev では一覧と解除の画面まで。実際の行の削除は未実測) | `listBlockedFflogsReportsAction`・`unblockFflogsReportAction` |
 
 ## 完了済み TODO
 
@@ -228,7 +238,7 @@ src/
 │   │       ├── videos/videos-list.tsx
 │   │       └── ...
 │   ├── auth/                           # OAuth callback / sign-out / denied
-│   └── api/                            # cron / health / fflogs OAuth / page-title
+│   └── api/                            # cron / fflogs OAuth・scrape-proxy / discord interactions / admin export / page-title
 ├── components/portal/
 │   ├── schedule-list.tsx
 │   ├── schedule-past-simple.tsx
@@ -315,8 +325,10 @@ Remove-Item $path
   - `supabase-rls-reviewer` — RLS / GRANT / ポリシー整合の読み取り監査
   - `next16-migration-reviewer` — async params / fetch caching / use() 等の現行 API 適合監査
 - **hooks/** (`.claude/settings.json` に登録)
-  - `PreToolUse(Edit|Write|MultiEdit)` → `block-sensitive-files.sh` (`.env*` / lock 自動編集を遮断、`.env*.example` は許可)
+  - `UserPromptSubmit` → `long-session-reminder.sh` (15 / 30 ターンで会話の切り替えを促す。数えるのは session ごと)
+  - `PreToolUse(Edit|Write|MultiEdit)` → `block-sensitive-files.sh` (`.env*` / lock 自動編集を遮断。許可するのは `.env.local.example` と `.env.example` の 2 つだけ)
   - `PostToolUse(Edit|Write|MultiEdit)` → `eslint-fix.sh` (`.ts|.tsx|.js|.jsx|.mjs|.cjs` のみ `eslint --fix`、失敗時もブロックしない)
+  - `Stop` → `settings.json` に直書きの自動 push (作業ツリーが空で、`origin/main` より先に進んでいるときだけ `git push origin main`。`claude/*` ブランチでは何もしない。記録は `.claude/auto-push.log`)
 
 ### User scope (`~/.claude.json` 直下の `mcpServers`、コミット禁止)
 

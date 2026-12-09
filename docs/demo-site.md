@@ -33,7 +33,9 @@
 1. **proxy** — ログイン必須の判定を skip するが、書き込み経路は素通ししない
 2. **ページ** — 編集 UI は admin 判定 (`userIsAdmin`) で出さない
 3. **Server Action** — 各アクションの冒頭で `member.isDemoGuest` を弾く
-4. **RLS** — anon キーのままなので `WITH CHECK (auth.jwt()->>is_admin = 'true')` を通れない
+4. **RLS** — ゲストは anon キーのまま。書き込みのポリシーは `authenticated` 向けで、
+   ログイン済みのメンバー (`is_portal_verified_member()`) か admin (`is_portal_admin()`) だけを
+   通すので、anon は通れない。デモの DB で anon に開くのは**読み取りだけ**です (手順 2)
 
 デモのゲストは `roles: []` の固定ユーザー (`publicDemoGuestUser()`) です。
 実セッションを持つ guild メンバー (owner 等) がデモにログインした場合は
@@ -44,7 +46,20 @@
 ## 手順
 
 1. **Supabase をもう 1 つ作る** (デモ専用)。手順は [`setup.md`](setup.md) の 2 と同じ
-2. `supabase/schema.sql` を流す
+2. `supabase/schema.sql` を、**同じセッションで `app.public_demo` を立ててから**流す
+
+   ```sh
+   psql "$URL" --single-transaction \
+     -c "SET app.public_demo = 'true';" -f supabase/schema.sql
+   ```
+
+   - この印が無いと、読み取りのポリシーがログイン済みのメンバー向けだけになり、
+     ログインしないゲストには**何も表示されません** (本番と同じ形になる)
+   - 印は適用のときに 1 度読まれるだけで、DB には残りません。SQL Editor に貼って流すなら、
+     先頭に `SET app.public_demo = 'true';` を足して 1 回の実行にまとめます (この形は
+     upstream では試していません。確かめてあるのは上の psql の形です)
+   - ⚠ `ALTER DATABASE … SET app.public_demo` は使えません (Supabase の `postgres` ロールでは
+     権限が足りない)。⚠ **本番のプロジェクトでは立てないこと** (匿名で読めるようになります)
 3. 続けて [`supabase/seed-demo.sql`](../supabase/seed-demo.sql) を流す
    - 冪等 (`ON CONFLICT` / sentinel / URL の存在チェック) なので**何度流しても安全**
    - ⚠ **本番プロジェクトでは絶対に流さない**
@@ -76,7 +91,8 @@
 ## 自動反映 (upstream だけ)
 
 `.github/workflows/deploy-database-demo.yml` が、`SUPABASE_DB_URL_DEMO` secret を
-登録したリポジトリでだけ動きます。
+登録したリポジトリでだけ動きます (手順 2 の `SET app.public_demo` もこの workflow が
+付けて流し、読み取りのポリシーが anon に開いたことまで確かめます)。
 
 ⚠ **fork した人はこの secret を登録しないでください。** 登録すると自分の
 プロジェクトに seed-demo.sql が流れます。未登録なら workflow は skip して

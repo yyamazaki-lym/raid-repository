@@ -59,7 +59,7 @@ export const MANUAL_MAX_SEGMENTS = 12;
 export const MANUAL_MAX_PULLS = 500;
 /** 練習時間の上限 (分)。1 日 = 1440 分。 */
 export const MANUAL_MAX_MINUTES = 1440;
-/** メモの上限 (文字)。日付メモ・ミス注釈と同じ 200。 */
+/** メモの上限 (文字)。日程の備考・ミス注釈と同じ 200 (日付メモの本文は 4000)。 */
 export const MANUAL_NOTE_MAX = 200;
 /** フェーズ番号の上限 (絶は 7 前後。打ち間違いを止める)。 */
 export const MANUAL_MAX_PHASE = 20;
