@@ -35,7 +35,7 @@ import {
   deleteSessionLogsUrl,
 } from "@/lib/server/categories-actions";
 import type { SessionLogEntry } from "@/lib/schedule/session-logs";
-import { fflogsLogDedupeKey } from "@/lib/fflogs-url";
+import { fflogsLogDedupeKey, parseFflogsReportCode } from "@/lib/fflogs-url";
 import {
   canDeleteMemo,
   canEditMemo,
@@ -66,8 +66,6 @@ const EMPTY_SESSION_LOGS: SessionLogEntry[] = [];
 // (`addSessionLogsUrl`) と native 側 (`native-fflogs-link-popover.tsx`) と同じ
 // 条件。権威は server で、ここは楽観表示の行を出す前に弾くための UX 用。
 const HTTP_RE = /^https?:\/\//i;
-const FFLOGS_REPORT_RE = /fflogs\.com\/reports\//i;
-
 /**
  * Click-on-date popover that lets any viewer leave shared memos for a
  * specific session. The realtime fetch lives ONE LEVEL UP at the row
@@ -491,7 +489,9 @@ function MemoList({
       toast.error(msg.fflogsLink.errHttp);
       return;
     }
-    if (!FFLOGS_REPORT_RE.test(value)) {
+    // 2026-12-09 監査 RF-3: レポートの URL かどうかは `parseFflogsReportCode`
+    // で見る (native 側の `native-fflogs-link-popover.tsx` と同じ)。
+    if (parseFflogsReportCode(value) === null) {
       toast.error(msg.fflogsLink.errNotReport);
       return;
     }

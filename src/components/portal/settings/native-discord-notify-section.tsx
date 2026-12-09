@@ -122,7 +122,7 @@ export function NativeDiscordNotifySection({
 
   const onSaveTemplate = () => {
     const trimmed = templateDraft;
-    if (trimmed.length > 4000) {
+    if (trimmed.length > 2000) {
       toast.error(m.nativeDiscordNotify.errTemplateTooLong);
       return;
     }
@@ -403,7 +403,8 @@ export function NativeDiscordNotifySection({
           rows={10}
           className="text-xs font-mono"
           spellCheck={false}
-          maxLength={4000}
+          // Discord の本文の上限と同じ (サーバーの保存の上限とも揃える)。
+          maxLength={2000}
         />
         <p className="text-[12px] leading-relaxed text-muted-foreground/80">
           {m.nativeDiscordNotify.placeholdersLabel}

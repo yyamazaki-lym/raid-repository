@@ -593,7 +593,7 @@ export const ja = {
     urlScheme: "http:// または https:// で始めてください",
     enterName: "名前を入力してください",
     slugInvalid:
-      "URL識別子は半角英数字とハイフン (a-z 0-9 -) で、3〜42文字で入力してください",
+      "URL識別子は半角英数字とハイフン (a-z 0-9 -) で、2〜42文字で入力してください",
     mitigationUrlPrefix: "軽減表URL: ",
     lootUrlPrefix: "ロット管理URL: ",
     bgUrlPrefix: "背景画像URL: ",
@@ -1488,7 +1488,7 @@ Lines only in the one in use: ${removed}`,
     urlScheme: "Must start with http:// or https://",
     enterName: "Please enter a name",
     slugInvalid:
-      "The URL slug must be 3–42 characters of lowercase letters, digits, and hyphens (a-z 0-9 -)",
+      "The URL slug must be 2–42 characters of lowercase letters, digits, and hyphens (a-z 0-9 -)",
     mitigationUrlPrefix: "Mitigation URL: ",
     lootUrlPrefix: "Loot URL: ",
     bgUrlPrefix: "Background image URL: ",

@@ -1,5 +1,6 @@
 import "server-only";
 import { discordFetch } from "@/lib/server/discord-api";
+import { clampDiscordContent } from "@/lib/schedule/attendance-reminder-core";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchAppSettings } from "@/lib/supabase/app-settings";
 import {
@@ -278,7 +279,8 @@ async function postToDiscord(input: {
           "User-Agent": "RaidRepositoryBot/0.1",
         },
         body: JSON.stringify({
-          content: input.content,
+          // 2026-12-09 監査 RF-2: 2000 字を超えると 400 で送信ごと失敗する。
+          content: clampDiscordContent(input.content),
           allowed_mentions: { parse: [] },
         }),
         timeoutMs: 15000,

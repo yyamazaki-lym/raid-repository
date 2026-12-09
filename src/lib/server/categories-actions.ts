@@ -127,6 +127,7 @@ import {
   isProgressModel,
 } from "@/lib/content-model";
 import { fflogsLogDedupeKey, parseFflogsReportCode } from "@/lib/fflogs-url";
+import { isValidCategorySlug } from "@/lib/category-slug";
 import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
 import {
   detectMitigationIcons,
@@ -140,6 +141,15 @@ import {
   type CategoryRow,
   type CategoryStatus,
 } from "@/lib/supabase/types";
+
+/** Postgres の一意制約の違反 (23505) か。 */
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "23505"
+  );
+}
 
 /**
  * Server Action: fetch the Discord guild's role list for the category
@@ -288,6 +298,16 @@ export async function createCategoryAction(
     { field: "name", value: input.name, max: CATEGORY_NAME_MAX },
   ]);
   if (tooLong) return { ok: false, reason: tooLong };
+  // 2026-12-09 監査 RF-5: slug は `/category/<slug>` の URL になる。形の検査が
+  // 画面にしか無く、直接呼べば `/` や空白を含む slug も作れた (そのページを
+  // 開けなくなる)。画面と同じ式で見る。
+  if (!isValidCategorySlug(input?.slug)) {
+    return {
+      ok: false,
+      reason:
+        "URL識別子は半角英数字とハイフン (a-z 0-9 -) で、2〜42文字で入力してください",
+    };
+  }
 
   const supabase = await createClient();
   // 2.x (2026-06-09) TODO #10: sort_order は schema 側 RPC
@@ -314,6 +334,11 @@ export async function createCategoryAction(
     .select("*")
     .single();
   if (error || !data) {
+    // 2026-12-09 監査 RH-5: slug の重複 (UNIQUE 違反) は、それと分かる理由で
+    // 返す。画面は理由に "duplicate" を見て「このURL識別子は既に使用されて
+    // います」を出すが、`dbError` が丸めた文言には含まれず、その案内が出る
+    // ことは無かった。
+    if (isUniqueViolation(error)) return { ok: false, reason: "duplicate slug" };
     return { ok: false, reason: dbError("カテゴリ作成", error) };
   }
   revalidateCategoryPages();
@@ -391,6 +416,14 @@ export async function updateCategoryAction(
   // 列 (`id` / `created_at` / 今後足す列) も書けた。宣言済みのキーだけを
   // 写す (2026-08-05 L-12 で他の action に入れたのと同じ allow-list)。
   const normalized = pickCategoryUpdatePatch(patch);
+  // 2026-12-09 監査 RF-5: slug を変えるときも作成と同じ形に限る。
+  if (normalized.slug !== undefined && !isValidCategorySlug(normalized.slug)) {
+    return {
+      ok: false,
+      reason:
+        "URL識別子は半角英数字とハイフン (a-z 0-9 -) で、2〜42文字で入力してください",
+    };
+  }
   if (normalized.difficulty_label !== undefined) {
     const v = (normalized.difficulty_label ?? "").trim();
     if (v.length > DIFFICULTY_LABEL_MAX_LENGTH) {
@@ -430,7 +463,10 @@ export async function updateCategoryAction(
     .from("categories")
     .update(normalized)
     .eq("id", id);
-  if (error) return { ok: false, reason: dbError("カテゴリ更新", error) };
+  if (error) {
+    if (isUniqueViolation(error)) return { ok: false, reason: "duplicate slug" };
+    return { ok: false, reason: dbError("カテゴリ更新", error) };
+  }
   revalidateCategoryPages();
   return { ok: true };
 }
@@ -1309,6 +1345,24 @@ export async function clearAllFflogsLinks(): Promise<{
       sessionsCleared: 0,
     };
   }
+  // 2026-12-09 監査 RG-6: 自前作成式 (native) の予定に紐づけたログは
+  // `native_schedule_session_logs` にある。ここを消していなかったので、
+  // native で運用していると「過去予定 0 件」と出て、予定のログは 1 件も
+  // 消えていなかった (画面の説明は「動画 / 過去予定のすべて」)。同期式の
+  // 表と同じく auto / manual の両方を消し、件数は過去予定に合算する。
+  const { data: nativeSes, error: nativeErr } = await supabase
+    .from("native_schedule_session_logs")
+    .delete()
+    .not("id", "is", null)
+    .select("id");
+  if (nativeErr) {
+    return {
+      ok: false,
+      reason: dbError("過去予定 logs_url クリア", nativeErr),
+      videosCleared: vids?.length ?? 0,
+      sessionsCleared: ses?.length ?? 0,
+    };
+  }
   try {
     revalidatePath("/");
   } catch {
@@ -1317,7 +1371,7 @@ export async function clearAllFflogsLinks(): Promise<{
   return {
     ok: true,
     videosCleared: vids?.length ?? 0,
-    sessionsCleared: ses?.length ?? 0,
+    sessionsCleared: (ses?.length ?? 0) + (nativeSes?.length ?? 0),
   };
 }
 
@@ -1364,11 +1418,15 @@ export async function addSessionLogsUrl(
       reason: "FFLogs URL は http:// か https:// で始めてください",
     };
   }
-  if (!/fflogs\.com\/reports\//i.test(t)) {
+  // 2026-12-09 監査 RF-3: `fflogs.com/reports/` を含むかだけを見ていたので、
+  // `https://example.com/?x=fflogs.com/reports/…` のような別のサイトの URL も
+  // レポートとして保存できた (画面ではログへのリンクとして出る)。ホスト名と
+  // `/reports/<コード>` の形を見る `parseFflogsReportCode` に揃える。
+  if (parseFflogsReportCode(t) === null) {
     return {
       ok: false,
       reason:
-        "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/abc123)",
+        "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/aBcD1234efGH5678)",
     };
   }
 
@@ -1592,11 +1650,12 @@ export async function addNativeSessionLogsUrl(
       reason: "FFLogs URL は http:// か https:// で始めてください",
     };
   }
-  if (!/fflogs\.com\/reports\//i.test(t)) {
+  // 2026-12-09 監査 RF-3: sync 版 (`addSessionLogsUrl`) と同じ判定。
+  if (parseFflogsReportCode(t) === null) {
     return {
       ok: false,
       reason:
-        "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/abc123)",
+        "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/aBcD1234efGH5678)",
     };
   }
 
@@ -2904,6 +2963,11 @@ export async function createCategoryLinkAction(input: {
     .select("id")
     .single();
   if (error || !data) {
+    // 2026-12-09 監査 RH-5: 同じ URL の二重登録 (UNIQUE(category_id, kind, url))
+    // は、原因が分かる文で返す (以前は「リンク作成に失敗しました」だけ)。
+    if (isUniqueViolation(error)) {
+      return { ok: false, reason: "同じ URL が既に登録されています" };
+    }
     return { ok: false, reason: dbError("リンク作成", error) };
   }
   return { ok: true, linkId: data.id as string };
@@ -3004,7 +3068,12 @@ export async function updateCategoryLinkAction(
     .from("category_links")
     .update(dbPatch)
     .eq("id", id);
-  if (error) return { ok: false, reason: dbError("リンク更新", error) };
+  if (error) {
+    if (isUniqueViolation(error)) {
+      return { ok: false, reason: "同じ URL が既に登録されています" };
+    }
+    return { ok: false, reason: dbError("リンク更新", error) };
+  }
   return { ok: true };
 }
 
@@ -4020,6 +4089,12 @@ export async function createGphotoEntryAction(input: {
     // best-effort rollback: 子 INSERT に失敗したら album 行も消す
     // (CASCADE 不要だが、孤立した album 行を残さない)。
     await supabase.from("category_gphoto_albums").delete().eq("id", albumId);
+    if (isUniqueViolation(linksErr)) {
+      return {
+        ok: false,
+        reason: "アルバムの中に、既に登録されている画像があります",
+      };
+    }
     return { ok: false, reason: dbError("画像登録", linksErr) };
   }
 
@@ -4127,6 +4202,12 @@ export async function syncGphotoAlbumAction(albumId: string): Promise<
       .from("category_links")
       .insert(rows);
     if (insErr) {
+      if (isUniqueViolation(insErr)) {
+        return {
+          ok: false,
+          reason: "アルバムの中に、既に登録されている画像があります",
+        };
+      }
       return { ok: false, reason: dbError("新規画像追加", insErr) };
     }
   }

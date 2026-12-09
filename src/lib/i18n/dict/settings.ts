@@ -342,7 +342,7 @@ export const ja = {
   nativeDiscordNotify: {
     toastOnDecisionOn: "確定時の自動通知を ON にしました",
     toastOnDecisionOff: "確定時の自動通知を OFF にしました",
-    errTemplateTooLong: "テンプレートは 4000 文字以内で入力してください",
+    errTemplateTooLong: "テンプレートは 2000 文字以内で入力してください",
     toastTemplateSaved: "通知テンプレートを保存しました",
     toastTemplateCleared: "通知テンプレートを削除しました (既定に戻りました)",
     toastHourChanged: (hour: string) => `通知時刻を ${hour}:00 JST に変更しました`,
@@ -1225,7 +1225,7 @@ export const en: SettingsMessages = {
   nativeDiscordNotify: {
     toastOnDecisionOn: "Notify on confirmation turned ON",
     toastOnDecisionOff: "Notify on confirmation turned OFF",
-    errTemplateTooLong: "Template must be 4000 characters or fewer",
+    errTemplateTooLong: "Template must be 2000 characters or fewer",
     toastTemplateSaved: "Notification template saved",
     toastTemplateCleared: "Notification template removed (back to default)",
     toastHourChanged: (hour) => `Notification time changed to ${hour}:00 JST`,

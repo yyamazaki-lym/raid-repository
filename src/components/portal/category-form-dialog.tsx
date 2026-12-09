@@ -68,8 +68,7 @@ import {
 } from "@/lib/content-model";
 import { useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
-
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,40}[a-z0-9]?$/;
+import { isValidCategorySlug } from "@/lib/category-slug";
 
 /**
  * Format an ISO timestamp as `YYYY-MM-DD` for `<input type="date">`.
@@ -478,7 +477,8 @@ export function CategoryFormDialog({
     const trimmedBackgroundImage = backgroundImageUrl.trim();
 
     if (!trimmedName) return setError(m.categoryForm.enterName);
-    if (!trimmedSlug || !SLUG_RE.test(trimmedSlug)) {
+    // 形はサーバーと同じ式 (`@/lib/category-slug`) で見る。
+    if (!isValidCategorySlug(trimmedSlug)) {
       return setError(m.categoryForm.slugInvalid);
     }
     const mitigationErr = validateUrl(trimmedMitigation);

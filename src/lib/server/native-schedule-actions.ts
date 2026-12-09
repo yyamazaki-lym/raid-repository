@@ -910,8 +910,11 @@ export async function setNativeScheduleDiscordNotifyTemplateAction(
     return { ok: true };
   }
 
-  if (trimmed.length > 4000) {
-    return { ok: false, reason: "テンプレートは 4000 文字以内で入力してください" };
+  // 2026-12-09 監査 RF-2: 以前の上限は 4000 字で、Discord の本文の上限
+  // (2000 字) を超える文面も保存できた。超えた文面は送るたびに 400 で失敗
+  // していた。差し込みで伸びるぶんは送る直前に収める (`postToDiscord`)。
+  if (trimmed.length > 2000) {
+    return { ok: false, reason: "テンプレートは 2000 文字以内で入力してください" };
   }
 
   const { error } = await supabase

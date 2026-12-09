@@ -20,6 +20,9 @@
  * - `secrets` 表 (書き出しにも含まれない)
  * - `app_settings` の秘密になり得るキー (`isSensitiveSettingKey`)。手で作った
  *   ファイルに入っていても飛ばす
+ * - `app_settings` の、動いている仕組みの印 (`isRuntimeStateSettingKey`。
+ *   送信済みの印・同期の排他・cron の結果)。過去の値へ戻すと催促などが
+ *   もう一度飛ぶ
  * - その種類に含まれない表 (ファイルの `part` と表の組が書き出しと一致しない行)
  *
  * `@/` を import しない (`scripts/check-data-import.mjs` が tsc で動かす)。
@@ -28,12 +31,22 @@ import {
   EXPORT_FORMAT,
   EXPORT_PARTS,
   EXPORT_VERSION,
+  isRuntimeStateSettingKey,
   isSensitiveSettingKey,
   type ExportPart,
 } from "./data-export";
 
 /** 1 回の Server Action で送る行の上限 (UTF-8 のバイト数)。既定上限 1MB に余裕を残す。 */
 export const IMPORT_BATCH_MAX_BYTES = 700_000;
+/**
+ * 1 回の Server Action で送る行の数の上限 (2026-12-09 監査 RG-8)。
+ *
+ * サーバー (`applyImportBatchAction`) はこの数を超える塊を断る。以前は塊を
+ * バイト数だけで分けていたので、1 行が小さい表 (既読の記録など、1 行 130
+ * バイトほど) では 1 塊が 5000 行を超え、その表の取り込みは必ず
+ * 「取り込みの指定が不正です」で失敗した。分ける側と断る側が同じ値を使う。
+ */
+export const IMPORT_BATCH_MAX_ROWS = 5000;
 /** 確認で 1 回に送る主キーの数。 */
 export const IMPORT_KEY_BATCH = 500;
 
@@ -116,6 +129,12 @@ export function parseExportFile(
         skipped += 1;
         continue;
       }
+      // 動いている仕組みの印 (送信済みの印・同期の排他・cron の結果) は
+      // 過去の値へ戻さない (`isRuntimeStateSettingKey`)。
+      if (t.table === "app_settings" && isRuntimeStateSettingKey(String(r.key ?? ""))) {
+        skipped += 1;
+        continue;
+      }
       rows.push(r);
     }
     tables.push({ table: t.table, keyColumns: [...t.order], rows, skipped });
@@ -148,13 +167,15 @@ export function keyString(row: ImportRow, keyColumns: readonly string[]): string
 }
 
 /**
- * 行を、JSON にしたときのバイト数が `maxBytes` を超えない塊に分ける。
- * 1 行だけで上限を超える行は、その 1 行で 1 塊にする (送ってみて、Server
- * Action の上限で失敗したらその塊の失敗として見せる)。
+ * 行を、JSON にしたときのバイト数が `maxBytes` を超えず、行の数が `maxRows`
+ * を超えない塊に分ける。1 行だけでバイト数の上限を超える行は、その 1 行で
+ * 1 塊にする (送ってみて、Server Action の上限で失敗したらその塊の失敗として
+ * 見せる)。
  */
 export function chunkRowsBySize<T>(
   rows: readonly T[],
   maxBytes: number = IMPORT_BATCH_MAX_BYTES,
+  maxRows: number = IMPORT_BATCH_MAX_ROWS,
 ): T[][] {
   const enc = new TextEncoder();
   const out: T[][] = [];
@@ -162,7 +183,7 @@ export function chunkRowsBySize<T>(
   let size = 2; // "[]"
   for (const r of rows) {
     const n = enc.encode(JSON.stringify(r)).length + 1; // 区切りの ","
-    if (cur.length > 0 && size + n > maxBytes) {
+    if (cur.length > 0 && (size + n > maxBytes || cur.length >= maxRows)) {
       out.push(cur);
       cur = [];
       size = 2;

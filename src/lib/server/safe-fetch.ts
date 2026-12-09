@@ -172,8 +172,15 @@ function assertNotBlockedLiteral(url: string): void {
   if (isBlockedIpLiteral(host)) throw new BlockedAddressError(host, host);
 }
 
-/** `assertPublicResolution` が「公開アドレスだった」と覚えておく時間。 */
-const RESOLUTION_OK_TTL_MS = 10 * 60 * 1000;
+/**
+ * `assertPublicResolution` が「公開アドレスだった」と覚えておく時間。
+ *
+ * 2026-12-09: 10 分 → 60 秒。覚えている間は解決先を確かめ直さないので、
+ * 長いほど「確かめたあとで解決先が内部へ変わる」窓が広い。呼び出し元
+ * (スケジュールの取得) が相手へ取りに行くのは 60 秒に 1 回 (Data Cache の
+ * revalidate) なので、それより長く覚えても引く回数は減らず、窓だけが残る。
+ */
+const RESOLUTION_OK_TTL_MS = 60 * 1000;
 /** ホスト名 → 確認済みの期限。描画のたびに DNS を引かないため。 */
 const resolutionOk = new Map<string, number>();
 

@@ -130,6 +130,37 @@ export function isSensitiveSettingKey(key: string): boolean {
   return /token|secret|cookie|password|oauth/i.test(key);
 }
 
+/**
+ * `app_settings` のうち、人が決めた設定ではなく **動いている仕組みの印** の
+ * キー (2026-12-09 監査、取り込みの項)。取り込み直しでは書き戻さない。
+ *
+ * 書き出しのファイルは過去の時点の写しなので、これらを書き戻すと「いま」の
+ * 状態が過去へ戻る — 送信済みの印が古くなって催促・週のまとめがもう一度
+ * 飛ぶ、同期の排他の印が古い持ち主に戻る、cron の実行結果の表示が古くなる。
+ * 書き出しには含めたままにする (調査で見たいことがある)。
+ *
+ * キーの定義元 (値を変えたらここも変える。`scripts/check-audit-2026-12-09.mjs`
+ * が一致を確かめる):
+ *   - `cron_status:` … `src/lib/cron-status.ts` の CRON_STATUS_KEY_PREFIX
+ *   - 同期の排他 … `src/lib/server/sync-lease-db.ts` の *_LEASE_KEY
+ *   - 催促の送信済み … `attendance-reminder-keys.ts` の REMINDER_LAST_SENT_KEY
+ *   - 週のまとめの送信済み … `logs-weekly-summary.ts` の WEEKLY_SUMMARY_LAST_SENT_KEY
+ */
+const RUNTIME_STATE_SETTING_KEYS: ReadonlySet<string> = new Set([
+  "fflogs_link_sync_lease",
+  "fflogs_fights_sync_lease",
+  "attendance_reminder_last_sent_date",
+  "logs_weekly_summary_last_week",
+]);
+const RUNTIME_STATE_SETTING_PREFIXES: readonly string[] = ["cron_status:"];
+
+export function isRuntimeStateSettingKey(key: string): boolean {
+  return (
+    RUNTIME_STATE_SETTING_KEYS.has(key) ||
+    RUNTIME_STATE_SETTING_PREFIXES.some((p) => key.startsWith(p))
+  );
+}
+
 /** ダウンロードのファイル名 (`raid-repository-<種類>-<YYYY-MM-DD>.json`)。 */
 export function exportFileName(part: ExportPart["id"], ymd: string): string {
   return `raid-repository-${part}-${ymd}.json`;

@@ -60,8 +60,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "FFLogs rate limit (429)",
     "FFLogs ソースが設定されていません — 表示名 (v1)、OAuth、Cookie のいずれかを設定してください":
       "No FFLogs source is configured — set a display name (v1), OAuth, or a cookie",
-    "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/abc123)":
-      "Enter an FFLogs report URL (e.g. https://www.fflogs.com/reports/abc123)",
+    "FFLogs レポート URL を入力してください (例: https://www.fflogs.com/reports/aBcD1234efGH5678)":
+      "Enter an FFLogs report URL (e.g. https://www.fflogs.com/reports/aBcD1234efGH5678)",
     "Google フォトの共有 URL もしくは画像直リンクを入力してください":
       "Enter a Google Photos share URL or a direct image link",
     "Logs URL は http:// または https:// で始まる正しい URL である必要があります":
@@ -214,8 +214,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "A channel ID is a 17–20 digit number",
     "テンプレートが長すぎます (最大 2000 文字)":
       "The template is too long (max 2000 characters)",
-    "テンプレートは 4000 文字以内で入力してください":
-      "The template must be 4000 characters or fewer",
+    "テンプレートは 2000 文字以内で入力してください":
+      "The template must be 2000 characters or fewer",
     "デモ表示中はコメントを編集できません":
       "Comments cannot be edited in the demo",
     "デモ表示中は利用できません":
@@ -303,6 +303,12 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Could not read the reminder targets (sessions, members, attendance)",
     "同じ URL が既に紐付いています":
       "The same URL is already linked",
+    "同じ URL が既に登録されています":
+      "The same URL is already registered",
+    "アルバムの中に、既に登録されている画像があります":
+      "The album contains an image that is already registered",
+    "URL識別子は半角英数字とハイフン (a-z 0-9 -) で、2〜42文字で入力してください":
+      "The URL slug must be 2–42 characters of lowercase letters, digits, and hyphens (a-z 0-9 -)",
     "同じレポートの URL が既に紐付いています (#fight 等の表記違いは同一レポート扱いです)":
       "A URL for the same report is already linked (variants such as #fight count as the same report)",
     "同じ日時の候補日がすでにあります":

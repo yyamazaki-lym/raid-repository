@@ -105,12 +105,17 @@ console.log("2. RC-2 削除の確認と追加の事前チェック");
   const add = arrowBody(popover, "handleAddLogs");
   const addCall = add.indexOf("addSessionLogsUrl(");
   const httpAt = add.indexOf("HTTP_RE.test(value)");
-  const reportAt = add.indexOf("FFLOGS_REPORT_RE.test(value)");
+  // 2026-12-09 監査 RF-3: レポートの URL かどうかは、画面もサーバーも
+  // `parseFflogsReportCode` で見る (以前はどちらも「文字列に
+  // fflogs.com/reports/ を含むか」だけで、別のサイトの URL も通った)。
+  const reportAt = add.indexOf("parseFflogsReportCode(value) === null");
   check("追加は http(s) とレポート URL を確かめてから server へ",
     httpAt > 0 && reportAt > 0 && addCall > httpAt && addCall > reportAt, true);
+  const serverActions = readFileSync("src/lib/server/categories-actions.ts", "utf8");
   check("事前チェックの条件は server と同じ",
     popover.includes("const HTTP_RE = /^https?:\\/\\//i;") &&
-      popover.includes("const FFLOGS_REPORT_RE = /fflogs\\.com\\/reports\\//i;"),
+      !popover.includes("FFLOGS_REPORT_RE") &&
+      serverActions.split("if (parseFflogsReportCode(t) === null)").length - 1 === 2,
     true);
 }
 

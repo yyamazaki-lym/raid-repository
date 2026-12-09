@@ -19,7 +19,7 @@ import {
   deleteNativeSessionLogsUrl,
 } from "@/lib/server/categories-actions";
 import type { SessionLogEntry } from "@/lib/schedule/session-logs";
-import { fflogsLogDedupeKey } from "@/lib/fflogs-url";
+import { fflogsLogDedupeKey, parseFflogsReportCode } from "@/lib/fflogs-url";
 import { safeHref } from "@/lib/url-safe";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
@@ -57,8 +57,6 @@ import { isSubmitEnter } from "@/lib/enter-key";
  */
 
 const HTTP_RE = /^https?:\/\//i;
-const FFLOGS_REPORT_RE = /fflogs\.com\/reports\//i;
-
 type Props = {
   /** native_schedule_sessions.id (uuid) */
   sessionId: string;
@@ -120,7 +118,11 @@ export function NativeFflogsLinkPopover({
       toast.error(m.fflogsLink.errHttp);
       return;
     }
-    if (!FFLOGS_REPORT_RE.test(value)) {
+    // 2026-12-09 監査 RF-3: レポートの URL かどうかは `parseFflogsReportCode`
+    // で見る (ホスト名と `/reports/<コード>` の形)。以前は文字列に
+    // `fflogs.com/reports/` が含まれるかだけを見ていて、別のサイトの URL も
+    // レポートとして紐づけられた。
+    if (parseFflogsReportCode(value) === null) {
       toast.error(m.fflogsLink.errNotReport);
       return;
     }
