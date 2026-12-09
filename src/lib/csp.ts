@@ -32,12 +32,16 @@ import "server-only";
 export const CSP_NONCE_HEADER = "x-nonce";
 
 /**
- * 32 byte ランダムを base64 化した nonce を生成。CSP3 仕様で nonce は
- * 「128 bit 以上のランダム文字列」が推奨されているため十分。
+ * 18 byte (144 bit) の乱数を base64 化した nonce を生成 (24 文字)。CSP3 は
+ * nonce に「128 bit 以上の乱数」を勧めている。
+ *
+ * 2026-12-09 (監査 RJ-10): 以前は `crypto.randomUUID()` の文字列を base64 に
+ * していた。UUID v4 の乱数は 122 bit で、コメントの「32 byte ランダム…
+ * 128 bit 以上」と合っていなかったので、実装のほうを勧めに合わせた。
  */
 export function generateCspNonce(): string {
   // Vercel Functions (Node.js 24 LTS) では crypto は global。
-  return Buffer.from(crypto.randomUUID()).toString("base64");
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64");
 }
 
 /**

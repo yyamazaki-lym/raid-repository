@@ -31,7 +31,8 @@ import {
  * from the "Import now" Server Action (UI button).
  *
  * Authorization は `assertCronAuth` (src/lib/server/cron-auth.ts) に集約。
- * `Authorization: Bearer ${CRON_SECRET}` または `x-vercel-cron` ヘッダで通過。
+ * `Authorization: Bearer ${CRON_SECRET}` で通過。`x-vercel-cron` ヘッダだけで
+ * 通るのは Vercel の preview のデプロイだけ (本番は Bearer が必須)。
  *
  * Schedule defined in `vercel.json`: 0 16 * * * (01:00 JST).
  *

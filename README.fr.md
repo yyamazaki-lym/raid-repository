@@ -30,7 +30,7 @@ Une application mono-locataire pensée pour « une équipe = un déploiement » 
 - En plus de ○ × △, chacun peut indiquer **une heure d'arrivée en cas de retard ou de départ anticipé** (affichée `21:30〜` à côté du symbole)
 - **Relance automatique** des personnes sans réponse, et **confirmation automatique** une fois tout le monde inscrit (optionnel). Avec des boutons de réponse sur la relance, chacun peut **répondre directement depuis Discord** (mode natif, optionnel)
 - Les modèles de notification Discord acceptent `{discord_relative}` / `{discord_time}`, rendus dans le fuseau horaire de chaque lecteur
-- **Notes par date** avec niveau d'importance. L'auteur et les administrateurs peuvent les modifier ; les anciennes notes sans auteur enregistré peuvent être supprimées par n'importe quel membre
+- **Notes par date** avec niveau d'importance. Seuls l'auteur et les administrateurs peuvent les modifier ou les supprimer ; les anciennes notes sans auteur enregistré sont nettoyées par les administrateurs
 - **Récapitulatif de présence** — confronte les réponses (○ × △) aux journaux d'entraînement réels sur 90 jours et liste les écarts. Fonctionne dans les deux modes
 
 ### Contenus (catégories)
@@ -75,7 +75,7 @@ Accessible par l'icône de personne dans l'en-tête. Elle n'affiche **que vos pr
 ### Et aussi
 
 - **Palette de commandes** (Ctrl+K) — recherche transversale des contenus, onglets et actions
-- **Import Discord automatique** — avec les identifiants de salon enregistrés, une tâche quotidienne à 01:00 JST extrait les URL des 100 derniers messages vers le bon onglet (également déclenchable par un bouton)
+- **Import Discord automatique** — avec les identifiants de salon enregistrés, une tâche quotidienne à 01:00 JST extrait les URL des 500 derniers messages au plus vers le bon onglet (également déclenchable par un bouton)
 - **Import de playlists YouTube** — les vidéos non répertoriées n'apparaissent pas dans la liste des vidéos d'une chaîne ; mettez-les dans une playlist et enregistrez-la, la même tâche quotidienne les ajoute à l'onglet Vidéos (nécessite une clé d'API YouTube)
 - **Notifications des journaux** — nouveaux rapports, nouveau record de progression, premier clear, et un **bilan hebdomadaire** le mardi matin (pulls, meilleure progression, premières percées et clears de la semaine précédente) publiés sur Discord. Chaque type s'active séparément ; tous sont désactivés par défaut
 - **Parcours d'apprentissage** — checklist ordonnée pour les nouveaux : vidéo → placements → macro → mitigation

@@ -28,7 +28,7 @@ Click around to see the real thing. **You do not need to build a demo of your ow
 - Beyond ○ × △, members can enter **an arrival time when late or a leaving time when early** (shown as `21:30〜` next to the symbol)
 - **Automatic nudges** for people who haven't answered, and **auto-confirm** once everyone has (optional). Add answer buttons to the nudge and members can **answer straight from Discord** (native mode, optional)
 - Discord notification templates support `{discord_relative}` / `{discord_time}`, which render in each reader's own timezone ("in 3 hours")
-- Per-date **memos** with a severity label. The author and admins can edit them; older memos with no recorded author can be cleaned up by any member
+- Per-date **memos** with a severity label. Only the author and admins can edit or delete them; older memos with no recorded author are cleaned up by admins
 - **Attendance summary** — reconciles answers (○ × △) against actual practice logs for the last 90 days and lists the mismatches. Works in both native and sync modes
 
 ### Content (categories)
@@ -73,7 +73,7 @@ Opened from the person icon in the header. It shows **only your own data** (admi
 ### Everything else
 
 - **Command palette** (Ctrl+K) — search across encounters, tabs, and actions
-- **Discord auto-import** — register strategy / video channel IDs per encounter and a daily 01:00 JST job pulls URLs from the last 100 messages into the right tab (a button runs it on demand too)
+- **Discord auto-import** — register strategy / video channel IDs per encounter and a daily 01:00 JST job pulls URLs from up to the last 500 messages into the right tab (a button runs it on demand too)
 - **YouTube playlist import** — unlisted videos don't show up in a channel's video list, so put them in a playlist and register it; the same daily job brings them into the video tab (needs a YouTube API key)
 - **Practice-log notifications** — posts new reports, best-progress updates, first clears, and a **weekly summary** on Tuesday morning (last week's pulls, best progress, first breakthroughs and clears) to Discord. Each kind can be turned on separately; all are off by default
 - **Learning path** — an ordered checklist for new members: video → positions → macro → mitigation

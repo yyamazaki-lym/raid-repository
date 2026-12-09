@@ -307,7 +307,7 @@ attendance matching.
 
 ## 8. (Optional) Discord auto-import
 
-Pulls URLs from the last 100 messages of a channel into the strategy / video tabs
+Pulls URLs from up to the last 500 messages of a channel into the strategy / video tabs
 (daily at 01:00 JST, plus a button).
 
 1. **Let the bot see the channel**: right-click the channel → Edit Channel →
@@ -344,7 +344,7 @@ From then on, any push to `main` that touches `supabase/schema.sql` runs
 
 > If `gh` is installed, `npm run setup` offers to register this secret for you.
 
-> Without the secret the workflow prints `Skipping: SUPABASE_DB_URL not set on this fork.`
+> Without the secret the workflow prints `Skipping: SUPABASE_DB_URL secret not set on this fork.`
 > and succeeds, so nothing turns red if you prefer doing it by hand.
 
 ### When the schema changes

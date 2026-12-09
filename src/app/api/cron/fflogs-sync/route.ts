@@ -30,8 +30,9 @@ const WEEKLY_SUMMARY_TAIL_MS = 45_000;
  * (JST 21:50) と被らない深夜帯。
  *
  * Authorization は `assertCronAuth` (cron-auth.ts) に集約。
- * `Authorization: Bearer ${CRON_SECRET}` (Vercel cron が注入) または
- * `x-vercel-cron` ヘッダで通過。
+ * `Authorization: Bearer ${CRON_SECRET}` (Vercel cron が注入) で通過。
+ * `x-vercel-cron` ヘッダだけで通るのは Vercel の preview のデプロイだけ
+ * (本番は Bearer が必須)。
  *
  * `app_settings.fflogs_cron_enabled='false'` のときは早期 return
  * (`{ ok: true, skipped: "disabled" }`) で no-op。未設定 / 'true' なら
@@ -39,8 +40,10 @@ const WEEKLY_SUMMARY_TAIL_MS = 45_000;
  *
  * `linkFflogsReportsToVideos()` 自体が `ok: false` を返すケース
  * (FFLogs OAuth token 未取得 / refresh 失敗 / FFLogs API 障害) は
- * 200 で silent skip + `console.warn`。Vercel cron は 5xx で retry する
- * 仕様のため、token 失敗時に 503 を返すと一時障害で再試行ループに陥る。
+ * 200 で silent skip + `console.warn`。「Vercel cron は 5xx で retry する
+ * ので、token 失敗時に 503 を返すと一時障害で再試行ループに陥る」という
+ * 当時の前提による (再試行が実際に起きるかは確かめていない。ほかの cron の
+ * route は失敗で 503 を返していて、前提はそろっていない)。
  * admin は次回 settings dialog 開いた時 / 手動 button push 時に
  * 同 reason を見て対応する。
  */
