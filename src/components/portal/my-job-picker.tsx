@@ -152,7 +152,7 @@ export function MyJobPicker({
           </span>
         )}
         {saved && !pending && (
-          <span className="text-[11px] text-emerald-300/85">
+          <span role="status" className="text-[11px] text-emerald-300/85">
             {m.myJob.saved}
           </span>
         )}
@@ -163,7 +163,9 @@ export function MyJobPicker({
         </p>
       )}
       {error && (
-        <p className="text-[11px] leading-snug text-rose-300/90">{error}</p>
+        <p role="alert" className="text-[11px] leading-snug text-rose-300/90">
+          {error}
+        </p>
       )}
     </div>
   );

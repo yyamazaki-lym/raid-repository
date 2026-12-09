@@ -118,6 +118,7 @@ export function NativeChoiceValuesSection({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           disabled={!canEdit || !loaded || pending}
+          aria-label="Native Schedule Choice Values"
           placeholder="○,×,△,⏰,－"
           className="h-7 text-xs"
         />

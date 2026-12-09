@@ -1,3 +1,4 @@
+import { plural } from "../plural";
 import type { DeepWiden } from "../widen";
 
 /**
@@ -196,8 +197,10 @@ export const ja = {
   },
   // ---- 第 2 段 (2026-09-06): スケジュール画面の popover / dialog / 凡例 ----
   attendance: {
-    editAria: (name: string, date: string, hint: string | null) =>
-      `${name} ${date} の出欠を編集` + (hint ? ` (予定 ${hint})` : ""),
+    // 2026-12-09 監査 RI-10: 今の回答 (記号と意味) も名前に入れる。aria-label は
+    // ボタンの中身 (記号) を上書きするので、入れないと今の回答が読まれない。
+    editAria: (name: string, date: string, hint: string | null, current: string) =>
+      `${name} ${date} の出欠を編集 (現在: ${current})` + (hint ? ` (予定 ${hint})` : ""),
     editTitle: (name: string, hint: string | null) =>
       `出欠を編集 (${name})` + (hint ? ` — ${hint}` : ""),
     statusLabel: "参加状況 (クリックで即保存)",
@@ -892,8 +895,9 @@ export const en: CoreMessages = {
     languageSwitchAria: "Switch language",
   },
   attendance: {
-    editAria: (name, date, hint) =>
-      `Edit ${name}'s attendance for ${date}` + (hint ? ` (planned ${hint})` : ""),
+    editAria: (name, date, hint, current) =>
+      `Edit ${name}'s attendance for ${date} (now: ${current})` +
+      (hint ? ` (planned ${hint})` : ""),
     editTitle: (name, hint) =>
       `Edit attendance (${name})` + (hint ? ` — ${hint}` : ""),
     statusLabel: "Availability (click to save)",
@@ -949,8 +953,8 @@ export const en: CoreMessages = {
     errNoMatch: "No matching days in that range",
     toastBulk: (created, skipped) =>
       skipped > 0
-        ? `Added ${created} candidate date(s) (${skipped} already existed)`
-        : `Added ${created} candidate date(s)`,
+        ? `Added ${created} candidate ${plural(created, "date")} (${skipped} already existed)`
+        : `Added ${created} candidate ${plural(created, "date")}`,
     toastTruncated: (max) => ` / capped at ${max}`,
   },
   frameBadge: {
@@ -1044,16 +1048,16 @@ export const en: CoreMessages = {
     descriptionLoading: "Reconciling logs with answers…",
     description: (days, sessions, skipped) =>
       skipped > 0
-        ? `Last ${days} days / ${sessions} reconciled day(s) (${skipped} could not be reconciled)`
-        : `Last ${days} days / ${sessions} reconciled day(s)`,
+        ? `Last ${days} days / ${sessions} reconciled ${plural(sessions, "day")} (${skipped} could not be reconciled)`
+        : `Last ${days} days / ${sessions} reconciled ${plural(sessions, "day")}`,
     selfOnlyNote:
       "Showing only your own rows (the team-wide summary is visible to leads).",
     emptyNoLog:
       "No days with logs yet. Import practice logs and the reconciliation shows up here.",
     emptyUnmatched: (n) =>
-      `${n} day(s) have pulls but no participant could be linked (zero reconciled rows). That means the reconciliation is not working, not that everybody was away — fill in "Log name" in the member list, then refetch the logs (leads can use "Refetch" on this screen).`,
+      `${n} ${plural(n, "day has", "days have")} pulls but no participant could be linked (zero reconciled rows). That means the reconciliation is not working, not that everybody was away — fill in "Log name" in the member list, then refetch the logs (leads can use "Refetch" on this screen).`,
     unmatchedNote: (n) =>
-      `${n} day(s) with no linked participants are excluded (so they do not read as "everyone absent").`,
+      `${n} ${plural(n, "day")} with no linked participants ${plural(n, "is", "are")} excluded (so they do not read as "everyone absent").`,
     emptyNoMember:
       "Could not find your member row (your Discord ID may not be registered in the member list).",
     colMember: "Member",
@@ -1064,9 +1068,9 @@ export const en: CoreMessages = {
     mismatchNote:
       "This only checks whether you appear in the logs. Joining on another account, or a night nobody recorded, shows up as a mismatch.",
     excludedNote: (n) =>
-      `${n} optional/cancelled day(s) are excluded from the totals.`,
+      `${n} optional/cancelled ${plural(n, "day is", "days are")} excluded from the totals.`,
     noAttendanceDataNote: (n) =>
-      `${n} day(s) excluded because no attendance snapshot was stored (created from Discord posts only).`,
+      `${n} ${plural(n, "day")} excluded because no attendance snapshot was stored (created from Discord posts only).`,
     kindAbsentThoughYes: "said yes but absent",
     kindPartialThoughYes: (pulls, dayPulls) =>
       `said yes but only part of the night (${pulls}/${dayPulls} pulls)`,
@@ -1077,13 +1081,13 @@ export const en: CoreMessages = {
       "Press this after filling in members' \"Log name\". Refetches up to 25 reports from the last 90 days that are not linked to anyone yet, newest first (takes 1–2 minutes).",
     refetchRunning: "Refetching…",
     refetchDone: (requested, matched) =>
-      `Refetched ${requested} report(s) and linked ${matched} attendance row(s)`,
+      `Refetched ${requested} ${plural(requested, "report")} and linked ${matched} attendance ${plural(matched, "row")}`,
     refetchRemaining: (n) => ` (${n} left — press again to continue)`,
     refetchNothing:
       "Nothing to refetch (reports refetched within the last 30 minutes are skipped)",
     refetchStalled: (n) =>
       `Could not refetch this time (FFLogs quota or time ran out; ${n} left — try again later)`,
-    refetchFailedSuffix: (n) => ` / ${n} report(s) could not be refetched (reasons under the button)`,
+    refetchFailedSuffix: (n) => ` / ${n} ${plural(n, "report")} could not be refetched (reasons under the button)`,
     refetchFailuresTitle: (n) => `Reports that could not be refetched (${n})`,
     refetchAllButton: "Refetch including linked days",
     refetchAllHint:

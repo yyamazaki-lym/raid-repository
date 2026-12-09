@@ -226,6 +226,7 @@ export function NativeMemberCommentPopover({
                   onFocus={() => setIsFocused(true)}
                   onBlur={() => setIsFocused(false)}
                   placeholder={m.comment.placeholder}
+                  aria-label={m.comment.ofUser(userName)}
                   rows={3}
                   className="mt-1 text-xs"
                   spellCheck={false}
@@ -234,7 +235,10 @@ export function NativeMemberCommentPopover({
                 />
 
                 {error && (
-                  <div className="mt-1 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive-foreground/90">
+                  <div
+                    role="alert"
+                    className="mt-1 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive-foreground/90"
+                  >
                     <AlertTriangle
                       className="mt-0.5 h-3 w-3 shrink-0 text-destructive"
                       aria-hidden

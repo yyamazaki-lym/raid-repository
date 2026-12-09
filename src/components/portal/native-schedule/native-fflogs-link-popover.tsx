@@ -13,6 +13,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  returnFocusOnKeyboardClose,
 } from "@/components/ui/popover";
 import {
   addNativeSessionLogsUrl,
@@ -46,7 +47,8 @@ import { isSubmitEnter } from "@/lib/enter-key";
  *
  * popover 構造は TODO #72 教訓踏襲:
  *   - `<Popover open={open} onOpenChange={setOpen}>` controlled
- *   - `{open && <PopoverContent finalFocus={false}>}` で close 時 DOM 残留を回避
+ *   - `{open && <PopoverContent>}` で close 時 DOM 残留を回避
+ *   - フォーカスは、キーボードで閉じたときだけ開いたボタンへ戻す (RI-1)
  *
  * 削除確認は共通 `useConfirm()` (ConfirmDialog) を使用 (総合レビュー F-4 で
  * window.confirm から移行)。
@@ -215,7 +217,8 @@ export function NativeFflogsLinkPopover({
           align="start"
           sideOffset={6}
           className="glass-popup w-80 max-w-[88vw] p-0"
-          finalFocus={false}
+          // 2026-12-09 監査 RI-1: キーボードで閉じたときだけ開いたボタンへ戻す。
+          finalFocus={returnFocusOnKeyboardClose}
         >
           <div className="flex flex-col gap-3 p-3">
             <div className="flex items-center gap-1.5 border-b border-border/50 pb-1.5">
@@ -298,6 +301,7 @@ export function NativeFflogsLinkPopover({
                   }
                 }}
                 placeholder="https://www.fflogs.com/reports/abc123..."
+                aria-label={m.fflogsLink.inputAria}
                 type="url"
                 inputMode="url"
                 spellCheck={false}

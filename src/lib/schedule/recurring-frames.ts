@@ -58,6 +58,22 @@ export function dowLabel(dow: number, locale: "ja" | "en" = "ja"): string {
 }
 
 /**
+ * 日付ラベル (`raw_date` の `2026/12/09(水)`) の曜日を表示言語に合わせる
+ * (2026-12-09 監査 RI-4)。
+ *
+ * `raw_date` は曜日を日本語 1 文字で焼き込んだ文字列で、予定の照合のキーでも
+ * あるので **保存値は変えない**。画面に出す直前にだけ通す。日本語表示では
+ * そのまま返す。以前は英語表示でも「2026/12/09(水)」のまま出ていた。
+ */
+export function localizeDateLabel(label: string, locale: "ja" | "en"): string {
+  if (locale !== "en") return label;
+  return label.replace(/[(（]([日月火水木金土])[)）]/g, (whole, d: string) => {
+    const i = DOW_LABELS_JA.indexOf(d as (typeof DOW_LABELS_JA)[number]);
+    return i >= 0 ? `(${DOW_LABELS_EN[i]})` : whole;
+  });
+}
+
+/**
  * 保存値 (CSV) → 曜日の配列。昇順・重複なし。
  *
  * 空 / 未設定 / 全部が不正なら空配列 = **定期枠なし**で、呼び出し側は

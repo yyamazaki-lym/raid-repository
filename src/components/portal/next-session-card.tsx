@@ -10,6 +10,7 @@ import {
   type MaintenanceWindow,
 } from "@/lib/maintenance-schedule";
 import { APP_UTC_OFFSET_MS } from "@/lib/app-timezone";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { useHydrationSafeNow } from "@/lib/use-hydration-safe-now";
 
 export function NextSessionCard({
@@ -66,7 +67,9 @@ export function NextSessionCard({
     );
   }
 
-  const { rawDate, startTime, endTime, date } = result.session;
+  const { startTime, endTime, date } = result.session;
+  // 英語表示では曜日を英語にする (2026-12-09 監査 RI-4)。
+  const rawDate = localizeDateLabel(result.session.rawDate, locale);
   // Compare day numbers in JST (UTC+9) so the "today / 明日 / あと N 日" label
   // is correct regardless of where the server runs (Vercel = UTC).
   const jstDayNumber = (utcMs: number) =>

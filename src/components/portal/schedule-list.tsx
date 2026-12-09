@@ -20,6 +20,7 @@ import { OptionalSessionBadge } from "@/components/portal/native-schedule/option
 import {
   dowIndexFromLabel,
   frameDeviation,
+  localizeDateLabel,
   parseRecurringDows,
   type FrameDeviation as FrameDeviationKind,
 } from "@/lib/schedule/recurring-frames";
@@ -45,6 +46,7 @@ import {
 import {
   ATT_TONE,
   ATT_TONE_FALLBACK,
+  getAttendanceLabel,
 } from "@/lib/schedule/attendance-ui";
 import { DECISION_BADGE_CLASS } from "@/lib/schedule/status-ui";
 import { useHydrationSafeNow } from "@/lib/use-hydration-safe-now";
@@ -992,6 +994,12 @@ function SessionRow({
 }) {
   const m = useMessages();
   const locale = useLocale();
+  // 画面に出す日付 (`2026/12/09(水)`)。英語表示では曜日を英語にする
+  // (2026-12-09 監査 RI-4)。照合のキーは session.rawDate のまま使う。
+  const dayLabel = localizeDateLabel(
+    session.rawDate.split(" ")[0] ?? session.rawDate,
+    locale,
+  );
   const decided = session.status === "DECISION";
   // Ref so the (separately-rendered) memo dot can open the popover.
   const popoverRef = useRef<SessionMemoPopoverHandle>(null);
@@ -1056,7 +1064,7 @@ function SessionRow({
             // 下の NativeFflogsLinkPopover が受け持つ)。
             mode={mode}
             rawDate={session.rawDate}
-            displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+            displayDate={dayLabel}
             memos={memos}
             onRefresh={onRefreshMemos}
             sessionLogs={sessionLogs}
@@ -1068,7 +1076,7 @@ function SessionRow({
             }}
           >
             <DateLabel
-              text={session.rawDate.split(" ")[0]!}
+              text={dayLabel}
               holiday={holiday}
               decided={decided}
               holidayName={holidayName}
@@ -1116,7 +1124,7 @@ function SessionRow({
               overrideEnd={nativeTimeMeta.overrideEnd}
               defaultStartTime={nativeTimeMeta.defaultStartTime}
               defaultEndTime={nativeTimeMeta.defaultEndTime}
-              displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+              displayDate={dayLabel}
               note={nativeNote}
               isOptional={isOptional}
             />
@@ -1159,7 +1167,7 @@ function SessionRow({
             videoLinks={videoLinks}
             sessionLogs={sessionLogs}
             isPast={isPast}
-            displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+            displayDate={dayLabel}
             reserve={{ video: slots.video, logs: slots.logs }}
           />
           {/* 2.9 (2026-06-10) TODO #73 follow-up: native スケジュール版の
@@ -1175,7 +1183,7 @@ function SessionRow({
             nativeSessionId && (
               <NativeFflogsLinkPopover
                 sessionId={nativeSessionId}
-                displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+                displayDate={dayLabel}
                 sessionLogs={sessionLogs}
               />
             )}
@@ -1188,7 +1196,7 @@ function SessionRow({
           {isPast && isAdmin && (
             <PastSessionRemoveButton
               rawDate={session.rawDate}
-              displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+              displayDate={dayLabel}
               mode={mode}
               sessionDetails={{
                 parsedDate: session.date.toISOString(),
@@ -1213,12 +1221,12 @@ function SessionRow({
               <SessionStatusToggle
                 sessionId={nativeSessionId}
                 currentStatus={session.status}
-                displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+                displayDate={dayLabel}
               />
               {session.status === "DECISION" && !isPast && (
                 <SessionDiscordNotifyButton
                   sessionId={nativeSessionId}
-                  displayDate={session.rawDate.split(" ")[0] ?? session.rawDate}
+                  displayDate={dayLabel}
                 />
               )}
             </span>
@@ -1251,7 +1259,7 @@ function SessionRow({
                   : session.rowIndex - 1
                 : null;
             const dateLabel =
-              session.rawDate.split(" ")[0] ?? session.rawDate;
+              dayLabel;
             const safeScheduleUrl = scheduleUrl ?? null;
             const openTarget = () => {
               if (!safeScheduleUrl) return;
@@ -1317,8 +1325,9 @@ function SessionRow({
       {users.map((u) => {
         const att = session.attendances[u.userId] ?? "－";
         const editUrl = buildEditUrl(scheduleUrl, u.userId);
-        const dateLabel = session.rawDate.split(" ")[0] ?? session.rawDate;
+        const dateLabel = dayLabel;
         const tone = ATT_TONE[att] ?? ATT_TONE_FALLBACK;
+        const attMeaning = getAttendanceLabel(att, locale);
         // 2026-09-06 (W-13): 遅刻 / 早退の予定時刻 (native のみ)。記号の
         // 横に `21:30〜` を 9px で添える。無い人のセルは従来どおり。
         const times = session.attendanceTimes?.[u.userId] ?? null;
@@ -1365,13 +1374,20 @@ function SessionRow({
               (timesHint ? "max-w-[7rem] " : "max-w-[5rem] ") +
               tone
             }
-            aria-label={`${u.name}: ${att}` + (timesTitle ? ` (${timesTitle})` : "")}
             title={timesTitle ?? undefined}
           >
             {att}
             {timesHint && (
               <span className="ml-1 font-mono text-[11px] leading-none opacity-80 tabular-nums">
                 {timesHint}
+              </span>
+            )}
+            {/* 2026-12-09 監査 RI-10: 記号の意味 (と予定時刻の説明) を読み上げに
+                添える。以前は役割の無い span の aria-label に入れていて、読み上げが
+                拾うとは限らなかった。誰の回答かは列の見出し (scope="col") が伝える。 */}
+            {(attMeaning || timesTitle) && (
+              <span className="sr-only">
+                {[attMeaning, timesTitle].filter(Boolean).join(" / ")}
               </span>
             )}
           </span>

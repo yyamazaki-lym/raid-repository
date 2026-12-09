@@ -159,8 +159,10 @@ export default async function RootLayout({
               {children}
             </div>
           </TooltipProvider>
+          {/* 閉じるボタンの名前を表示言語で出すので、LocaleProvider の中に置く
+              (2026-12-09 監査 RI-9。provider は DOM を作らないので並びは同じ)。 */}
+          <DynamicToaster richColors position="top-center" theme="dark" />
         </LocaleProvider>
-        <DynamicToaster richColors position="top-center" theme="dark" />
         {/* 2026-10-01 監査 U-6: 英語表示のとき、トーストに出る Server Action の
             日本語の失敗理由を訳す。 */}
         <ServerTextLocalizer locale={locale} />

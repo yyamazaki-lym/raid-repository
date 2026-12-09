@@ -22,6 +22,7 @@ import {
   createNativeScheduleSessionsBulkAction,
 } from "@/lib/server/native-schedule-actions";
 import {
+  dowLabel,
   expandRecurringDates,
   parseRecurringDows,
   RECURRING_MAX_DATES,
@@ -31,7 +32,7 @@ import {
   FALLBACK_DEFAULT_START_TIME,
 } from "@/lib/schedule/native-defaults";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import { APP_UTC_OFFSET_MS } from "@/lib/app-timezone";
 
 /**
@@ -110,6 +111,7 @@ export function CandidateDateDialog({
 
   const sr = useServerText();
   const m = useMessages();
+  const locale = useLocale();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState("");
@@ -374,13 +376,15 @@ export function CandidateDateDialog({
                         }
                         aria-pressed={on}
                         className={
-                          "h-8 w-8 rounded-md border font-mono text-[12px] transition-colors " +
+                          "h-8 min-w-8 rounded-md border px-1 font-mono text-[12px] transition-colors " +
                           (on
                             ? "border-[var(--neon-cyan)]/60 bg-[var(--neon-cyan)]/12 text-[var(--neon-cyan)]"
                             : "border-border/50 text-muted-foreground hover:text-foreground")
                         }
                       >
-                        {label}
+                        {/* 英語表示では Sun / Mon … (2026-12-09 監査 RI-4)。
+                            保存する曜日は index なので表示だけ変える。 */}
+                        {dowLabel(i, locale)}
                       </button>
                     );
                   })}
@@ -446,7 +450,10 @@ export function CandidateDateDialog({
           )}
 
           {error && (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground/90">
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground/90"
+            >
               <AlertTriangle
                 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive"
                 aria-hidden

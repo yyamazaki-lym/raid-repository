@@ -1,3 +1,4 @@
+import { plural } from "../plural";
 import type { DeepWiden } from "../widen";
 
 /**
@@ -615,7 +616,11 @@ export const ja = {
     emptyDescription: "右上の「コンテンツ追加」ボタンから登録できます。",
     statusUpdateFailed: (reason: string) => `ステータス更新失敗: ${reason}`,
     deleteConfirmTitle: (name: string) => `「${name}」を削除しますか？`,
-    deleteConfirmDescription: "ロット管理・軽減表・攻略情報もすべて削除されます。",
+    // 2026-12-09 監査 RG-7: 実際に一緒に消えるもの (schema の ON DELETE CASCADE) を
+    // 並べる。以前は「ロット管理・軽減表・攻略情報」だけで、動画やミス注釈も消える
+    // ことが伝わらなかった。練習ログの pull は消えずに「未分類」へ戻る (SET NULL)。
+    deleteConfirmDescription:
+      "このコンテンツの動画・攻略情報・画像・マクロ・マーカー・BiS・軽減表の設定・ロット管理 (消化チェックを含む)・練習ログのミス注釈と手動の記録・コンテンツごとのジョブ設定もすべて削除され、元に戻せません。FFLogs から取り込んだ pull は消えず、未分類に戻ります。",
     deleteFailed: (reason: string) => `削除失敗: ${reason}`,
     deleted: (name: string) => `「${name}」を削除しました`,
     dragHint: "· ドラッグで並び替え",
@@ -639,8 +644,6 @@ export const ja = {
 } as const;
 
 type LogsMessages = DeepWiden<typeof ja>;
-
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 export const en: LogsMessages = {
   logs: {
@@ -718,7 +721,7 @@ export const en: LogsMessages = {
     chaptersIntro: "Before the first pull",
     chaptersNone:
       "Cannot make chapters (too few pulls appear in the video, or the offset is off)",
-    chaptersCopied: (n: number): string => `Copied ${n} chapters`,
+    chaptersCopied: (n: number): string => `Copied ${n} ${plural(n, "chapter")}`,
     chaptersCopyFailed: "Could not copy (the browser did not allow clipboard access)",
     addVideo: "Add video",
     addVideoTitle:
@@ -745,10 +748,10 @@ export const en: LogsMessages = {
     mitDraftLoading: "Fetching from FFLogs…",
     mitDraftEmpty:
       "No big hits found (a pull with only damage-over-time, or a report imported through a fallback route)",
-    mitDraftCount: (n) => `${n} row(s)`,
+    mitDraftCount: (n) => `${n} ${plural(n, "row")}`,
     mitDraftTruncated: "cut off at the limit (the big hits come first)",
     mitDraftCopy: "Copy for pasting",
-    mitDraftCopied: (n) => `Copied ${n} row(s) — paste straight into Sheets`,
+    mitDraftCopied: (n) => `Copied ${n} ${plural(n, "row")} — paste straight into Sheets`,
     mitDraftColTime: "Time",
     mitDraftColAbility: "Ability",
     mitDraftColTargets: "Targets",
@@ -790,14 +793,14 @@ export const en: LogsMessages = {
       other: "Other",
     },
     pullNoteTrendTitle: "Mistake notes",
-    pullNoteTrendSubtitle: (n) => `${n} team note(s)`,
+    pullNoteTrendSubtitle: (n) => `${n} team ${plural(n, "note")}`,
     pullNoteTrendEmpty:
       "No notes yet. Click a pull number to open it and add notes there.",
     pullNoteTrendTruncated: "latest 400",
     pullNoteDigestCopy: "Copy recap",
     pullNoteDigestCopied: "Recap copied (paste it into Discord)",
     pullNoteDigestHeader: (name) => `${name} recap`,
-    pullNoteDigestSelf: (n) => `(${n} personal note(s) not included)`,
+    pullNoteDigestSelf: (n) => `(${n} personal ${plural(n, "note")} not included)`,
     pullNoteDigestEmpty: "- No team notes",
     pullNoteHoverLine: (date, time, overall, note) =>
       (date && time
@@ -871,26 +874,26 @@ export const en: LogsMessages = {
   logsSync: {
     button: "Sync logs",
     buttonBusy: "Syncing...",
-    toastDone: (reports, pulls) => `Synced — ${reports} reports / ${pulls} pulls`,
+    toastDone: (reports, pulls) => `Synced — ${reports} ${plural(reports, "report")} / ${pulls} ${plural(pulls, "pull")}`,
     reattributed: (n) => ` / reclassified ${n}`,
     videosBridged: (n) => ` / linked to videos ${n}`,
     failedSuffix: (n) => ` (${n} failed — reasons below)`,
     detailsMissingSuffix: (n) =>
-      ` / details missing for ${n} pulls (retried on the next sync)`,
+      ` / details missing for ${n} ${plural(n, "pull")} (retried on the next sync)`,
     detailsArchivedSuffix: (n) =>
-      ` / no details for ${n} pulls archived by FFLogs (old reports, not retried)`,
+      ` / no details for ${n} ${plural(n, "pull")} archived by FFLogs (old reports, not retried)`,
     truncatedSuffix: " (partial)",
     routeSuffix: (v2, fallback) =>
       ` / routes: v2 ${v2}, fallback ${fallback} (fallback route has no phase / death data)`,
     remainingSuffix: (n) =>
-      ` — ${n} report(s) left for next time; press "Sync logs" again to continue`,
-    discovered: (n) => `Auto-discovery: added ${n} new report(s) as candidates`,
+      ` — ${n} ${plural(n, "report")} left for next time; press "Sync logs" again to continue`,
+    discovered: (n) => `Auto-discovery: added ${n} new ${plural(n, "report")} as candidates`,
     discoveryNote: (reason) => `Auto-discovery: ${reason}`,
-    attendanceMatched: (rows) => `Attendance: linked ${rows} row(s) to members`,
+    attendanceMatched: (rows) => `Attendance: linked ${rows} ${plural(rows, "row")} to members`,
     attendanceUnresolved: (rows, names) =>
-      `Attendance: linked ${rows} row(s) / unmapped names: ${names} — add them as "Log name" in the member list`,
+      `Attendance: linked ${rows} ${plural(rows, "row")} / unmapped names: ${names} — add them as "Log name" in the member list`,
     attendanceNoNames: (reports) =>
-      `Attendance: could not read participant names in ${reports} report(s) (the FFLogs response may have changed; "Log name" will not fix this)`,
+      `Attendance: could not read participant names in ${reports} ${plural(reports, "report")} (the FFLogs response may have changed; "Log name" will not fix this)`,
     failuresTitle: (n) => `Reports that failed in this sync (${n})`,
     deleteConfirmTitle: (code) => `Remove report ${code} from practice logs?`,
     deleteConfirmDescription:
@@ -935,7 +938,7 @@ export const en: LogsMessages = {
     diagZoneCategory: (cat) => `Content implied by the zone: ${cat}`,
     diagNone: "(none)",
     diagFights: (total, here, other, none) =>
-      `${total} pulls — this content ${here} / other content ${other} / unassigned ${none}`,
+      `${total} ${plural(total, "pull")} — this content ${here} / other content ${other} / unassigned ${none}`,
     diagName: (name, count, resolved) => `${name} × ${count} → classifier: ${resolved}`,
     diagProgress: (kills, noPct, noPhase) =>
       `Progress: clears ${kills} / HP% missing ${noPct} / phase missing ${noPhase}`,
@@ -947,12 +950,14 @@ export const en: LogsMessages = {
     recategorizeBusy: "Re-classifying...",
     recategorized: (moved, unchanged) =>
       moved > 0
-        ? `Moved ${moved} pulls to the right content (${unchanged} unchanged)`
+        ? `Moved ${moved} ${plural(moved, "pull")} to the right content (${unchanged} unchanged)`
         : `No pulls needed moving (${unchanged} checked)`,
-    assign: (n) => `Assign the remaining ${n} pulls to this content`,
+    assign: (n) => `Assign the remaining ${n} ${plural(n, "pull")} to this content`,
     assignBusy: "Assigning...",
-    assigned: (reports, fights) => `Assigned ${reports} report(s) / ${fights} pulls to this content`,
-    toastDone: (reports, pulls) => `Imported — ${reports} reports / ${pulls} pulls`,
+    assigned: (reports, fights) =>
+      `Assigned ${reports} ${plural(reports, "report")} / ${fights} ${plural(fights, "pull")} to this content`,
+    toastDone: (reports, pulls) =>
+      `Imported — ${reports} ${plural(reports, "report")} / ${pulls} ${plural(pulls, "pull")}`,
   },
   logsDifficulty: {
     button: "Import settings",
@@ -1007,14 +1012,14 @@ export const en: LogsMessages = {
   },
   trend: {
     title: "Progress trend",
-    sessions: (n) => `${n} sessions`,
-    cumulative: (n) => `${n} pulls total`,
+    sessions: (n) => `${n} ${plural(n, "session")}`,
+    cumulative: (n) => `${n} ${plural(n, "pull")} total`,
     truncated: "shown pulls only",
     chartAria: (sessions, best) =>
-      `Progress over ${sessions} sessions (best ${best}%)`,
+      `Progress over ${sessions} ${plural(sessions, "session")} (best ${best}%)`,
     bestProgress: (pct) => `Best ${pct}%`,
     pace: (sessions, pulls) =>
-      `At this rate: ~${sessions} more sessions / ${pulls} pulls`,
+      `At this rate: ~${sessions} more ${plural(sessions, "session")} / ${pulls} ${plural(pulls, "pull")}`,
     paceTitle:
       "Extrapolated from the last 5 sessions. Progress is not linear (runs usually stall on the final phase), so treat it as a rough guide only.",
     noPace: "No pace estimate",
@@ -1166,7 +1171,7 @@ export const en: LogsMessages = {
     statusUpdateFailed: (reason) => `Status update failed: ${reason}`,
     deleteConfirmTitle: (name) => `Delete “${name}”?`,
     deleteConfirmDescription:
-      "Its loot, mitigation and strategy data will be deleted as well.",
+      "Its videos, strategy links, images, macros, waymarks, BiS links, mitigation sheet settings, loot data (including weekly checks), pull notes, manual practice records and per-content job settings will all be deleted and cannot be restored. Pulls imported from FFLogs are kept and become uncategorized.",
     deleteFailed: (reason) => `Delete failed: ${reason}`,
     deleted: (name) => `Deleted “${name}”`,
     dragHint: "· drag the handle to reorder",

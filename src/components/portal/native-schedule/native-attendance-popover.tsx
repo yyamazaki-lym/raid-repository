@@ -8,6 +8,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  returnFocusOnKeyboardClose,
 } from "@/components/ui/popover";
 import { upsertNativeScheduleAttendanceAction } from "@/lib/server/native-schedule-actions";
 import type {
@@ -19,8 +20,9 @@ import {
   normalizeAttendanceTime,
   symbolAllowsTimes,
 } from "@/lib/schedule/attendance-times";
+import { getAttendanceLabel } from "@/lib/schedule/attendance-ui";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 
 /**
  * TODO #2 phase 2-B: native スケジュールの本人専用出欠入力 popover。
@@ -38,8 +40,9 @@ import { useMessages } from "@/lib/i18n/client";
  * - `{open && <PopoverContent ...>}` で React level controlled unmount (rapid 連続
  *   close 時の React 19 production batch race で `data-open` 属性が外れない問題を
  *   構造的に排除)
- * - `<PopoverContent finalFocus={false}>` で close 時の focus restore を無効化、
- *   `:focus-visible` outline ring が trigger に出るのを抑止
+ * - `<PopoverContent finalFocus={returnFocusOnKeyboardClose}>`: マウス・タッチで
+ *   閉じたときは focus restore をしない (`:focus-visible` outline ring が trigger に
+ *   出るのを抑止)。キーボードで閉じたときだけ trigger へ戻す (2026-12-09 RI-1)
  *
  * 凡例マスター (`attendanceOptions.choices`) に `×` / `－` が含まれる前提で全 choices
  * を radio 表示。`×` 選択は不参加意思の明示、空文字列選択 (= 「未回答に戻す」) は
@@ -83,6 +86,7 @@ export function NativeAttendancePopover({
 }: Props) {
   const sr = useServerText();
   const m = useMessages();
+  const locale = useLocale();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   // PR3-C: click 即保存に変わり、draft state は busy 中の視覚 hint のみで活用。
@@ -98,6 +102,11 @@ export function NativeAttendancePopover({
     pendingSymbol ?? (currentSymbol === "－" ? SYMBOL_UNANSWERED : currentSymbol);
   const timesAllowed = symbolAllowsTimes(effectiveSymbol);
   const timesHint = formatAttendanceTimesHint(currentTimes);
+  /** 記号に、分かっていれば意味を添える (「○ 参加可」)。自由に足した記号は記号だけ。 */
+  const describeSymbol = (symbol: string): string => {
+    const meaning = getAttendanceLabel(symbol, locale);
+    return meaning ? `${symbol} ${meaning}` : symbol;
+  };
 
   // open=false 化時に error / pending 表示をリセット (controlled unmount で
   // popover の内部 state は破棄されるが、念のため明示クリア)。
@@ -193,7 +202,12 @@ export function NativeAttendancePopover({
           "inline-flex h-5 min-w-[1.75rem] items-center justify-center rounded-sm border px-1 text-[12px] leading-none transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--neon-cyan)]/60 active:scale-95 " +
           triggerClass
         }
-        aria-label={m.attendance.editAria(userName, displayDate, timesHint)}
+        aria-label={m.attendance.editAria(
+          userName,
+          displayDate,
+          timesHint,
+          describeSymbol(currentSymbol),
+        )}
         title={m.attendance.editTitle(userName, timesHint)}
       >
         {currentSymbol}
@@ -212,11 +226,12 @@ export function NativeAttendancePopover({
           align="center"
           sideOffset={6}
           className="glass-popup w-72 max-w-[80vw] p-0"
-          // TODO #72 案 K3: close 時の focus restore を無効化。controlled mode では
-          // Base UI 内部の openReason が triggerHover と認識されず focus management
-          // が常時 enable になり、close 時に trigger へ programmatic focus が戻って
-          // `:focus-visible` outline ring が visible になる問題の対策。
-          finalFocus={false}
+          // TODO #72 案 K3 → 2026-12-09 監査 RI-1: マウス・タッチで閉じたときは
+          // trigger へフォーカスを戻さない (戻すと `:focus-visible` の枠線が残る)。
+          // キーボードで閉じたとき (Esc・Enter で選んだ保存) だけ戻す。以前は常に
+          // 戻さなかったので、キーボードの利用者は閉じるたびにフォーカスが
+          // ページの先頭へ飛び、表の中の自分のセルを見失っていた。
+          finalFocus={returnFocusOnKeyboardClose}
         >
           <div className="flex flex-col gap-3 p-3">
             <div className="flex items-center gap-1.5 border-b border-border/50 pb-1.5">
@@ -244,6 +259,7 @@ export function NativeAttendancePopover({
                     key={sym || "__empty"}
                     value={sym}
                     label={sym}
+                    name={describeSymbol(sym)}
                     selected={
                       pendingSymbol !== null
                         ? pendingSymbol === sym
@@ -331,7 +347,10 @@ export function NativeAttendancePopover({
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive-foreground/90">
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive-foreground/90"
+              >
                 <AlertTriangle
                   className="mt-0.5 h-3 w-3 shrink-0 text-destructive"
                   aria-hidden
@@ -353,22 +372,31 @@ export function NativeAttendancePopover({
 function SymbolRadio({
   value,
   label,
+  name,
   selected,
   disabled = false,
   onSelect,
 }: {
   value: string;
   label: string;
+  /**
+   * 読み上げと title に出す名前 (2026-12-09 監査 RI-10)。記号だけだと「まる」
+   * 「かける」としか読まれないので、意味の分かっている記号は「○ 参加可」の形で渡す。
+   */
+  name?: string;
   selected: boolean;
   disabled?: boolean;
   onSelect: () => void;
 }) {
+  const named = name !== undefined && name !== label;
   return (
     <button
       type="button"
       onClick={onSelect}
       disabled={disabled}
       aria-pressed={selected}
+      aria-label={named ? name : undefined}
+      title={named ? name : undefined}
       className={
         "inline-flex max-w-[7rem] min-w-[2.4rem] items-center justify-center truncate rounded-sm border px-2 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap leading-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed " +
         (selected

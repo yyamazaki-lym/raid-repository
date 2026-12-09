@@ -64,7 +64,13 @@ export function isPermanentSyncFailure(reason: string | null): boolean {
   );
 }
 
-/** 保存済みの英文エラーも表示前に日本語へ寄せる (既存行の後方互換)。 */
+/**
+ * 保存済みの英文エラーも表示前に日本語へ寄せる (既存行の後方互換)。
+ *
+ * ⚠ 返すのは日本語。画面に出すときは `sr(...)` (`useServerText`) を通して
+ * 表示言語に訳す (2026-12-09 監査 RI-3。訳は `server-text-en.ts`。上の定数の
+ * 文言を変えたら、そちらのキーも同じ文字列に直す)。
+ */
 export function humanizeFflogsSyncReason(
   reason: string | null,
 ): string | null {

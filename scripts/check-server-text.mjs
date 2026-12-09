@@ -137,6 +137,23 @@ try {
     fake.error("ADMIN ロールが必要です");
     check("戻したあとは訳さない", calls[4][1], "ADMIN ロールが必要です");
     check("dismiss などは触らない", st.LOCALIZED_TOAST_METHODS.includes("dismiss"), false);
+
+    // 2026-12-09 監査 RI-9: 種類ごとの既定の表示時間。
+    const timed = [];
+    const fake2 = {
+      error: (msg, data) => timed.push(["error", msg, data]),
+      success: (msg, data) => timed.push(["success", msg, data]),
+    };
+    const restore3 = st.patchToastMethods(fake2, (s) => s, { error: 8000 });
+    fake2.error("x");
+    fake2.error("x", { description: "d" });
+    fake2.error("x", { duration: 2000 });
+    fake2.success("ok");
+    restore3();
+    check("エラーは既定を長くする", timed[0], ["error", "x", { duration: 8000 }]);
+    check("ほかの指定は残す", timed[1], ["error", "x", { description: "d", duration: 8000 }]);
+    check("呼び出し側の指定を優先する", timed[2], ["error", "x", { duration: 2000 }]);
+    check("指定の無い種類は触らない", timed[3], ["success", "ok", undefined]);
   }
 
   console.log("2. 辞書の網羅");
@@ -186,9 +203,24 @@ try {
     const layout = readFileSync("src/app/layout.tsx", "utf8");
     check("root layout に ServerTextLocalizer", /<ServerTextLocalizer locale=\{locale\} \/>/.test(layout), true);
     const loc = readFileSync("src/components/server-text-localizer.tsx", "utf8");
-    check("英語表示のときだけ動く", /if \(locale !== "en"\) return;/.test(loc), true);
+    // 2026-12-09 (RI-9): 表示時間の既定は表示言語に関係なく掛けるので、差し替え
+    // 自体は日本語表示でも置く。辞書を読んで訳すのは英語表示のときだけ。
+    check(
+      "辞書を読むのは英語表示のときだけ",
+      /if \(locale !== "en"\) return cleanup;\s*void loadServerTextEn\(\)/.test(loc),
+      true,
+    );
     check("辞書は遅延読み込み", /loadServerTextEn\(\)/.test(loc), true);
-    check("言語を切り替えたら元に戻す", /restore\?\.\(\);/.test(loc), true);
+    check(
+      "言語を切り替えたら元に戻す",
+      /const cleanup = \(\) => \{\s*cancelled = true;\s*restore\(\);\s*\};/.test(loc.replace(/\r\n/g, "\n")),
+      true,
+    );
+    check(
+      "辞書が届いたら、先の差し替えを外してから掛け直す (二重には掛からない)",
+      /restore\(\);\s*restore = patchToastMethods\(/.test(loc.replace(/\r\n/g, "\n")),
+      true,
+    );
     const hook = readFileSync("src/lib/i18n/use-server-text.ts", "utf8");
     check("辞書は dynamic import (日本語表示には配らない)", /import\("\.\/server-text-en"\)/.test(hook), true);
     const staticImports = walk("src").filter((f) => {
