@@ -380,6 +380,8 @@ export function Legend({
                     <textarea
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
+                      // サーバーの上限 (schedule-top-text-actions.ts) と同じ。
+                      maxLength={8000}
                       rows={Math.min(
                         Math.max(draft.split("\n").length, 4),
                         14,
@@ -409,17 +411,29 @@ export function Legend({
                           // 編集モードを抜けて表示を「編集後」タブに切替。
                           // refresh で prop が追いついたら useEffect が
                           // optimistic を破棄して prop に従う。
-                          const text = draft;
-                          setOptimisticOverride(text);
-                          setView("edited");
+                          //
+                          // 2026-12-09 監査 RE-5: 楽観値は「サーバーが保存
+                          // する形」にする (前後の空白を落とし、空なら削除 =
+                          // null)。打ったままの文字列を楽観値にすると、
+                          // 保存値と一致する日が来ず、楽観値が残り続けた
+                          // (空で保存すると、空の「編集後」が出たままになる)。
+                          const typed = draft;
+                          const text = typed.trim();
+                          const next = text === "" ? null : text;
+                          setOptimisticOverride(next);
+                          setView(next !== null ? "edited" : "scraped");
                           setEditing(false);
                           setDraft("");
                           setSaving(true);
                           const r = await setScheduleTopTextOverride(text);
                           setSaving(false);
                           if (!r.ok) {
-                            // 失敗 → optimistic を破棄して prop 表示に戻す
+                            // 失敗 → optimistic を破棄して prop 表示に戻し、
+                            // 打った内容は編集欄へ戻す (以前は消えていて、
+                            // 長い文面を打ち直すしかなかった)。
                             setOptimisticOverride(undefined);
+                            setDraft(typed);
+                            setEditing(true);
                             toast.error(m.legend.saveFailed(r.reason));
                             return;
                           }

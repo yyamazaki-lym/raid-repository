@@ -124,6 +124,16 @@ function buildInitialTabSettings(
   return out;
 }
 
+/**
+ * 保存の結果。新規作成で「行は出来たが、残りの設定の保存に失敗した」ときは
+ * `ok: true` のまま理由を持たせる (行はもうあるので、同じ内容で保存し直すと
+ * URL 識別子の重複になる。失敗は別の文言で知らせて編集へ誘導する)。
+ * `settingsFailedReason` は表示の言語へ訳したあとの文言。
+ */
+type SaveResult =
+  | { ok: true; settingsFailedReason?: string }
+  | { ok: false; reason: string };
+
 type Props = {
   /** Existing category for edit mode; omit for create. */
   category?: Category;
@@ -209,16 +219,27 @@ export function CategoryFormDialog({
 
   // 2026-06-15: Discord 取り込み除外 URL の管理 (編集時のみ)。<details> を開いた
   // ときに lazy fetch する。null = 未取得。
-  const [blocklist, setBlocklist] = useState<
-    CategoryDiscordBlocklistRow[] | null
-  >(null);
+  //
+  // 2026-12-09 監査 RE-2: 一覧は「どのコンテンツのものか」と一緒に持つ。この
+  // ダイアログは 1 つを使い回すので、一覧だけを持つと、A で開いた一覧が B の
+  // 編集にも出て、B の画面から A の除外を解除できた。違うコンテンツの一覧
+  // (遅れて返った応答を含む) は未取得として扱う。
+  const [blocklistState, setBlocklistState] = useState<{
+    categoryId: string;
+    items: CategoryDiscordBlocklistRow[];
+  } | null>(null);
+  const blocklist =
+    blocklistState && blocklistState.categoryId === category?.id
+      ? blocklistState.items
+      : null;
   const [blocklistLoading, setBlocklistLoading] = useState(false);
   const loadBlocklist = async () => {
     if (!category) return;
+    const categoryId = category.id;
     setBlocklistLoading(true);
-    const r = await fetchDiscordLinkBlocklist(category.id);
+    const r = await fetchDiscordLinkBlocklist(categoryId);
     setBlocklistLoading(false);
-    if (r.ok) setBlocklist(r.items);
+    if (r.ok) setBlocklistState({ categoryId, items: r.items });
     else toast.error(m.categoryForm.blocklistFetchFailed(r.reason));
   };
   // 2026-12-08 監査 RC-11: 解除の処理中は押せなくする (2 度押しで同じ行に
@@ -234,7 +255,9 @@ export function CategoryFormDialog({
       toast.error(m.categoryForm.unblockFailed(r.reason));
       return;
     }
-    setBlocklist((prev) => (prev ? prev.filter((x) => x.id !== id) : prev));
+    setBlocklistState((prev) =>
+      prev ? { ...prev, items: prev.items.filter((x) => x.id !== id) } : prev,
+    );
     toast.success(m.categoryForm.unblocked);
   };
 
@@ -584,44 +607,31 @@ export function CategoryFormDialog({
       tab_config: tabConfigPatch,
     };
 
-    const result = isEdit
+    // 新規作成は「最小の列で行を作る → 残りの設定を同じ patch で入れる」の
+    // 2 段。
+    //
+    // 2026-12-09 監査 RE-6: 以前は 2 段目に入れる列を 1 つずつ書き写していて、
+    // Discord のチャンネル ID・取り込みの ON/OFF・難易度・進行モデル・既定の
+    // タブ・タブの設定が抜けていた (入力したのに保存されず、成功の表示だけ
+    // 出た)。編集と同じ patch を渡して、列を足したときの写し忘れを無くす。
+    // 2 段目の結果も見る (行は出来ているので、失敗は別の文言で知らせる)。
+    const result: SaveResult = isEdit
       ? await updateCategory(category!.id, patch)
       : await createCategory({
           slug: trimmedSlug,
           name: trimmedName,
           status,
-        }).then(async (r) => {
-          // After create, set the URLs (and first_clear_at if specified) in
-          // a follow-up update so the existing create helper stays focused
-          // on the minimal required columns.
+        }).then(async (r): Promise<SaveResult> => {
           if (!r.ok) return r;
-          const followUp: Parameters<typeof updateCategory>[1] = {};
-          if (trimmedMitigation) followUp.mitigation_sheet_url = trimmedMitigation;
-          if (trimmedLoot) followUp.loot_sheet_url = trimmedLoot;
-          if (firstClearIso) followUp.first_clear_at = firstClearIso;
-          if (trimmedBackgroundImage)
-            followUp.background_image_url = trimmedBackgroundImage;
-          if (bgPosPatch.x !== null) followUp.background_pos_x = bgPosPatch.x;
-          if (bgPosPatch.y !== null) followUp.background_pos_y = bgPosPatch.y;
-          if (selectedRoleIds.length > 0)
-            followUp.required_role_ids = selectedRoleIds;
-          if (trimmedDescription) followUp.description = trimmedDescription;
-          if (manualSeconds > 0)
-            followUp.manual_time_to_clear_seconds = manualSeconds;
-          if (parsedKeywords.length > 0)
-            followUp.fflogs_match_keywords = parsedKeywords;
-          if (parsedVideoFilter.length > 0)
-            followUp.discord_video_filter_keywords = parsedVideoFilter;
-          if (parsedStrategyFilter.length > 0)
-            followUp.discord_strategy_filter_keywords = parsedStrategyFilter;
-          if (parsedPlaylists.ids.length > 0)
-            followUp.youtube_playlist_ids = parsedPlaylists.ids;
-          if (Object.keys(followUp).length > 0) {
-            await updateCategory(r.category.id, followUp);
-          }
-          return { ok: true } as const;
+          const settings = await updateCategory(r.category.id, patch);
+          return settings.ok
+            ? { ok: true }
+            : { ok: true, settingsFailedReason: sr(settings.reason) };
         });
     setBusy(false);
+    const settingsFailedReason = result.ok
+      ? (result.settingsFailedReason ?? null)
+      : null;
 
     if (!result.ok) {
       setError(
@@ -632,9 +642,15 @@ export function CategoryFormDialog({
       return;
     }
 
-    toast.success(
-      isEdit ? m.crud.updated : m.categoryForm.created(trimmedName),
-    );
+    if (settingsFailedReason !== null) {
+      toast.error(
+        m.categoryForm.createdSettingsFailed(trimmedName, settingsFailedReason),
+      );
+    } else {
+      toast.success(
+        isEdit ? m.crud.updated : m.categoryForm.created(trimmedName),
+      );
+    }
     setOpen(false);
     // 2.1 (2026-04-29) hot-fix: realtime ハンドラだけだと server-rendered
     // RSC が再実行されないため、ロール制限の追加/解除が UI に即時反映

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Bell, Save, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,33 @@ import {
 
 const DISCORD_ID_RE = /^\d{17,20}$/;
 
+/** 「まだ保存値を写していない」の印 (保存値の null = 未設定 と区別する)。 */
+const NOT_SYNCED = Symbol("not-synced");
+
+/**
+ * 保存値 1 つぶんの入力の下書き。保存値が変わったとき (初回の読み込み・保存
+ * の反映・読み直し) にだけ、その欄の下書きを保存値へ戻す。ほかの欄の保存値が
+ * 変わっても、この欄の下書きには触らない。
+ *
+ * effect ではなく描画中に比べて戻す (React の「props が変わったら state を
+ * 調整する」形)。effect だと保存値と下書きが 1 回ずれて描かれる。
+ */
+function useSavedDraft(
+  saved: string | null,
+  loaded: boolean,
+): [string, (next: string) => void] {
+  const [draft, setDraft] = useState("");
+  const [syncedFrom, setSyncedFrom] = useState<
+    string | null | typeof NOT_SYNCED
+  >(NOT_SYNCED);
+  const target = loaded ? saved : NOT_SYNCED;
+  if (target !== syncedFrom) {
+    setSyncedFrom(target);
+    if (target !== NOT_SYNCED) setDraft(target ?? "");
+  }
+  return [draft, setDraft];
+}
+
 export function NativeDiscordNotifySection({
   canEdit,
   loaded,
@@ -63,17 +90,13 @@ export function NativeDiscordNotifySection({
   const router = useRouter();
   const m = useMessages();
   const [pending, startTransition] = useTransition();
-  const [channelDraft, setChannelDraft] = useState("");
-  const [roleDraft, setRoleDraft] = useState("");
-  const [templateDraft, setTemplateDraft] = useState("");
-
-  useEffect(() => {
-    if (loaded) {
-      setChannelDraft(channelId ?? "");
-      setRoleDraft(roleId ?? "");
-      setTemplateDraft(template ?? "");
-    }
-  }, [channelId, roleId, template, loaded]);
+  // 2026-12-09 監査 RE-3: 下書きは欄ごとに、その欄の保存値が変わったときだけ
+  // 戻す。以前は 1 つの effect が 3 つまとめて戻していたので、テンプレートを
+  // 書きかけのままチャンネル ID を保存すると、テンプレートの下書きが保存値へ
+  // 巻き戻って消えた。
+  const [channelDraft, setChannelDraft] = useSavedDraft(channelId, loaded);
+  const [roleDraft, setRoleDraft] = useSavedDraft(roleId, loaded);
+  const [templateDraft, setTemplateDraft] = useSavedDraft(template, loaded);
 
   const channelDirty = channelDraft !== (channelId ?? "");
   const roleDirty = roleDraft !== (roleId ?? "");

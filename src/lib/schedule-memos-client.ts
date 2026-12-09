@@ -281,8 +281,13 @@ export function useRealtimeAllScheduleMemos(
     }
   }, [initialByDate]);
 
+  // 2026-12-09 監査 RE-11: 読み直しは「最後に始めたもの」だけを採る
+  // (`use-realtime-table.ts` の refetch と同じ守り)。メモの追加・削除のたびに
+  // 呼ばれるので重なりやすく、先に始めた遅い応答が新しい内容を上書きした。
+  const refetchSeq = useRef(0);
   const refetchAll = useCallback(async () => {
     const supabase = createClient();
+    const seq = ++refetchSeq.current;
     try {
       // RB-2 (2026-12-08 監査): 1 回の SELECT だと 1000 件を超えたところで
       // 新しいメモから黙って消える。(created_at, id) の一意な順序でページを
@@ -303,6 +308,7 @@ export function useRealtimeAllScheduleMemos(
         );
         return;
       }
+      if (seq !== refetchSeq.current) return;
       const next: Record<string, ScheduleSessionMemo[]> = {};
       for (const row of res.rows) {
         const m = rowToMemo(row);

@@ -601,6 +601,8 @@ export const ja = {
     videoChannelInvalid: "動画チャンネル ID は 17〜20 桁の数字です",
     slugDuplicate: "このURL識別子は既に使用されています",
     created: (name: string) => `「${name}」を追加しました`,
+    createdSettingsFailed: (name: string, reason: string) =>
+      `「${name}」は追加しましたが、設定を保存できませんでした。編集から入れ直してください: ${reason}`,
     addTrigger: "コンテンツ追加",
     descEdit: "コンテンツの情報・URL・ロール制限・クリア記録などを編集",
     descNew: "新しいレイドコンテンツを追加します",
@@ -1494,6 +1496,8 @@ Lines only in the one in use: ${removed}`,
     videoChannelInvalid: "The video channel ID must be 17–20 digits",
     slugDuplicate: "This URL slug is already in use",
     created: (name) => `Added "${name}"`,
+    createdSettingsFailed: (name, reason) =>
+      `Added "${name}", but its settings could not be saved. Please set them again from Edit: ${reason}`,
     addTrigger: "Add content",
     descEdit: "Edit this content's info, URLs, role restrictions, clear record, etc.",
     descNew: "Add a new raid content",

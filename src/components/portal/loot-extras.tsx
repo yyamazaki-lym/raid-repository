@@ -1024,6 +1024,22 @@ function BisSlotChecks({
   // 楽観反映。トグルは 1 クリックで連打され得るので、サーバー確定を
   // 待って描き替えるとチェックが遅れて「押せていない」ように見える。
   const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
+  // 2026-12-09 監査 RE-9: 保存値が追いついた部位は楽観値を畳む。以前は押した
+  // 部位の楽観値が残り続け、そのあと別の人が同じ部位を付け外ししても、
+  // この画面では自分が押したときの表示のままだった。待ちの間 (連打の途中)
+  // は畳まない。
+  if (!pending) {
+    const settled = Object.keys(optimistic).filter(
+      (s) => optimistic[s] === obtainedSlots.includes(s),
+    );
+    if (settled.length > 0) {
+      setOptimistic((cur) => {
+        const next = { ...cur };
+        for (const s of settled) delete next[s];
+        return next;
+      });
+    }
+  }
 
   const slots = bisSlotsForJob(link.job);
   const effective = slots.filter((s) =>
@@ -1040,7 +1056,13 @@ function BisSlotChecks({
         obtained: next,
       });
       if (!r.ok) {
-        setOptimistic((cur) => ({ ...cur, [slot]: !next }));
+        // 失敗 → 楽観値を取り下げて保存値の表示へ戻す (逆の値を入れて
+        // おくと、保存値が変わっても付いてこない)。
+        setOptimistic((cur) => {
+          const rest = { ...cur };
+          delete rest[slot];
+          return rest;
+        });
         toast.error(r.reason);
         return;
       }

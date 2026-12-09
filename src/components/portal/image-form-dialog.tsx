@@ -116,6 +116,13 @@ export function ImageFormDialog({
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // 2026-12-09 監査 RE-7: アップロードを待ったあとに「まだ開いているか」を
+  // 読み直すための写し (`onFileChange` を参照)。
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
+
   // 連続オープン時に前回値が残るのを避けて open 毎に form を初期化。
   useEffect(() => {
     if (open) {
@@ -166,6 +173,13 @@ export function ImageFormDialog({
         });
       if (upErr) {
         setError(m.upload.failed(upErr.message));
+        return;
+      }
+      // アップロードを待つ間に閉じたなら、このファイルはどこからも使われ
+      // ない。閉じるときの掃除 (`setOpen`) はもう済んでいるので、ここで消す
+      // (以前は次に開いて閉じるまで残り、開かなければ残り続けた)。
+      if (!openRef.current) {
+        removeOrphanUpload(path);
         return;
       }
       const { data } = supabase.storage

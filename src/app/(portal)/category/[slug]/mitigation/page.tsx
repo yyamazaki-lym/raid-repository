@@ -199,6 +199,11 @@ export default async function MitigationPage({
   const columnsEditor =
     canEdit && table.ok ? (
       <MitigationColumnsDialog
+        // 2026-12-09 監査 RE-1: 層 (シートのタブ) ごとに作り直す。この
+        // ダイアログは入力中の列名を state に持ち、props からは最初の 1 回
+        // しか写さない。key が無いと、層を切り替えても前の層の列名が残り、
+        // 保存すると別の層へ書き込んだ。
+        key={activeGid ?? ""}
         categoryId={category.id}
         gid={activeGid ?? ""}
         // 見出し行が無ければ firstPass と同じ結果になるので再スキャンしない
