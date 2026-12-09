@@ -498,6 +498,18 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "No confirmed session was found on that day",
     "その日の過去の日程が見つかりませんでした":
       "No past session was found on that day",
+    // 2026-12-09 監査 RI-3: FFLogs の取り込み失敗の理由 (台帳に日本語で保存される)。
+    // 文言は `src/lib/fflogs-sync-reason.ts` の定数と完全に一致させる
+    // (`reason:` の形ではないので check-server-text の網羅には掛からない。
+    // 一致は `scripts/check-audit-2026-12-09.mjs` が定数を読んで確かめる)。
+    "非公開レポートのため取得できません — unlisted (限定公開) なら Vercel の FFLOGS_API_KEY 設定で取得できます。private (非公開) はアップロードした本人の OAuth 連携か、レポートを Public / Unlisted に変更すると取り込めます":
+      "This report is not public, so it could not be fetched — an unlisted report can be fetched once FFLOGS_API_KEY is set in Vercel. A private report can be imported after its uploader connects via OAuth, or after it is changed to Public / Unlisted",
+    "private (非公開) レポートのため取得できません — アップロードした人が 公開設定を Unlisted (限定公開) 以上に変えるか、その人の FFLogs アカウントで OAuth 連携すると取り込めます。Unlisted ならランキングに載らず、リンクを知っている人しか閲覧できません":
+      "This report is private, so it could not be fetched — it can be imported after its uploader changes the visibility to Unlisted or Public, or connects their FFLogs account via OAuth. Unlisted reports stay off the rankings and are visible only to people who have the link",
+    "非公開レポートの可能性 — ":
+      "Possibly a private report — ",
+    "cookie: 未登録":
+      "cookie: not set",
   },
   templates: {
     "${row} 行目: 日時の形式が不正です":

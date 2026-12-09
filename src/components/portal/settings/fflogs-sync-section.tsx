@@ -539,6 +539,7 @@ export function FflogsSyncSection({
               <Input
                 value={sessionCookieInput}
                 onChange={(e) => setSessionCookieInput(e.target.value)}
+                aria-label={m.fflogsSync.cookieSummary}
                 placeholder={m.fflogsSync.cookiePlaceholder}
                 type="password"
                 className="font-mono text-[11px]"

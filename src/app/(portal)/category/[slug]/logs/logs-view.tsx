@@ -1344,7 +1344,8 @@ export function LogsView({
                 {f.reportCode}
               </a>
               <span className="block pl-2">
-                {humanizeFflogsSyncReason(f.reason)}
+                {/* 2026-12-09 監査 RI-3: 理由は日本語で保存されるので、英語表示では訳す */}
+                {sr(humanizeFflogsSyncReason(f.reason))}
               </span>
             </li>
           ))}

@@ -382,6 +382,7 @@ export function Legend({
                       onChange={(e) => setDraft(e.target.value)}
                       // サーバーの上限 (schedule-top-text-actions.ts) と同じ。
                       maxLength={8000}
+                      aria-label={m.legend.rulesTitle}
                       rows={Math.min(
                         Math.max(draft.split("\n").length, 4),
                         14,

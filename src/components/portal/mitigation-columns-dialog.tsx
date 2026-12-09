@@ -484,6 +484,7 @@ export function MitigationColumnsDialog({
                 onChange={(e) => setBulk(e.target.value)}
                 rows={4}
                 spellCheck={false}
+                aria-label={m.mitigationColumns.bulkSummary}
                 placeholder={m.mitigationColumns.bulkPlaceholder}
                 className="w-full rounded-md border border-input/70 bg-background/40 px-2 py-1.5 font-mono text-[11px] focus:border-[var(--neon-cyan)]/60 focus:outline-none"
               />

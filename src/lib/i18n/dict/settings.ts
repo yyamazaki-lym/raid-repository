@@ -1,3 +1,4 @@
+import { plural } from "../plural";
 import type { DeepWiden } from "../widen";
 
 /**
@@ -89,9 +90,13 @@ export const ja = {
     step3Before: "ブラウザのアドレスバーから URL をコピー（",
     step3After: "で終わるもの）",
     step4: "上の入力欄に貼り付けて「追加」",
-    delayBefore: "※ 元サイトの変更は最大",
-    delayStrong: "10 分",
-    delayAfter: "遅れて反映されます。",
+    // 2026-12-09 監査 RF-6: 取得の保持は 60 秒 (`next-session.ts` の revalidate)。
+    // 以前の「最大 10 分」は保持が長かった頃の文言。期限が切れたあと最初に開いた
+    // 人には古い内容が出て、裏で取り直す (次に開くと新しい) ので「最大」とは書かない。
+    delayBefore: "※ 元サイトの変更は",
+    delayStrong: "1 分ほど",
+    delayAfter:
+      "遅れて反映されます。しばらく誰も開いていなかったときは、もう一度読み込むと最新になります。",
   },
   // ---- native-schedules-section.tsx ----
   nativeSchedules: {
@@ -956,7 +961,7 @@ export const en: SettingsMessages = {
     listLabel: "Registered schedules",
     loading: "Loading…",
     refreshingNames: "Checking names…",
-    toastNamesRefreshed: (count) => `Updated ${count} schedule name(s)`,
+    toastNamesRefreshed: (count) => `Updated ${count} schedule ${plural(count, "name")}`,
     emptyHint:
       "Nothing registered yet. Paste a schedule page URL below to add one.",
     unnamed: "(no name)",
@@ -992,9 +997,10 @@ export const en: SettingsMessages = {
     step3Before: "Copy the URL from the browser address bar (it ends with ",
     step3After: ")",
     step4: "Paste it into the field above and click Add",
-    delayBefore: "Changes on the source site take up to",
-    delayStrong: "10 minutes",
-    delayAfter: "to appear.",
+    delayBefore: "Changes on the source site take",
+    delayStrong: "about a minute",
+    delayAfter:
+      "to appear. If nobody has opened the page for a while, reload once more to see the latest.",
   },
   nativeSchedules: {
     description:
@@ -1177,12 +1183,12 @@ export const en: SettingsMessages = {
     unresolvedHint:
       "These names appeared in FFLogs but did not match any member. Pick a member to put the name into their \"Log name\" (press Save on the row). After saving, the next sync counts them using logs from the last 14 days. Days where nobody was linked can be recounted with \"Refetch\" in the attendance summary on the schedule page. Names of people outside the static can be ignored.",
     unresolvedMeta: (pulls, date) =>
-      date ? `${pulls} pulls · last ${date}` : `${pulls} pulls`,
+      date ? `${pulls} ${plural(pulls, "pull")} · last ${date}` : `${pulls} ${plural(pulls, "pull")}`,
     unresolvedAssign: "Assign to member…",
     unresolvedAssignAria: (name) => `Assign "${name}" as a member's log name`,
   },
   nativeChoices: {
-    toastSaved: (n) => `Legend saved (${n} items)`,
+    toastSaved: (n) => `Legend saved (${n} ${plural(n, "item")})`,
     toastReset: "Legend reset to default",
     confirmResetTitle: "Reset legend to default",
     confirmResetDescription:
@@ -1305,7 +1311,7 @@ export const en: SettingsMessages = {
     exportedAt: (when) => `(exported ${when} JST)`,
     exportErrors: (tables) => `Some tables could not be read when exporting: ${tables}`,
     ignoredTables: (tables) => `Tables outside this kind are not read: ${tables}`,
-    rows: (n) => `${n} rows`,
+    rows: (n) => `${n} ${plural(n, "row")}`,
     skipped: (n) => `${n} skipped`,
     counts: (add, overwrite) => `→ add ${add} / overwrite ${overwrite}`,
     resultOk: (n) => `imported ${n}`,
@@ -1318,7 +1324,7 @@ export const en: SettingsMessages = {
     checkFailed: (table, reason) => `Checking ${table} failed: ${reason}`,
     confirmTitle: "Import this data?",
     confirmDescription: (part, add, overwrite) =>
-      `Import “${part}”: add ${add} rows and overwrite ${overwrite} rows. Overwritten rows cannot be restored (export the current data first to be safe).`,
+      `Import “${part}”: add ${add} ${plural(add, "row")} and overwrite ${overwrite} ${plural(overwrite, "row")}. Overwritten rows cannot be restored (export the current data first to be safe).`,
     confirmButton: "Overwrite and import",
     importDone: "Imported",
     importPartial: "Some batches failed to import (check the results)",
@@ -1446,7 +1452,7 @@ export const en: SettingsMessages = {
     descriptionAfter: " — nothing is sent until you turn it on.",
     cronLabel: "Automatic reminder (cron)",
     cronOn: (leadDays, hour) =>
-      `ON (sent ${leadDays} day(s) before, from ${hour}:00 JST)`,
+      `ON (sent ${leadDays} ${plural(leadDays, "day")} before, from ${hour}:00 JST)`,
     cronOff: "OFF (nothing is sent)",
     toggleAria: "Toggle automatic reminders",
     leadLabel: "Days before",
@@ -1470,7 +1476,7 @@ export const en: SettingsMessages = {
     sendNowTitle: "Sends right now, ignoring ON/OFF, the time and the already-sent check",
     sendNowButton: "Send now (test)",
     previewEmpty: (leadDays) =>
-      `No upcoming session to remind about (nothing scheduled ${leadDays} day(s) from now, or the schedule could not be loaded)`,
+      `No upcoming session to remind about (nothing scheduled ${leadDays} ${plural(Number(leadDays), "day")} from now, or the schedule could not be loaded)`,
     previewAnswered: (answered, total) => `— answered ${answered}/${total}`,
     previewTargetsBefore: "Recipients:",
     previewTargetsAfter: "",
@@ -1485,8 +1491,8 @@ export const en: SettingsMessages = {
     toastLinkFailed: (reason) => `FFLogs sync failed: ${reason}`,
     unknownReason: "unknown reason",
     toastLinked: (videos, sessions) =>
-      `Linked Logs URLs to ${videos} videos / ${sessions} past sessions`,
-    toastBridged: (n) => ` · filled ${n} videos from date-registered Logs`,
+      `Linked Logs URLs to ${videos} ${plural(videos, "video")} / ${sessions} past ${plural(sessions, "session")}`,
+    toastBridged: (n) => ` · filled ${n} ${plural(n, "video")} from date-registered Logs`,
     toastNothingToLink: "No videos / past sessions without logs_url",
     toastNoMatch: (reports, videos, sessions) =>
       `No matching reports (reports ${reports} / videos ${videos} / sessions ${sessions})`,
@@ -1580,9 +1586,9 @@ export const en: SettingsMessages = {
     deduping: "Cleaning up…",
     dedupeButton: "Clean up duplicate Logs",
     conflictsRemaining: (n) =>
-      `⚠ ${n} day(s) have conflicts that could not be resolved automatically — remove the unwanted URLs from the date's memo by hand`,
+      `⚠ ${n} ${plural(n, "day has", "days have")} conflicts that could not be resolved automatically — remove the unwanted URLs from the date's memo by hand`,
     conflictItem: (label, n) => `${label} — ${n} Logs`,
-    conflictsMore: (n) => `and ${n} more day(s)`,
+    conflictsMore: (n) => `and ${n} more ${plural(n, "day")}`,
     closeResultAria: "Close result",
     resultVideos: "Videos",
     resultSessions: "past sessions",
@@ -1664,7 +1670,7 @@ export const en: SettingsMessages = {
     toastClearFailed: (reason) => `Clear failed: ${reason}`,
     unknownReason: "unknown reason",
     toastCleared: (videos, sessions) =>
-      `Cleared logs URLs on ${videos} videos / ${sessions} past sessions`,
+      `Cleared logs URLs on ${videos} ${plural(videos, "video")} / ${sessions} past ${plural(sessions, "session")}`,
     clearLogsTitle:
       "Remove all logs URLs at once (resets links made by mistake by the old v1 fallback)",
     clearing: "Clearing…",
@@ -1674,7 +1680,7 @@ export const en: SettingsMessages = {
     initButton: "Reset all data",
   },
   dataInit: {
-    toastDone: (total) => `Data reset complete — ${total} rows deleted in total`,
+    toastDone: (total) => `Data reset complete — ${total} ${plural(total, "row")} deleted in total`,
     toastFailed: (reason) => `Reset failed: ${reason}`,
     title: "Reset all data",
     description: "This cannot be undone. All content on the site will be deleted.",
@@ -1742,7 +1748,7 @@ export const en: SettingsMessages = {
             ? "Nothing to do"
             : "Failed",
     lastError: (at, reason) => `Last failure ${at}${reason ? ` — ${reason}` : ""}`,
-    consecutive: (n) => `Failed ${n} times in a row`,
+    consecutive: (n) => `Failed ${n} ${plural(n, "time")} in a row`,
     stale:
       "It has not run within its expected interval. The caller (Vercel Cron / pg_cron) may have stopped.",
     alertLabel: "Notify Discord on failure",

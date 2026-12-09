@@ -8,6 +8,7 @@
 
 import { humanizeFflogsSyncReason } from "@/lib/fflogs-sync-reason";
 import { useMessages } from "@/lib/i18n/client";
+import { useServerText } from "@/lib/i18n/use-server-text";
 
 export function FailedList({
   failedSyncs,
@@ -19,6 +20,7 @@ export function FailedList({
   }>;
 }) {
   const m = useMessages();
+  const sr = useServerText();
   return (
     <section className="rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2">
       <h3 className="font-mono text-[11px] tracking-[0.16em] text-amber-200 uppercase">
@@ -42,7 +44,8 @@ export function FailedList({
             )}
             {f.reason ? (
               <span className="block pl-2">
-                {humanizeFflogsSyncReason(f.reason)}
+                {/* 2026-12-09 監査 RI-3: 理由は日本語で保存されるので、英語表示では訳す */}
+                {sr(humanizeFflogsSyncReason(f.reason))}
               </span>
             ) : null}
           </li>

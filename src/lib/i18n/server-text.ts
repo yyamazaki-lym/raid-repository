@@ -132,11 +132,17 @@ export const LOCALIZED_TOAST_METHODS = [
 /**
  * トーストの関数を「文言を訳してから出す」ものに差し替え、元に戻す関数を
  * 返す。訳すのは文字列の本文と `description` だけ (JSX はそのまま)。
+ * `durations` を渡すと、その種類のトーストの既定の表示時間も差し替える。
  * 同じオブジェクトに二重に掛けない (HMR / StrictMode の二重 mount 対策)。
  */
 export function patchToastMethods(
   toast: ToastLike,
   translate: (text: string) => string,
+  /**
+   * 種類ごとの既定の表示時間 (ms、2026-12-09 監査 RI-9)。呼び出し側が
+   * `duration` を渡しているときはそちらを優先する。
+   */
+  durations: Partial<Record<(typeof LOCALIZED_TOAST_METHODS)[number], number>> = {},
 ): () => void {
   const MARK = "__serverTextPatched";
   if ((toast as Record<string, unknown>)[MARK]) return () => {};
@@ -157,6 +163,16 @@ export function patchToastMethods(
           ...(data as object),
           description: translate((data as { description: string }).description),
         };
+      }
+      const duration = durations[name];
+      if (duration !== undefined) {
+        const given =
+          opts && typeof opts === "object"
+            ? (opts as { duration?: unknown }).duration
+            : undefined;
+        if (given === undefined) {
+          opts = { ...((opts as object | undefined) ?? {}), duration };
+        }
       }
       return (orig as ToastFn)(msg, opts);
     };

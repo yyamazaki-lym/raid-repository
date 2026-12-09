@@ -13,6 +13,7 @@ import {
   formatAttendanceTimesHint,
 } from "@/lib/schedule/attendance-times";
 import { ATT_TONE, ATT_TONE_FALLBACK } from "@/lib/schedule/attendance-ui";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { NativeAttendancePopover } from "@/components/portal/native-schedule/lazy";
 import { AttendanceSummaryChip } from "./attendance-summary-chip";
 import { OptionalSessionBadge } from "@/components/portal/native-schedule/optional-session-badge";
@@ -73,7 +74,11 @@ export function ScheduleAgendaList({
   return (
     <ul className="flex flex-col gap-1.5 px-3 py-3">
       {sessions.map((s) => {
-        const dateLabel = s.rawDate.split(" ")[0] ?? s.rawDate;
+        // 英語表示では曜日を英語にする (RI-4)。照合のキーは s.rawDate のまま。
+        const dateLabel = localizeDateLabel(
+          s.rawDate.split(" ")[0] ?? s.rawDate,
+          locale,
+        );
         const decided = s.status === "DECISION";
         const sessionId = sessionIdByRawDate?.[s.rawDate];
         const me = currentDiscordId

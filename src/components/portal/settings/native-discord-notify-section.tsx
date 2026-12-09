@@ -260,6 +260,9 @@ export function NativeDiscordNotifySection({
             checked={enabled}
             disabled={!canEdit || !loaded || pending}
             onChange={(e) => onToggle(e.target.checked)}
+            // 2026-12-09 監査 RI-7: 囲んでいる label の文字は「ON / OFF」だけで、
+            // 何の切り替えかが読み上げに出なかった。
+            aria-label={m.nativeDiscordNotify.dailyLabel}
             className="h-4 w-4 cursor-pointer accent-[var(--neon-cyan)]"
           />
           <span className="font-mono text-[11px] tracking-[0.18em] text-muted-foreground uppercase">
@@ -279,6 +282,7 @@ export function NativeDiscordNotifySection({
           value={hour}
           disabled={!canEdit || !loaded || pending}
           onChange={(e) => onChangeHour(e.target.value)}
+          aria-label={m.nativeDiscordNotify.hourLabel}
           className="h-7 rounded-md border border-border/40 bg-background px-2 font-mono text-xs"
         >
           {Array.from({ length: 24 }, (_, i) => (
@@ -305,6 +309,7 @@ export function NativeDiscordNotifySection({
               if (canEdit && loaded && !pending && channelDirty) onSaveChannel();
             }}
             disabled={!canEdit || !loaded || pending}
+            aria-label={m.nativeDiscordNotify.channelLabel}
             placeholder="123456789012345678"
             className="h-7 text-xs font-mono"
             inputMode="numeric"
@@ -344,6 +349,7 @@ export function NativeDiscordNotifySection({
               if (canEdit && loaded && !pending && roleDirty) onSaveRole();
             }}
             disabled={!canEdit || !loaded || pending}
+            aria-label={m.nativeDiscordNotify.roleLabel}
             placeholder={m.nativeDiscordNotify.rolePlaceholder}
             className="h-7 text-xs font-mono"
             inputMode="numeric"
@@ -381,6 +387,7 @@ export function NativeDiscordNotifySection({
             checked={onDecision}
             disabled={!canEdit || !loaded || pending}
             onChange={(e) => onToggleOnDecision(e.target.checked)}
+            aria-label={m.nativeDiscordNotify.onDecisionLabel}
             className="h-4 w-4 cursor-pointer accent-[var(--neon-cyan)]"
           />
           <span className="font-mono text-[11px] tracking-[0.18em] text-muted-foreground uppercase">
@@ -399,6 +406,7 @@ export function NativeDiscordNotifySection({
           value={templateDraft}
           onChange={(e) => setTemplateDraft(e.target.value)}
           disabled={!canEdit || !loaded || pending}
+          aria-label={m.nativeDiscordNotify.templateLabel}
           placeholder={NATIVE_DISCORD_DEFAULT_TEMPLATE}
           rows={10}
           className="text-xs font-mono"

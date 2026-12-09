@@ -8,6 +8,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  returnFocusOnKeyboardClose,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,8 @@ import { useMessages } from "@/lib/i18n/client";
  *
  * popover 構造は `native-attendance-popover.tsx` の TODO #72 教訓踏襲:
  *   - `<Popover open={open} onOpenChange={setOpen}>` controlled
- *   - `{open && <PopoverContent finalFocus={false}>}` で close 時 DOM 残留を回避
+ *   - `{open && <PopoverContent>}` で close 時 DOM 残留を回避
+ *   - フォーカスは、キーボードで閉じたときだけ開いたボタンへ戻す (RI-1)
  */
 
 const HHMM_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
@@ -276,7 +278,10 @@ export function SessionTimeEditPopover({
           align="start"
           sideOffset={6}
           className="glass-popup w-72 max-w-[80vw] p-0"
-          finalFocus={false}
+          // 2026-12-09 監査 RI-1: キーボードで閉じたとき (Esc・Enter での保存) だけ
+          // 開いたボタンへフォーカスを戻す。マウス・タッチで閉じたときは戻さない
+          // (戻すとボタンに枠線が残る = TODO #72 で `false` にした理由)。
+          finalFocus={returnFocusOnKeyboardClose}
         >
           <div className="flex flex-col gap-3 p-3">
             <div className="flex items-center gap-1.5 border-b border-border/50 pb-1.5">
@@ -295,14 +300,16 @@ export function SessionTimeEditPopover({
                   value={draftStart}
                   onChange={(e) => setDraftStart(e.target.value)}
                   disabled={busy}
+                  aria-label={m.candidateDate.startAria}
                   className="h-7 w-24 text-xs"
                 />
-                <span className="font-mono text-muted-foreground">〜</span>
+                <span aria-hidden className="font-mono text-muted-foreground">〜</span>
                 <Input
                   type="time"
                   value={draftEnd}
                   onChange={(e) => setDraftEnd(e.target.value)}
                   disabled={busy}
+                  aria-label={m.candidateDate.endAria}
                   className="h-7 w-24 text-xs"
                 />
               </div>
@@ -332,6 +339,7 @@ export function SessionTimeEditPopover({
                 disabled={busy}
                 rows={2}
                 maxLength={NOTE_MAX_LENGTH}
+                aria-label={m.sessionTime.noteLabel}
                 placeholder={m.sessionTime.notePlaceholder}
                 spellCheck={false}
                 className="text-sm"
@@ -360,7 +368,10 @@ export function SessionTimeEditPopover({
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive-foreground/90">
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive-foreground/90"
+              >
                 <AlertTriangle
                   className="mt-0.5 h-3 w-3 shrink-0 text-destructive"
                   aria-hidden

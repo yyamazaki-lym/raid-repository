@@ -409,6 +409,216 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
   check("ci.yml: 時間切れ", /\n\s+timeout-minutes: \d+\n/.test(ci));
 }
 
+// =========================================================
+// 束 D: 英語表示と、キーボード・読み上げ (RI-1 / 3 / 4 / 6 / 7 / 9 / 10 / 12、RF-6、RG-7)
+// =========================================================
+{
+  const NS = "src/components/portal/native-schedule";
+
+  console.log("RI-1 クリックで開くポップオーバーは、キーボードで閉じたら開いたボタンへ戻す");
+  {
+    const ui = src("src/components/ui/popover.tsx");
+    const fn = between(ui, "function returnFocusOnKeyboardClose(closeType: string): boolean {", "\n}");
+    check("キーボードで閉じたら戻す", has(fn, 'if (closeType === "keyboard") return true'));
+    // 保存のあとにこちらで閉じると、Base UI は理由を知らない (closeType が空)。
+    // 実測では、これが無いと Enter で保存したあとフォーカスが body へ落ちた。
+    check("こちらで閉じたときは、直前の入力がキーボードなら戻す", has(fn, 'return closeType === "" && lastInputWasKeyboard'));
+    check("ポインターを使ったら、キーボードではないと覚える", has(ui, '"pointerdown", () => { lastInputWasKeyboard = false }'));
+    check("キーを押したら、キーボードだと覚える", has(ui, '"keydown", (e) => {') && has(ui, "lastInputWasKeyboard = true"));
+    for (const f of [
+      "native-attendance-popover.tsx",
+      "session-time-edit-popover.tsx",
+      "native-fflogs-link-popover.tsx",
+    ]) {
+      const body = src(`${NS}/${f}`);
+      check(`${f}: その関数を渡している`, has(body, "finalFocus={returnFocusOnKeyboardClose}"));
+      check(`${f}: 常に戻さない指定が残っていない`, !has(body, "finalFocus={false}"));
+    }
+  }
+
+  console.log("RI-6 保存の失敗は、出た時点で読み上げられる");
+  for (const f of [
+    `${NS}/native-attendance-popover.tsx`,
+    `${NS}/session-time-edit-popover.tsx`,
+    `${NS}/native-member-comment-popover.tsx`,
+    `${NS}/candidate-date-dialog.tsx`,
+    "src/components/portal/my-job-picker.tsx",
+  ]) {
+    check(`${f}: role="alert"`, has(src(f), 'role="alert"'));
+  }
+  check("ジョブの保存の完了は role=\"status\"", has(src("src/components/portal/my-job-picker.tsx"), 'role="status"'));
+
+  console.log("RI-7 placeholder だけだった欄に名前がある");
+  {
+    const notify = src("src/components/portal/settings/native-discord-notify-section.tsx");
+    for (const k of ["dailyLabel", "hourLabel", "channelLabel", "roleLabel", "onDecisionLabel", "templateLabel"]) {
+      check(`開催通知: ${k}`, has(notify, `aria-label={m.nativeDiscordNotify.${k}}`));
+    }
+    const members = src("src/components/portal/settings/native-members-section.tsx");
+    check("メンバー: 追加の 3 欄", ["keyPlaceholder", "displayNamePlaceholder", "sortPlaceholder"].every((k) => has(members, `aria-label={m.nativeMembers.${k}}`)));
+    check("メンバー: 行の表示名はキーを添える", has(members, "aria-label={`${m.nativeMembers.displayNamePlaceholder} (${mem.discord_user_id})`}"));
+    check("時刻: 開始", has(src(`${NS}/session-time-edit-popover.tsx`), "aria-label={m.candidateDate.startAria}"));
+    check("時刻: 終了", has(src(`${NS}/session-time-edit-popover.tsx`), "aria-label={m.candidateDate.endAria}"));
+    check("時刻: 備考", has(src(`${NS}/session-time-edit-popover.tsx`), "aria-label={m.sessionTime.noteLabel}"));
+    check("Logs の URL", has(src(`${NS}/native-fflogs-link-popover.tsx`), "aria-label={m.fflogsLink.inputAria}"));
+    check("コメント", has(src(`${NS}/native-member-comment-popover.tsx`), "aria-label={m.comment.ofUser(userName)}"));
+    check("FFLogs の cookie", has(src("src/components/portal/settings/fflogs-sync-section.tsx"), "aria-label={m.fflogsSync.cookieSummary}"));
+    check("上部テキスト", has(src("src/components/portal/schedule/legend.tsx"), "aria-label={m.legend.rulesTitle}"));
+    check("軽減表の一括入力", has(src("src/components/portal/mitigation-columns-dialog.tsx"), "aria-label={m.mitigationColumns.bulkSummary}"));
+  }
+
+  console.log("RI-10 出欠の記号は、意味と一緒に読み上げる");
+  {
+    const pop = src(`${NS}/native-attendance-popover.tsx`);
+    check("開くボタン: いまの回答を添える", has(pop, "describeSymbol(currentSymbol),"));
+    check("選ぶボタン: 意味を名前にする", has(pop, "name={describeSymbol(sym)}") && has(pop, "aria-label={named ? name : undefined}"));
+    const list = src("src/components/portal/schedule-list.tsx");
+    check("読むだけのセル: 意味を文字で置く", has(list, 'className="sr-only"> {[attMeaning, timesTitle].filter(Boolean).join(" / ")}'));
+    check("役割の無い span の aria-label に頼らない", !has(list, "aria-label={`${u.name}: ${att}`"));
+  }
+
+  console.log("RI-4 日付の曜日は表示言語に合わせる (保存値・照合のキーは変えない)");
+  {
+    const list = src("src/components/portal/schedule-list.tsx");
+    check("出欠表: 表示用の日付を 1 か所で作る", has(list, 'const dayLabel = localizeDateLabel( session.rawDate.split(" ")[0] ?? session.rawDate, locale, );'));
+    check("出欠表: 表示に生の日付を渡さない", !has(list, 'displayDate={session.rawDate.split(" ")[0]') && !has(list, 'text={session.rawDate.split(" ")[0]'));
+    check("予定の一覧", has(src("src/components/portal/schedule/agenda-list.tsx"), "const dateLabel = localizeDateLabel("));
+    check("次回の活動", has(src("src/components/portal/next-session-card.tsx"), "const rawDate = localizeDateLabel(result.session.rawDate, locale);"));
+    check("候補日の曜日ボタン", has(src(`${NS}/candidate-date-dialog.tsx`), "{dowLabel(i, locale)}"));
+  }
+
+  console.log("RI-3 FFLogs の取り込み失敗の理由は、画面に出す前に訳す");
+  check("ログ画面", has(src("src/app/(portal)/category/[slug]/logs/logs-view.tsx"), "{sr(humanizeFflogsSyncReason(f.reason))}"));
+  check("失敗の一覧", has(src("src/components/portal/logs/failed-list.tsx"), "{sr(humanizeFflogsSyncReason(f.reason))}"));
+
+  console.log("RI-9 エラーと警告のトーストは長めに出し、自分で閉じられる");
+  {
+    const loc = src("src/components/server-text-localizer.tsx");
+    check("エラーと警告は 8 秒", has(loc, "const LONG_TOAST_MS = { error: 8000, warning: 8000 } as const;"));
+    check("日本語表示でも掛ける (言語を見る前に差し替える)", loc.indexOf("patchToastMethods(target, (text) => text, LONG_TOAST_MS)") > 0 && loc.indexOf("patchToastMethods(target, (text) => text, LONG_TOAST_MS)") < loc.indexOf('if (locale !== "en") return cleanup;'));
+    const toaster = between(src("src/components/ui/sonner.tsx"), "<Sonner", "/>");
+    check("閉じるボタンを出す", /\n\s*closeButton\n/.test(toaster));
+    // (`toaster` は最初の `/>` = アイコンの手前で切れるので、こちらはファイル全体で見る)
+    check(
+      "閉じるボタンの名前は表示言語で出す",
+      has(src("src/components/ui/sonner.tsx"), "closeButtonAriaLabel: m.common.close"),
+    );
+    const layout = src("src/app/layout.tsx");
+    check(
+      "トーストは LocaleProvider の中に置く (名前を訳すため)",
+      between(layout, "<LocaleProvider", "</LocaleProvider>").includes("<DynamicToaster"),
+    );
+  }
+
+  console.log("RF-6 / RG-7 説明の文が実際の動きと合っている");
+  {
+    // 説明の「1 分ほど」は、シートを覚えておく時間 (60 秒) から来ている。
+    // どちらかだけ変えると説明が嘘になるので、両方を見る。
+    const settings = read("src/lib/i18n/dict/settings.ts");
+    check("シートを覚えておくのは 60 秒", has(src("src/lib/server/sheet-table.ts"), "const FRESH_MS = 60_000;"));
+    check("同期の遅れの説明 (日本語): 1 分ほど", settings.includes('delayStrong: "1 分ほど"'));
+    check("同期の遅れの説明 (英語): about a minute", settings.includes('delayStrong: "about a minute"'));
+    check("「10 分」の説明が残っていない", !/delayStrong: "[^"]*10/.test(settings));
+
+    // コンテンツを消すと一緒に消える表 (schema の ON DELETE CASCADE) を、確認の文が
+    // 挙げていること。pull は消えない (SET NULL) ことも書く。
+    const logs = read("src/lib/i18n/dict/logs.ts");
+    const descs = [...logs.matchAll(/deleteConfirmDescription:\s*\n\s*"([^"]+)"/g)].map((m) => m[1]);
+    const ja = descs.find((d) => d.startsWith("このコンテンツの")) ?? "";
+    const en = descs.find((d) => d.startsWith("Its videos")) ?? "";
+    for (const w of ["マクロ", "マーカー", "BiS", "ロット管理", "ミス注釈", "手動の記録", "ジョブ設定", "未分類に戻ります"]) {
+      check(`コンテンツの削除の確認 (日本語): 「${w}」`, ja.includes(w));
+    }
+    for (const w of ["macros", "waymarks", "BiS", "loot data", "pull notes", "manual practice records", "job settings", "become uncategorized"]) {
+      check(`コンテンツの削除の確認 (英語): "${w}"`, en.includes(w));
+    }
+  }
+
+  // 純関数は JS にして動かす。
+  {
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { pathToFileURL } = await import("node:url");
+    const outDir = mkdtempSync(join(tmpdir(), "audit-1209-d-check-"));
+    try {
+      let compiled = true;
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            "node_modules/typescript/bin/tsc",
+            "src/lib/fflogs-sync-reason.ts", "src/lib/schedule/recurring-frames.ts",
+            "src/lib/i18n/plural.ts", "src/lib/i18n/server-text.ts", "src/lib/i18n/server-text-en.ts",
+            "--outDir", outDir, "--rootDir", "src/lib",
+            "--target", "es2022", "--module", "es2022", "--moduleResolution", "bundler", "--strict",
+          ],
+          { stdio: "pipe" },
+        );
+      } catch {
+        compiled = false;
+      }
+      check("純関数を JS にできる (理由の定数 / 曜日 / 複数形 / 訳の辞書)", compiled);
+      if (compiled) {
+        const walk = (dir) =>
+          readdirSync(dir).flatMap((name) => {
+            const p = join(dir, name);
+            return statSync(p).isDirectory() ? walk(p) : [p];
+          });
+        for (const fp of walk(outDir)) {
+          if (!fp.endsWith(".js")) continue;
+          writeFileSync(fp, readFileSync(fp, "utf8").replace(/(from\s+["'])(\.\.?\/[^"']+?)(?<!\.js)(["'])/g, "$1$2.js$3"));
+        }
+        const load = (p) => import(pathToFileURL(join(outDir, p)).href);
+        const reason = await load("fflogs-sync-reason.js");
+        const frames = await load("schedule/recurring-frames.js");
+        const { plural } = await load("i18n/plural.js");
+        const st = await load("i18n/server-text.js");
+        const { SERVER_TEXT_EN } = await load("i18n/server-text-en.js");
+        const tr = (s) => st.localizeServerText(s, st.compileServerTextDict(SERVER_TEXT_EN));
+        const JA = /[぀-ヿ一-鿿]/;
+
+        console.log("RI-3 理由の定数が、そのまま訳の辞書のキーになっている");
+        for (const k of ["PRIVATE_REPORT_REASON", "CONFIRMED_PRIVATE_REASON"]) {
+          const en = tr(reason[k]);
+          check(`${k} が英語になる`, en !== reason[k] && !JA.test(en));
+        }
+        const chain = `${reason.PERMISSION_CHAIN_PREFIX}v2: You do not have permission to view this report. / cookie: 未登録`;
+        check("経路を並べた理由も英語になる", tr(chain) === "Possibly a private report — v2: You do not have permission to view this report. / cookie: not set");
+        check("英文で保存された古い理由も、寄せてから訳せる", !JA.test(tr(reason.humanizeFflogsSyncReason("You do not have permission to view this report."))));
+
+        console.log("RI-4 曜日の置き換え");
+        // 関数ごと消えていても、残りの検査は続ける。
+        const dateLabel = (label, locale) =>
+          typeof frames.localizeDateLabel === "function" ? frames.localizeDateLabel(label, locale) : null;
+        check("英語: 半角の括弧", dateLabel("2026/12/09(水)", "en") === "2026/12/09(Wed)");
+        check("英語: 全角の括弧・時刻つき", dateLabel("2026/12/13（日） 21:00~24:00", "en") === "2026/12/13(Sun) 21:00~24:00");
+        check("日本語: そのまま", dateLabel("2026/12/09(水)", "ja") === "2026/12/09(水)");
+        check("曜日でない括弧は触らない", dateLabel("12/09 (仮)", "en") === "12/09 (仮)");
+
+        console.log("RI-12 英語の数え方");
+        check("1 は単数", plural(1, "pull") === "pull");
+        check("0 と 2 は複数", plural(0, "pull") === "pulls" && plural(2, "pull") === "pulls");
+        check("s を足すだけでない語", plural(1, "match", "matches") === "match" && plural(3, "match", "matches") === "matches");
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }
+
+  console.log("RI-12 英語の辞書は数を見て単数・複数を書き分ける");
+  for (const f of ["core", "content", "logs", "settings"]) {
+    const dict = read(`src/lib/i18n/dict/${f}.ts`);
+    check(`${f}.ts: 共通の plural を使う`, dict.includes('import { plural } from "../plural";') && !/\n(?:export )?function plural\(/.test(dict));
+    check(`${f}.ts: 「word(s)」の逃げ書きが無い`, !/\$\{\w+\} (?:[\w/]+ )*\w+\(s\)/.test(dict));
+  }
+  {
+    const logs = read("src/lib/i18n/dict/logs.ts");
+    check("見本: 残りの pull を割り当てる", logs.includes('`Assign the remaining ${n} ${plural(n, "pull")} to this content`'));
+  }
+}
+
 if (failures > 0) {
   console.log(`\n${failures} 件の検査が失敗しました`);
   process.exitCode = 1;

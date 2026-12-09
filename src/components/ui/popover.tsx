@@ -80,7 +80,56 @@ function PopoverDescription({
   )
 }
 
+/**
+ * `<PopoverContent finalFocus={returnFocusOnKeyboardClose}>` 用 (2026-12-09 監査 RI-1)。
+ *
+ * キーボードで閉じたとき (Esc・Enter で押した保存など) だけ、開いたボタンへ
+ * フォーカスを戻す。`finalFocus={false}` だと、キーボードの利用者は閉じたあと
+ * フォーカスがページの先頭へ飛び、表の中の元の場所を見失う。マウス・タッチで
+ * 閉じたときに戻すと、ボタンに `:focus-visible` の枠線が残る (TODO #72) ので
+ * 戻さない。
+ */
+function returnFocusOnKeyboardClose(closeType: string): boolean {
+  if (closeType === "keyboard") return true
+  // 保存のあとにこちらで `setOpen(false)` したときは、Base UI は閉じた理由を
+  // 知らない (`closeType` が空で来る)。直前の入力がキーボードだったかで決める。
+  return closeType === "" && lastInputWasKeyboard
+}
+
+/**
+ * 直前の入力がキーボード (または読み上げソフトの仮想クリック) だったか。
+ * 上の `returnFocusOnKeyboardClose` が、こちらで閉じたときの判断に使う。
+ */
+let lastInputWasKeyboard = false
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      // 修飾キーだけの押下は入力の切り替えに数えない (Ctrl を押しながらのクリックなど)。
+      if (e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta") return
+      lastInputWasKeyboard = true
+    },
+    true,
+  )
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      lastInputWasKeyboard = false
+    },
+    true,
+  )
+  document.addEventListener(
+    "click",
+    (e) => {
+      // ポインターを伴わない click (detail が 0) は、キーボードか読み上げソフトの操作。
+      if (e.detail === 0) lastInputWasKeyboard = true
+    },
+    true,
+  )
+}
+
 export {
+  returnFocusOnKeyboardClose,
   Popover,
   PopoverContent,
   PopoverDescription,

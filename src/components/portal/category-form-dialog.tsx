@@ -914,6 +914,10 @@ export function CategoryFormDialog({
                           placeholder={m.categoryForm.tabRenamePlaceholder(
                             m.categories.tabs[id] ?? DEFAULT_SUB_TAB_LABELS[id],
                           )}
+                          // 2026-12-09 監査 RI-7: 欄の名前が placeholder だけだった。
+                          aria-label={m.categoryForm.tabRenamePlaceholder(
+                            m.categories.tabs[id] ?? DEFAULT_SUB_TAB_LABELS[id],
+                          )}
                           className="text-[11px] tracking-normal"
                           disabled={!s.enabled}
                         />
@@ -1398,6 +1402,7 @@ export function CategoryFormDialog({
                 max={9999}
                 value={manualHours}
                 onChange={(e) => setManualHours(e.target.value)}
+                aria-label={`${m.categoryForm.manualClearLabel} (${m.categoryForm.hours})`}
                 placeholder="0"
                 className="w-20 font-mono text-[12px]"
                 autoComplete="off"
@@ -1413,6 +1418,7 @@ export function CategoryFormDialog({
                 max={59}
                 value={manualMinutes}
                 onChange={(e) => setManualMinutes(e.target.value)}
+                aria-label={`${m.categoryForm.manualClearLabel} (${m.categoryForm.minutes})`}
                 placeholder="0"
                 className="w-20 font-mono text-[12px]"
                 autoComplete="off"

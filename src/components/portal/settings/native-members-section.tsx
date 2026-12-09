@@ -429,6 +429,9 @@ export function NativeMembersSection({
                       })
                     }
                     disabled={!canEdit || pending}
+                    // 2026-12-09 監査 RI-7: 欄の名前が placeholder だけだった
+                    // (入力すると消える)。どの行の欄かも分かるようにキーを添える。
+                    aria-label={`${m.nativeMembers.displayNamePlaceholder} (${mem.discord_user_id})`}
                     placeholder={m.nativeMembers.displayNamePlaceholder}
                     className="h-7 text-xs"
                   />
@@ -642,6 +645,7 @@ export function NativeMembersSection({
                 value={newDiscordId}
                 onChange={(e) => setNewDiscordId(e.target.value)}
                 disabled={pending}
+                aria-label={m.nativeMembers.keyPlaceholder}
                 placeholder={m.nativeMembers.keyPlaceholder}
                 className="h-7 text-xs"
               />
@@ -663,6 +667,7 @@ export function NativeMembersSection({
               value={newDisplayName}
               onChange={(e) => setNewDisplayName(e.target.value)}
               disabled={pending}
+              aria-label={m.nativeMembers.displayNamePlaceholder}
               placeholder={m.nativeMembers.displayNamePlaceholder}
               className="h-7 text-xs sm:flex-1"
             />
@@ -671,6 +676,7 @@ export function NativeMembersSection({
               value={newSortOrder}
               onChange={(e) => setNewSortOrder(e.target.value)}
               disabled={pending}
+              aria-label={m.nativeMembers.sortPlaceholder}
               placeholder={m.nativeMembers.sortPlaceholder}
               className="h-7 text-xs sm:w-20"
             />
