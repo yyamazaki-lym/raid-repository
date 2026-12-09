@@ -84,11 +84,6 @@ export function manualDayPulls(day: Pick<ManualDay, "segments">): number {
   return day.segments.reduce((acc, s) => acc + s.pulls, 0);
 }
 
-/** 区間の討伐数の合計 (零式なら下の層の討伐も含む)。 */
-export function manualDayKills(day: Pick<ManualDay, "segments">): number {
-  return day.segments.reduce((acc, s) => acc + s.kills, 0);
-}
-
 /** 練習時間 (ms)。分からなければ 0。 */
 export function manualDayLogMs(day: Pick<ManualDay, "logMinutes">): number {
   return day.logMinutes !== null && day.logMinutes > 0 ? day.logMinutes * 60_000 : 0;

@@ -350,12 +350,6 @@ async function mergeStoredPastSessions(
   };
 }
 
-export async function fetchNextConfirmedSession(): Promise<NextSessionResult> {
-  const result = await fetchSchedule();
-  if (!result.ok) return result;
-  return { ok: true, session: pickNextDecision(result.data.sessions) };
-}
-
 export function pickNextDecision(
   sessions: ScheduleSession[],
 ): ScheduleSession | null {

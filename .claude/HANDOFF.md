@@ -127,6 +127,8 @@
 | キーボードと読み上げ (#542、RI-1 / RI-6 / RI-10) | 出欠・時刻・Logs の URL の小窓を Esc / Enter で閉じると開いたボタンへ戻るか (Logs の URL の小窓はデモに対象の予定が無く未実測)。読み上げソフトで「○ 参加可」と読まれるか・保存の失敗が読まれるか | `ui/popover.tsx` の `returnFocusOnKeyboardClose` |
 | 通知の閉じるボタン (#542、RI-9) | スマホの幅で、通知の閉じるボタンが押せる位置・大きさで出るか (dev のスマホ幅では通知そのものを撮れなかった)。エラーが 8 秒残るか | `ui/sonner.tsx` |
 | 英語表示 (#542、RI-3 / RI-4 / RI-12) | 英語に切り替えて、日付の曜日・FFLogs の取り込み失敗の理由・数え方 (1 pull / 2 pulls) が英語か (dev では 15 画面で日本語の曜日 0 件) | `localizeDateLabel`・`i18n/plural.ts` |
+| コメントの小窓のフォーカス (#546、RI-1 の残り) | メンバーの名前の横のコメントの小窓を、キーボードで開いて Esc (自分の欄は保存を Enter) で閉じると開いたボタンへ戻るか。マウスを載せて外しただけのときに、ボタンへ白い枠が付かないか (dev の検証用のページで両方実測。実際のスケジュール表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `closedByHover` |
+| 依存の見張りの次の回 (#546、RJ-9) | 次の月曜 9:00 JST の Advisory Watch が走り、Summary に「前回の定期の実行」を引けなかったというメモが出ていないか (出ていたら `actions: read` が効いていない)。2026-12-09 の手元の実行では Node v24.24.0 (12-07 付の security release) が出たので、次の回は赤くなる見込み → runtime logs の `[runtime] node` を見る | `scripts/advisory-watch.mjs` の `nodeNoticeWindow`・`.github/workflows/advisory-watch.yml` |
 | 除外したレポートの解除 (#543、RF-4) | 「URL から取り込む」に「除外しているレポート」が出て、「除外を解く」のあと URL を貼って取り込み直せるか (dev では一覧と解除の画面まで。実際の行の削除は未実測) | `listBlockedFflogsReportsAction`・`unblockFflogsReportAction` |
 
 ## 完了済み TODO
@@ -281,13 +283,16 @@ dev server は `.claude/launch.json` の `portal-dev` 設定 (`npm run dev`、�
 
 **ローカル env**: `.env.local` を main repo (`D:\workd\raid-repository\.env.local`) からコピー。`.env*` は gitignore 済。`.env.local` には dev で Discord OAuth gate を抜けるため `DEV_AUTH_BYPASS=true` を含めること (NODE_ENV !== "production" 時のみ偽 admin で短絡、Vercel 本番では fail-safe で無効化)。新 worktree でも main repo の `.env.local` をそのまま流用可。
 
-**worktree での tsc / next build**: worktree は独自の `node_modules` を持たない (main repo のものを共有する設計)。worktree 内から実行する場合は main repo の node_modules を参照すること:
+**worktree での tsc / eslint / 検査**: `.claude/worktrees/<name>` に作った worktree は独自の `node_modules` を持たない。main repo の中にあるので、Node の解決が親をたどって main repo の `node_modules` に届く。型チェック・eslint・`scripts/check-*.mjs` は `npm install` なしで走る (2026-12-09 に実測):
 
 ```bash
 node D:/workd/raid-repository/node_modules/typescript/bin/tsc --noEmit
+node D:/workd/raid-repository/node_modules/eslint/bin/eslint.js
 ```
 
-`npm install` は worktree では新規実行不要 (main repo の lockfile / node_modules がそのまま有効)。
+⚠ **`next build` / `next dev` は別。worktree で `npm ci` が要る。** Turbopack は lockfile のある場所 (= worktree) を根にして、その外のファイルを読まない。`node_modules` が無いと `Could not find the Next.js package (next/package.json)` で止まり、main repo の `node_modules` への junction を置いても同じ文で止まった (2026-12-09 に実測。この節は以前「`npm install` は不要」と書いていたが、当たっていたのは型チェックなどだけだった)。画面を動かして確かめるときは、worktree で `npm ci` → main repo の `.env.local` を写す。
+
+**Node の版**: `package.json` の `engines.node` (`24.x`) が正本。Vercel はこの値を project の設定より優先するので、系列を上げるときは `package.json`・`.github/workflows/` の `node-version`・Vercel の project の設定をそろえて変える (`check-audit-2026-12-09.mjs` が前の 2 つのずれを見る)。
 
 ## コミット & Push 運用
 

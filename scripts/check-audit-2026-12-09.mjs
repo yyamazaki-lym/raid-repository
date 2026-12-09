@@ -635,6 +635,104 @@ console.log("RF-4 除外したレポートは画面から解除できる");
   check("削除の確認は、解除する場所の名前を画面の見出しと同じ語で言う", dict.includes("「URL から取り込む」の「除外しているレポート」から解除できます") && dict.includes('button: "URL から取り込む"') && dict.includes("blockedTitle: (n: number) => `除外しているレポート (${n})`"));
 }
 
+// =========================================================
+// 持ち越しの消化: RF-4 の残り / RI-1 の残り / RJ-4 / RJ-9 / RJ-12
+// =========================================================
+console.log("RF-4 呼び出し元の無い Server Action・export を戻さない");
+{
+  // Server Action は、画面から呼ばなくても外から呼べる入口になる。使わないものは置かない。
+  const reminder = src("src/lib/server/attendance-reminder-actions.ts");
+  check("催促の文面を書き換える Server Action が無い", !reminder.includes("setAttendanceReminderTemplateAction") && !reminder.includes("REMINDER_TEMPLATE_KEY"));
+  const categories = src("src/lib/server/categories-actions.ts");
+  check("YouTube の診断の Server Action が無い", !categories.includes("diagnoseYouTubeUrl") && !categories.includes("fetchYouTubeMetaWithDebug"));
+  for (const [file, name] of [
+    ["src/lib/cron-status.ts", "isCronJob"],
+    ["src/lib/google-photos-classify.ts", "isGooglePhotosUrl"],
+    ["src/lib/mitigation-terms.ts", "hasLatinLetters"],
+    ["src/lib/practice-log-manual.ts", "manualDayKills"],
+    ["src/lib/schedule-memos-client.ts", "fetchScheduleMemosByDate"],
+    ["src/lib/schedule/next-session.ts", "fetchNextConfirmedSession"],
+    ["src/lib/schedule/registered-schedules.ts", "findActiveSchedule"],
+    ["src/lib/schedule/source-url.ts", "getDefaultScheduleSourceUrl"],
+    ["src/lib/server/youtube-duration.ts", "fetchYouTubeDuration"],
+    ["src/lib/supabase/types.ts", "isCategoryStatus"],
+  ]) {
+    check(`参照の無かった ${name} が無い`, !new RegExp(`\\b${name}\\b`).test(src(file)));
+  }
+  // 対照: 同じ読み方で、残した関数は見つかる (検査が空振りしていない)。
+  check(
+    "対照: 残した関数は見つかる",
+    /\bclassifyGphotoInput\b/.test(src("src/lib/google-photos-classify.ts")) &&
+      /\bmanualDayPulls\b/.test(src("src/lib/practice-log-manual.ts")) &&
+      /\bpickNextDecision\b/.test(src("src/lib/schedule/next-session.ts")),
+  );
+}
+
+console.log("RI-1 hover で開く小窓は、hover で閉じたときだけフォーカスを戻さない");
+for (const f of [
+  "src/components/portal/comment-popover.tsx",
+  "src/components/portal/native-schedule/native-member-comment-popover.tsx",
+]) {
+  const s = src(f);
+  const name = f.split("/").at(-1);
+  check(`${name}: どの閉じ方でも戻さない指定 (finalFocus={false}) が無い`, !has(s, "finalFocus={false}"));
+  check(
+    `${name}: hover が外れて閉じる直前に印を立てる`,
+    has(s, "closeTimer.current = setTimeout(() => { closedByHover.current = true; setOpen(false); }, 120);"),
+  );
+  check(
+    `${name}: 印があれば戻さず、無ければ returnFocusOnKeyboardClose に任せる`,
+    has(
+      s,
+      "finalFocus={(closeType) => { if (closedByHover.current) { closedByHover.current = false; return false; } return returnFocusOnKeyboardClose(closeType); }}",
+    ),
+  );
+  check(`${name}: 開くたびに印を戻す`, has(s, "if (next) closedByHover.current = false;"));
+}
+
+console.log("RJ-4 セットアップ診断は schema.sql が作る表を全部見る");
+{
+  const { pathToFileURL } = await import("node:url");
+  const { resolve } = await import("node:path");
+  const doctor = read("scripts/doctor.mjs");
+  check("表の一覧を schema.sql から取る", doctor.includes('new URL("../supabase/schema.sql", import.meta.url)'));
+  check("行を読まずに聞く (limit=0)", doctor.includes("?select=*&limit=0`") && !doctor.includes("&limit=1`"));
+  check("権限が無い (42501) を、鍵の間違いと分けて出す", doctor.includes('x.r.body?.code === "42501"'));
+  const { schemaTables } = await import(pathToFileURL(resolve("scripts/doctor.mjs")).href);
+  const got = schemaTables();
+  const inSchema = [...read("supabase/schema.sql").matchAll(/^[ \t]*CREATE TABLE IF NOT EXISTS public\.([a-z0-9_]+)/gim)].map((m) => m[1]);
+  check(`schema.sql の表 (${inSchema.length} 個) と同じ一覧になる`, got.fromSchema === true && JSON.stringify(got.tables) === JSON.stringify([...new Set(inSchema)]) && inSchema.length >= 38);
+  check("あとから足した表が入っている", ["practice_log_manual_days", "fflogs_attendance_actuals", "fflogs_report_blocklist"].every((t) => got.tables.includes(t)));
+  const fallback = schemaTables(pathToFileURL(resolve("supabase/no-such-schema.sql")));
+  check("schema.sql を読めないときは、取れなかったと分かる形で返す", fallback.fromSchema === false && fallback.tables.length === 5);
+}
+
+console.log("RJ-9 依存の見張りは、確かめられなかった依存を緑にしない");
+{
+  const watch = read("scripts/advisory-watch.mjs");
+  check("registry の失敗をメモに落とさない", !watch.includes("registry から repository を取れなかった"));
+  check("取れなかった依存は「未確認」として数える", has(watch, 'unchecked("registry から repository を取れず、リポジトリの advisory を見ていない", e, {'));
+  check("未確認は findings に入る (1 件でもあれば exit 1)", has(watch, 'kind: "未確認",') && has(watch, "if (findings.length > 0) {") && has(watch, "process.exit(1);"));
+  check(
+    "通信の失敗・5xx・429 は取り直し、ほかの 4xx はすぐ諦める",
+    has(watch, "for (let attempt = 0; attempt <= RETRY_WAITS_MS.length; attempt += 1) {") && has(watch, "if (res.status < 500 && res.status !== 429) break;"),
+  );
+  check("全体の DB を引けなくても、残りの依存と Node の知らせまで進む", has(watch, 'unchecked("全体の DB を引けなかった", e, { pkg: d.name, version: d.version }); continue;'));
+  check("Node の知らせの窓は、前回の定期の実行から取る", has(watch, "const window = await nodeNoticeWindow();") && watch.includes("runs?event=schedule&status=completed"));
+  const wf = read(".github/workflows/advisory-watch.yml");
+  check("workflow が前回の実行を引ける (actions: read)", /\npermissions:\n  contents: read\n(?:  #.*\n)*  actions: read\n/.test(wf));
+
+  console.log("RJ-12 Node の系列を 1 か所で決める (package.json の engines)");
+  const pkg = JSON.parse(read("package.json"));
+  const major = /^(\d+)\.x$/.exec(pkg.engines?.node ?? "")?.[1];
+  check("engines.node が「<系列>.x」の形", Boolean(major));
+  check("package-lock.json の engines が同じ", JSON.parse(read("package-lock.json")).packages[""].engines?.node === pkg.engines?.node);
+  for (const f of ["ci.yml", "advisory-watch.yml"]) {
+    check(`${f} の node-version が同じ系列`, new RegExp(`node-version: ${major}\\n`).test(read(`.github/workflows/${f}`)));
+  }
+  check("見張りが見る Node の系列は engines から取る", watch.includes('process.env.NODE_MAJOR ?? /^(\\d+)/.exec(pkg.engines?.node ?? "")?.[1] ?? "24"'));
+}
+
 if (failures > 0) {
   console.log(`\n${failures} 件の検査が失敗しました`);
   process.exitCode = 1;

@@ -376,7 +376,7 @@ async function fetchInnertubeMeta(videoId: string): Promise<YouTubeMeta> {
 
 /**
  * Internal core — fetches with debug info attached so the diagnostic
- * Server Action can surface exactly which step failed.
+ * helper (`fetchYouTubeMetaWithDebug`) can show exactly which step failed.
  *
  * Strategy order:
  *   1. YouTube Data API v3 — official, handles unlisted/限定公開
@@ -581,9 +581,14 @@ export async function fetchYouTubeMeta(url: string): Promise<YouTubeMeta> {
 }
 
 /**
- * Diagnostic helper — fetches one URL and returns both meta and a
- * per-host attempt log. Surfaced via a Server Action so the user can
- * see exactly why a URL fails (consent redirect / non-200 / regex miss).
+ * 診断用 — 1 本の URL を取りに行き、結果と、取得の段ごとの記録 (どの段が何を
+ * 返したか) を返す。
+ *
+ * ⚠ 2026-12-09 時点で、これを呼ぶ画面も Server Action も無い (保守メニューの
+ * 診断は画面から外れていて、呼ぶ所の無い Server Action `diagnoseYouTubeUrl` は
+ * 精査 RF-4 で外した)。取得が通らなくなったときに、手元の確かめで段ごとの記録を
+ * 見るために残している (記録を取る引数は `fetchYouTubeMetaInternal` の全部の段に
+ * 通っている)。画面に戻すときは、admin だけが呼べる Server Action を足す。
  */
 export async function fetchYouTubeMetaWithDebug(url: string): Promise<{
   meta: YouTubeMeta;
@@ -592,14 +597,6 @@ export async function fetchYouTubeMetaWithDebug(url: string): Promise<{
   const debug: YouTubeMetaDebug = { attempts: [] };
   const meta = await fetchYouTubeMetaInternal(url, debug);
   return { meta, debug };
-}
-
-/** Back-compat alias — prefer `fetchYouTubeMeta` for new code. */
-export async function fetchYouTubeDuration(
-  url: string,
-): Promise<number | null> {
-  const { durationSeconds } = await fetchYouTubeMeta(url);
-  return durationSeconds;
 }
 
 function normalizeDate(raw: string): string | null {

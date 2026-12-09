@@ -402,17 +402,3 @@ export function useRealtimeAllScheduleMemos(
 
   return { memosByDate, refetchAll };
 }
-
-/** Browser-side initial fetch for a single date. */
-export async function fetchScheduleMemosByDate(
-  rawDate: string,
-): Promise<ScheduleSessionMemo[]> {
-  const supabase = createClient();
-  const { data, error } = await supabase
-    .from("schedule_session_memos")
-    .select("*")
-    .eq("raw_date", rawDate)
-    .order("created_at", { ascending: true });
-  if (error || !data) return [];
-  return (data as ScheduleSessionMemoRow[]).map(rowToMemo);
-}

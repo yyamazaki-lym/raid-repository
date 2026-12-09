@@ -70,10 +70,6 @@ export function cronStatusKey(job: CronJob): string {
   return CRON_STATUS_KEY_PREFIX + job;
 }
 
-export function isCronJob(v: unknown): v is CronJob {
-  return typeof v === "string" && (CRON_JOBS as readonly string[]).includes(v);
-}
-
 const OUTCOMES: readonly CronOutcome[] = ["ok", "partial", "skipped", "error"];
 
 function clampReason(reason: string | null | undefined): string | null {

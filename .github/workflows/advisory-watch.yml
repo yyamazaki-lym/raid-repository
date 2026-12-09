@@ -16,6 +16,13 @@
 #
 # PR では、依存・見張りの中身を変えたときだけ動き、Node の知らせは出さない
 # (PR の中身と関係なく 8 日間赤くなるため)。
+#
+# 相手 (GitHub・npm の registry・nodejs.org) に問い合わせられなかった依存は、取り直しの
+# あと「未確認」として失敗にする (2026-12-09 精査 RJ-9。前は緑で終えていた)。相手の
+# 一時的な不調で赤くなったときは、実行をやり直す (Re-run jobs)。
+#
+# Node の知らせは、前回の定期の実行より後に出たものを見る (定期の実行が飛んだ週の分を
+# 落とさない)。前回の実行を引くのに `actions: read` が要る。
 
 name: Advisory Watch
 
@@ -39,6 +46,8 @@ on:
 
 permissions:
   contents: read
+  # 前回の定期の実行の日時を引く (scripts/advisory-watch.mjs の nodeNoticeWindow)
+  actions: read
 
 jobs:
   watch:

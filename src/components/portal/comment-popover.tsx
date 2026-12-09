@@ -6,6 +6,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  returnFocusOnKeyboardClose,
 } from "@/components/ui/popover";
 import type {
   ScheduleComment,
@@ -59,6 +60,9 @@ export function CommentPopover({
   const [hoverEnabled, setHoverEnabled] = useState(false);
   const [updated, setUpdated] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // hover が外れてこちらで閉じたか。閉じたあとのフォーカスの戻し方を決めるのに使う
+  // (下の `finalFocus`)。
+  const closedByHover = useRef(false);
 
   const fingerprint = useMemo(
     () => commentsFingerprint(comments),
@@ -124,14 +128,23 @@ export function CommentPopover({
 
   const scheduleClose = () => {
     cancelClose();
-    closeTimer.current = setTimeout(() => setOpen(false), 120);
+    closeTimer.current = setTimeout(() => {
+      closedByHover.current = true;
+      setOpen(false);
+    }, 120);
+  };
+
+  // 開くたびに印を戻す (前回 hover で閉じた印が、次のキーボードでの閉じ方に残らないように)。
+  const onOpenChange = (next: boolean) => {
+    if (next) closedByHover.current = false;
+    setOpen(next);
   };
 
   const hoverProps = hoverEnabled
     ? {
         onMouseEnter: () => {
           cancelClose();
-          setOpen(true);
+          onOpenChange(true);
         },
         onMouseLeave: scheduleClose,
       }
@@ -153,7 +166,7 @@ export function CommentPopover({
   // で unmount すれば Base UI の `data-open` 属性更新に依存せず確実に
   // node が DOM から外れる。
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
         {...hoverProps}
         className={triggerClass}
@@ -178,17 +191,31 @@ export function CommentPopover({
           align="center"
           sideOffset={6}
           className="glass-popup w-72 max-w-[80vw] p-0"
-          // TODO #72 案 K3: close 時の focus restore を無効化。Base UI Popover
-          // は controlled mode (React 側 setOpen) では openReason を triggerHover
-          // と認識できないため `FloatingFocusManager` が focus management を
-          // disabled にしない (PopoverPopup.js:122 参照)。結果 close 時に trigger
-          // に programmatic focus が戻り、`:focus-visible: true` で
-          // `globals.css * { outline-ring/50 }` の auto outline が visible に
-          // (= ユーザー報告の太い白枠)。`finalFocus={false}` で focus restore を
-          // 無効化することで trigger に focus が戻らず ring が出ない。
-          // a11y trade-off: click outside / escape close でも trigger に focus
-          // 戻らないが、CommentPopover は装飾的トリガーで影響軽微。
-          finalFocus={false}
+          // TODO #72 案 K3: hover で閉じたときは focus を trigger に戻さない。
+          // Base UI Popover は controlled mode (React 側 setOpen) では openReason
+          // を triggerHover と認識できないため `FloatingFocusManager` が focus
+          // management を disabled にしない (PopoverPopup.js:122 参照)。結果
+          // close 時に trigger に programmatic focus が戻り、`:focus-visible: true`
+          // で `globals.css * { outline-ring/50 }` の auto outline が visible に
+          // (= ユーザー報告の太い白枠)。
+          //
+          // 2026-12-09 精査 RI-1 の残り: 前は `finalFocus={false}` で、どの閉じ方でも
+          // 戻さなかった。キーボードで開いて Esc で閉じると、フォーカスがページの
+          // 先頭へ飛び、表の中の元の場所を見失う。hover で閉じたとき (こちらで
+          // `setOpen(false)` したとき) だけ戻さず、ほかは `returnFocusOnKeyboardClose`
+          // に任せる (キーボードで閉じたときだけ戻す。マウスで外側を押したときは
+          // 戻さない)。⚠ hover で閉じたかを自分で持つのは、こちらで閉じると Base UI が
+          // 理由を知らず、「直前の入力がキーボードだったか」だけで決まってしまうため。
+          // 実測 (2026-12-09): 印を持たない形だと、矢印キーでスクロールしたあと
+          // (フォーカスは本文) にマウスを載せて外すだけで、ボタンにフォーカスと白い枠が
+          // 戻った。印を持つ形では戻らない。
+          finalFocus={(closeType) => {
+            if (closedByHover.current) {
+              closedByHover.current = false;
+              return false;
+            }
+            return returnFocusOnKeyboardClose(closeType);
+          }}
           // Same hover semantics on the popup so moving the cursor onto the
           // content keeps it open.
           onMouseEnter={hoverEnabled ? cancelClose : undefined}
