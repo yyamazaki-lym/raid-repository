@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
+import { noPermissionError } from "@/lib/text-length-error";
 import { httpUrlError } from "@/lib/url-validation";
 
 /**
@@ -88,7 +89,8 @@ export async function updateCategoryBisLinkAction(
   if (err) return { ok: false, reason: err };
 
   const supabase = await createClient();
-  const { error } = await supabase
+  // 2026-12-10 (監査 RG-12): 0 行 (消された行・DB 側の権限) を成功にしない。
+  const { data: updated, error } = await supabase
     .from("category_bis_links")
     .update({
       label: input.label.trim(),
@@ -97,8 +99,12 @@ export async function updateCategoryBisLinkAction(
       owner_name: trimOrNull(input.ownerName),
       note: trimOrNull(input.note),
     })
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) return { ok: false, reason: dbError("BiS リンク更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   revalidateQuietly();
   return { ok: true };
 }

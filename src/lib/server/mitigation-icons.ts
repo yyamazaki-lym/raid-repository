@@ -133,7 +133,13 @@ async function fetchBytes(
 ): Promise<Uint8Array | null> {
   const hit = memo.get(url);
   if (hit && Date.now() - hit.at < TTL_MS) {
-    log.push(`${label}: (キャッシュ) ${hit.body ? "取得済み" : "取得失敗"}`);
+    // 診断の行は英語表示で client が訳す (server-text-en.ts)。差し込みの中に
+    // 日本語を入れると訳せないので、文ごとに分けて書く (2026-12-10 監査 RI-8)。
+    log.push(
+      hit.body
+        ? `${label}: (キャッシュ) 取得済み`
+        : `${label}: (キャッシュ) 取得失敗`,
+    );
     return hit.body;
   }
   let body: Uint8Array | null = null;
@@ -365,19 +371,18 @@ export const detectMitigationIcons = cache(
       const top = [...candidates]
         .sort((a, b) => b.cells.length - a.cells.length)
         .slice(0, 5)
-        .map(
-          (c) =>
-            `${c.sheet} ${c.row + 1}行目 ${c.cells.length}件 (${c.cells
-              .slice(0, 3)
-              .map((x) => letterOf(x.column))
-              .join(",")})`,
-        );
+        .map((c) => {
+          const cols = c.cells
+            .slice(0, 3)
+            .map((x) => letterOf(x.column))
+            .join(",");
+          return `${c.sheet} の ${c.row + 1} 行目に ${c.cells.length} 件 (${cols})`;
+        });
       log.push(`候補: ${top.join(" / ")}`);
-      log.push(
-        `チェック列: ${checkColumns.slice(0, 8).map(letterOf).join(",")}${
-          checkColumns.length > 8 ? "…" : ""
-        }`,
-      );
+      const checkCols =
+        checkColumns.slice(0, 8).map(letterOf).join(",") +
+        (checkColumns.length > 8 ? "…" : "");
+      log.push(`チェック列: ${checkCols}`);
       return {
         ok: false,
         reason:
@@ -387,9 +392,8 @@ export const detectMitigationIcons = cache(
     }
 
     const { best, overlap } = picked;
-    log.push(
-      `採用${forced ? " (手動指定)" : ""}: ${best.sheet} の ${best.row + 1} 行目 / アイコン ${best.cells.length} 件 / チェック列との一致 ${overlap} 件`,
-    );
+    const pickedLine = `採用: ${best.sheet} の ${best.row + 1} 行目 / アイコン ${best.cells.length} 件 / チェック列との一致 ${overlap} 件`;
+    log.push(forced ? `${pickedLine} (手動指定)` : pickedLine);
 
     // 自動選択が外れたときに選び直せるよう、見込みのある候補を渡す。
     // シートごとに最も有力な行だけに絞る (同一シートで数百行出るため)。
@@ -426,10 +430,11 @@ export const detectMitigationIcons = cache(
       );
       if (rows) {
         byColumn = buildAutoColumnLabels(grid, rows);
+        const readCount = Object.keys(byColumn).length;
         log.push(
-          `見出し行: ${best.sheet} の ${rows.abilityRow + 1} 行目をアビリティ名、${
-            rows.jobRow !== null ? `${rows.jobRow + 1} 行目をジョブ名` : "ジョブ名は無し"
-          }として読み取り (${Object.keys(byColumn).length} 列)`,
+          rows.jobRow !== null
+            ? `見出し行: ${best.sheet} の ${rows.abilityRow + 1} 行目をアビリティ名、${rows.jobRow + 1} 行目をジョブ名として読み取り (${readCount} 列)`
+            : `見出し行: ${best.sheet} の ${rows.abilityRow + 1} 行目をアビリティ名として読み取り、ジョブ名は無し (${readCount} 列)`,
         );
       } else {
         log.push("見出し行: アビリティ名の行を特定できませんでした");
@@ -467,7 +472,9 @@ export const detectMitigationIcons = cache(
       ok: true,
       icons,
       namedCount: icons.filter((i) => i.guessedName !== null).length,
-      source: `${via} / ${best.sheet} ${best.row + 1}行目`,
+      // 英語表示では client が訳す (server-text-en.ts の雛形)。シート名に空白が
+      // あっても切れ目が分かるよう、行は括弧に入れる (2026-12-10 監査 RI-8)。
+      source: `${via} / ${best.sheet} (${best.row + 1} 行目)`,
       selected: keyOf(best),
       candidates: candidateList,
       diagnostics: log,

@@ -27,6 +27,7 @@ import {
 } from "@/lib/recruitment-templates-client";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { cn } from "@/lib/utils";
@@ -72,6 +73,7 @@ export function RecruitmentTemplatesPopoverBody({
   // optimistic state を共有する (どちらもグローバル sort_order を更新)。
   const { optimisticOrder, sensors, commit, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setRecruitmentTemplateOrder });
+  const dndAccessibility = useReorderAccessibility();
 
   const ordered = useMemo(
     () => applyOptimisticOrder(templates, optimisticOrder),
@@ -205,6 +207,7 @@ export function RecruitmentTemplatesPopoverBody({
         // (category-list.tsx の詳しい注記を参照)。
         id="dnd-recruitment-sections"
         sensors={sensors}
+        accessibility={dndAccessibility}
         collisionDetection={closestCenter}
         onDragEnd={onCategoryDragEnd}
       >
@@ -276,10 +279,12 @@ function SortableCategorySection({
   onRowDragEnd: (event: DragEndEvent) => void;
 }) {
   const m = useMessages();
+  const dndAccessibility = useReorderAccessibility();
   const {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -301,7 +306,6 @@ function SortableCategorySection({
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
       className={cn(
         "rounded-sm border border-border/40 bg-secondary/15",
         isDragging && "shadow-[0_8px_24px_-8px_rgba(0,0,0,0.5)]",
@@ -311,6 +315,8 @@ function SortableCategorySection({
         {/* section 全体の drag handle (ヘッダー位置) */}
         <button
           type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
           {...listeners}
           aria-label={m.recruitmentBody.blockDragAria(displayName)}
           title={m.recruitmentBody.blockDragTitle}
@@ -373,6 +379,7 @@ function SortableCategorySection({
           // (同一 id の要素が複数できると describedby の参照が壊れる)。
           id={`dnd-recruitment-rows-${groupKey}`}
           sensors={sensors}
+          accessibility={dndAccessibility}
           collisionDetection={closestCenter}
           onDragEnd={onRowDragEnd}
         >
@@ -418,6 +425,7 @@ function SortableTemplateRow({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -432,7 +440,6 @@ function SortableTemplateRow({
     <li
       ref={setNodeRef}
       style={style}
-      {...attributes}
       className={cn(
         "flex items-start gap-1 rounded-sm",
         isTop &&
@@ -442,6 +449,8 @@ function SortableTemplateRow({
     >
       <button
         type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
         {...listeners}
         aria-label={m.recruitmentBody.rowDragAria(label)}
         title={m.recruitmentBody.rowDragTitle}

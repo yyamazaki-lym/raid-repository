@@ -768,6 +768,7 @@ export const ja = {
     remedy3After:
       "— 下の「詳細診断」を開いて「v2 currentUser」が想定通りのユーザーになっているか確認",
     reportSamplesSummary: (n: number) => `取得済みレポート (新しい順・上位 ${n} 件)`,
+    untitledReport: "(無題のレポート)",
     diagSummary: "詳細診断（v2 / HTML スクレイプの取得状況）",
     dateMismatchTitle: "video 日付とレポート日付がズレている",
     dateMatchTitle: "video 日付と一致",
@@ -1629,6 +1630,7 @@ export const en: SettingsMessages = {
     remedy3After:
       "— open “Diagnostics” below and check that “v2 currentUser” is the expected user",
     reportSamplesSummary: (n) => `Fetched reports (newest first, top ${n})`,
+    untitledReport: "(untitled report)",
     diagSummary: "Diagnostics (v2 / HTML scrape results)",
     dateMismatchTitle: "Video date and report date differ",
     dateMatchTitle: "Matches the video date",

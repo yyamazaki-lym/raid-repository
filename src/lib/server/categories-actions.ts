@@ -42,7 +42,7 @@ import {
   isFirstFloorPracticeTitle,
 } from "@/lib/clear-detection";
 import { videoBelongsToCategory } from "@/lib/content-groups";
-import { textLengthError } from "@/lib/text-length-error";
+import { noPermissionError, textLengthError } from "@/lib/text-length-error";
 import {
   CATEGORY_DESCRIPTION_MAX,
   CATEGORY_NAME_MAX,
@@ -148,6 +148,32 @@ function isUniqueViolation(error: unknown): boolean {
     (error as { code?: unknown }).code === "23505"
   );
 }
+
+/**
+ * Postgres の「上限を超えた」(54000 = program_limit_exceeded) か。
+ *
+ * 2026-12-10 (監査 RH-4): `category_links` の UNIQUE (category_id, kind, url) は
+ * btree の索引で、**索引の 1 行は約 2,700 バイトまで** (8kB のページの 1/3)。
+ * 入力の上限 (`LINK_URL_MAX` = 4096 字) より手前にあるので、2,700 バイトを
+ * 超えて、かつ圧縮の効かない URL (図の中身を丸ごと URL に入れる共有リンクなど)
+ * は `index row size … exceeds btree … maximum` で弾かれる。以前はこれが
+ * 「リンク作成に失敗しました」としか出ず、原因が分からなかった。
+ *
+ * ⚠ 机上の計算と Postgres の仕様からの対応で、**実 DB では起こしていない**
+ * (共有 DB に書かずに再現できない)。上限そのものを上げるには索引の作り直し
+ * (schema の変更) が要る。
+ */
+function isIndexRowTooLarge(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "54000"
+  );
+}
+
+/** {@link isIndexRowTooLarge} のときに返す文。 */
+const URL_TOO_LONG_FOR_INDEX =
+  "URL が長すぎて登録できませんでした（短い URL にしてください）";
 
 /**
  * Server Action: fetch the Discord guild's role list for the category
@@ -456,14 +482,26 @@ export async function updateCategoryAction(
     normalized.youtube_playlist_ids = ids.length > 0 ? ids : null;
   }
 
+  // 変える列が 1 つも無いときは何もしない (空の更新は 0 行で返るので、
+  // 下の「0 行は失敗」に当てない)。
+  if (Object.values(normalized).every((v) => v === undefined)) return { ok: true };
+
   const supabase = await createClient();
-  const { error } = await supabase
+  // 2026-12-10 (監査 RG-12): `.select("id")` で実際に変わった行を数える。
+  // PostgREST は、対象が消えていても・DB 側の権限 (RLS) で弾かれても、
+  // UPDATE / DELETE を**エラーにせず 0 行**で返す。数えないと、何も変わって
+  // いないのに「更新しました」と出ていた (このファイルの下の更新・削除も同じ)。
+  const { data: updated, error } = await supabase
     .from("categories")
     .update(normalized)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) {
     if (isUniqueViolation(error)) return { ok: false, reason: "duplicate slug" };
     return { ok: false, reason: dbError("カテゴリ更新", error) };
+  }
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
   }
   revalidateCategoryPages();
   return { ok: true };
@@ -553,8 +591,18 @@ export async function deleteCategoryAction(
     console.warn("[category-delete] storage url collect failed:", e);
   }
 
-  const { error } = await supabase.from("categories").delete().eq("id", id);
+  const { data: deleted, error } = await supabase
+    .from("categories")
+    .delete()
+    .eq("id", id)
+    .select("id");
   if (error) return { ok: false, reason: dbError("カテゴリ削除", error) };
+  // 2026-12-10 (監査 RG-12): 行が消えていないなら、画像の後始末へ進まない。
+  // 以前は削除が 0 行でも「成功」として下の掃除まで走った (行は残っている
+  // のに、その行が指す画像だけが消える)。
+  if (!deleted || deleted.length === 0) {
+    return { ok: false, reason: noPermissionError("delete") };
+  }
 
   if (storageCleanup.size > 0) {
     try {
@@ -607,11 +655,15 @@ export async function updateCategoryStatusAction(
   if (!auth.ok) return { ok: false, reason: auth.reason };
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("categories")
     .update({ status })
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) return { ok: false, reason: dbError("ステータス更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   revalidateCategoryPages();
   return { ok: true };
 }
@@ -2966,6 +3018,9 @@ export async function createCategoryLinkAction(input: {
     if (isUniqueViolation(error)) {
       return { ok: false, reason: "同じ URL が既に登録されています" };
     }
+    if (isIndexRowTooLarge(error)) {
+      return { ok: false, reason: URL_TOO_LONG_FOR_INDEX };
+    }
     return { ok: false, reason: dbError("リンク作成", error) };
   }
   return { ok: true, linkId: data.id as string };
@@ -3062,15 +3117,24 @@ export async function updateCategoryLinkAction(
   if ("logs_url" in patch) {
     dbPatch.logs_url_source = "manual";
   }
-  const { error } = await supabase
+  if (Object.keys(dbPatch).length === 0) return { ok: true };
+  const { data: updated, error } = await supabase
     .from("category_links")
     .update(dbPatch)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) {
     if (isUniqueViolation(error)) {
       return { ok: false, reason: "同じ URL が既に登録されています" };
     }
+    if (isIndexRowTooLarge(error)) {
+      return { ok: false, reason: URL_TOO_LONG_FOR_INDEX };
+    }
     return { ok: false, reason: dbError("リンク更新", error) };
+  }
+  // 0 行 = 消されたか、DB 側の権限で弾かれた (監査 RG-12)。
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
   }
   return { ok: true };
 }
@@ -3203,11 +3267,15 @@ export async function setCategoryLinkFavoriteAction(
   const auth = await assertAdminResult();
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("category_links")
     .update({ is_favorite: isFavorite })
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) return { ok: false, reason: dbError("お気に入り更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   return { ok: true };
 }
 
@@ -4246,14 +4314,18 @@ export async function setMitigationSheetTabsAction(
   }
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("categories")
     .update({
       mitigation_sheet_tabs:
         cleaned.length > 0 ? JSON.stringify(cleaned) : null,
     })
-    .eq("id", categoryId);
+    .eq("id", categoryId)
+    .select("id");
   if (error) return { ok: false, reason: dbError("層タブ保存", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   try {
     revalidatePath("/category", "layout");
   } catch {
@@ -4308,14 +4380,18 @@ export async function setMitigationColumnLabelsAction(
   if (Object.keys(cleaned).length > 0) all[key] = cleaned;
   else delete all[key];
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("categories")
     .update({
       mitigation_column_labels:
         Object.keys(all).length > 0 ? JSON.stringify(all) : null,
     })
-    .eq("id", categoryId);
+    .eq("id", categoryId)
+    .select("id");
   if (error) return { ok: false, reason: dbError("列名の保存", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   try {
     revalidatePath("/category", "layout");
   } catch {

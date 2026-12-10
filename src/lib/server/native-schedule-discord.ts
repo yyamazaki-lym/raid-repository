@@ -5,6 +5,7 @@ import {
   discordTimestamp,
   formatAttendanceTimesHint,
   normalizeAttendanceTime,
+  rawDateWithTimes,
   sessionStartUnixSeconds,
 } from "@/lib/schedule/attendance-times";
 
@@ -444,6 +445,9 @@ async function buildMessage(
   // ロケールで「9月8日(火) 21:00」「3 時間後」に描画される。日付が解釈
   // できない raw_date では空文字 (行末の空白は下で trim)。
   const startUnix = sessionStartUnixSeconds(session.raw_date, startTime);
+  // 文面に出す日付。`raw_date` は作った時の時刻入りの文字列なので、いまの
+  // 時刻に合わせてから出す (2026-12-10、`rawDateWithTimes` の説明を参照)。
+  const dateLabel = rawDateWithTimes(session.raw_date, startTime, endTime);
   const discordTime = discordTimestamp(startUnix, "F");
   const discordRelative = discordTimestamp(startUnix, "R");
 
@@ -465,7 +469,7 @@ async function buildMessage(
     const noteBlock = note ? `📝 ${note}\n` : "";
     const replacements: Record<string, string> = {
       "{mention}": mentionPrefix,
-      "{date}": session.raw_date,
+      "{date}": dateLabel,
       "{day}": session.day_of_week,
       "{time_start}": startTime,
       "{time_end}": endTime,
@@ -499,7 +503,7 @@ async function buildMessage(
   const lines: string[] = [];
   lines.push(`${mentionPrefix}${scheduleBlock}本日の固定活動予定日です`);
   lines.push("");
-  lines.push(`📅 ${session.raw_date} (${session.day_of_week})`);
+  lines.push(`📅 ${dateLabel} (${session.day_of_week})`);
   lines.push(
     discordRelative
       ? `🕘 ${startTime} 〜 ${endTime} (${discordRelative})`

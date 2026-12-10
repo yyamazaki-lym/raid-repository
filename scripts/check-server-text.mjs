@@ -27,6 +27,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -61,6 +62,20 @@ try {
       "src/lib/i18n/server-text.ts",
       "src/lib/i18n/server-text-en.ts",
       "--outDir", outDir,
+      "--target", "es2022",
+      "--module", "es2022",
+      "--moduleResolution", "bundler",
+      "--strict",
+    ],
+    { stdio: "inherit" },
+  );
+  // 別の階層のファイルを一緒に渡すと出力の階層が変わるので、分けて出す。
+  execFileSync(
+    process.execPath,
+    [
+      "node_modules/typescript/bin/tsc",
+      "src/lib/text-length-error.ts",
+      "--outDir", join(outDir, "tle"),
       "--target", "es2022",
       "--module", "es2022",
       "--moduleResolution", "bundler",
@@ -106,6 +121,33 @@ try {
   check("文字列の後ろに続きがある理由", tr("暗号化保存に失敗: invalid key"), "Failed to store encrypted: invalid key");
   check("辞書に無い日本語はそのまま", tr("未知のエラーです"), "未知のエラーです");
   check("出席サマリー (文全体が「…に失敗しました」の固定文言)", tr("出席サマリーの取得に失敗しました"), "Failed to load the attendance summary");
+  // 2026-12-10: 差し込みつきの見出し (`${step.table} 削除`) が、固定の見出しを
+  // 先に食って「重複 Failed to delete logs」になっていた。
+  check("固定の見出しは、差し込みつきの見出しより先に当たる", tr("重複 logs 削除に失敗しました"), "Failed to delete duplicate Logs");
+  check("同上 (チャンネル ID)", tr("チャンネル ID 削除に失敗しました"), "Failed to delete the channel ID");
+  // 2026-12-10 監査 RI-8: 結果の別の欄と診断の行。
+  check("軽減表の読み取り元", tr("HTML ビュー / 4層 前半 (3 行目)"), "HTML view / 4層 前半 (row 3)");
+  check("同期の取得ソース", tr("(取得ソース: v2-owned+html-scrape)"), "(source: v2-owned+html-scrape)");
+  check(
+    "診断: 見出しに空白がある行",
+    tr("xlsx ダウンロード: 失敗 (fetch failed)"),
+    "xlsx download: failed (fetch failed)",
+  );
+  check(
+    "診断: 候補の一覧",
+    tr("候補: A の 3 行目に 5 件 (B,C) / B の 4 行目に 2 件 (D)"),
+    "Candidates: A row 3: 5 icons (B,C) / B row 4: 2 icons (D)",
+  );
+  check(
+    "診断: 手で選んだ採用の行",
+    tr("採用: S1 の 3 行目 / アイコン 5 件 / チェック列との一致 4 件 (手動指定)"),
+    "Picked: S1, row 3 / 5 icons / 4 matching check columns (picked by hand)",
+  );
+  check(
+    "継ぎ足した文 (経路の名前 + 理由)",
+    tr("guild から自動: 今回の発見枠が埋まったので次回に回します"),
+    "From the guild: this run's discovery quota is full, so it is deferred to the next run",
+  );
 
   console.log("   トーストの差し替え");
   {
@@ -187,6 +229,135 @@ try {
       .filter(([ja, en]) => (ja.match(/\$\{/g) ?? []).length !== new Set(en.match(/\{\d+\}/g) ?? []).size)
       .map(([k]) => k);
     check("雛形の差し込みの数が訳と合う", holes, []);
+    // 2026-12-10 監査 RI-8: 上の抽出は `reason: "…"` と `dbError("…")` の形しか
+    // 拾わない。検証関数の `return "…"`、条件式の枝、定数、投げる Error、
+    // 文の継ぎ足し、結果の別の欄 (`source` / `discoveryNote` / 診断の行) は
+    // 素通りで、英語表示に日本語が 130 件ほど残っていた。そこで構文木から
+    // **日本語を含む文字列をすべて**拾い、訳す処理に通して日本語が残らない
+    // ことを見る (辞書のキーの有無ではなく振る舞いで見るので、固定の文言を
+    // 継ぎ足した形も通る)。画面の表示言語で訳す対象でないものは、理由を
+    // 付けて下の表に載せる。
+    const ts = createRequire(import.meta.url)("typescript");
+    // ファイル全体が対象外のもの。
+    const EXEMPT_FILES = {
+      "src/lib/server/discord-attendance.ts": "Discord のボタンへの返事 (Discord の中に出る)",
+      "src/lib/server/db-error.ts": "「{見出し}に失敗しました」を作る所 (見出しは上で見ている)",
+      "src/lib/text-length-error.ts": "自前の locale 引数で英語を返す (サーバーから既定で呼ぶ分は下で見る)",
+    };
+    // 文字列ごとの対象外。使われなくなった行はここで落ちる (棚卸し)。
+    const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+    const EXEMPT_TEXTS = {
+      // サーバーのログ (console) は別に除いている。ここは console の外。
+      "src/lib/server/categories-actions.ts": [
+        "未着手", // DB に入れる進行状況の値
+        "Google フォト", // DB に入れる既定の題
+      ],
+      "src/lib/server/cron-status.ts": [
+        // Discord への失敗の通知
+        "Discord 取り込み",
+        "FFLogs 同期",
+        "スケジュールのスナップショット",
+        "出欠の催促",
+        "開催確定の通知",
+        "⚠ 自動処理「0」が失敗しました",
+        "\n設定 → 自動処理 で最終実行を確認できます (同じ失敗が続く間は再通知しません)",
+      ],
+      "src/lib/server/attendance-reminder.ts": [
+        // ReminderReadError の「どの表か」。サーバーのログにだけ出す
+        "予定",
+        "スケジュール",
+        "メンバー",
+        "出欠",
+      ],
+      "src/lib/server/discord-import.ts": ["Discord 取り込み (by 0)"], // DB に入れる説明
+      "src/lib/server/youtube-playlist-import.ts": ["YouTube 再生リストから取り込み (0)"], // 同上
+      "src/lib/server/session-logs-video-bridge.ts": ["手動登録 Logs (日付連携バックフィル)"], // DB に入れる題
+      "src/lib/server/fflogs.ts": ["(無題のレポート)"], // 同期の明細の題。画面には出していない
+      "src/lib/server/native-schedule-actions.ts": WEEKDAYS, // DB に入れる raw_date の曜日
+      "src/lib/server/native-schedule-placeholders.ts": WEEKDAYS, // Discord の文面の差し込み
+      "src/lib/server/native-schedule-discord.ts": [
+        // Discord への通知の本文
+        "出欠 (回答済み 0/0):",
+        "　未回答: 0",
+        "00本日の固定活動予定日です",
+      ],
+    };
+    const usedExempt = new Set();
+    const untranslated = [];
+    let inspected = 0;
+    const astFiles = [...files, "src/lib/sheet-icons.ts"];
+    for (const f of astFiles) {
+      const rel = relative(".", f).replace(/\\/g, "/");
+      if (EXEMPT_FILES[rel]) {
+        usedExempt.add(rel);
+        continue;
+      }
+      const src = readFileSync(f, "utf8");
+      const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true);
+      const underConsole = (node) => {
+        for (let p = node.parent; p; p = p.parent) {
+          if (ts.isCallExpression(p) && /^console\./.test(p.expression.getText(sf))) return true;
+        }
+        return false;
+      };
+      const visit = (node) => {
+        const isStr = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+        if (isStr || ts.isTemplateExpression(node)) {
+          // 差し込みは "0" に置いて試す (差し込まれる日本語は、それ自体が別の
+          // 文字列として下で検査される)。
+          const text = isStr
+            ? node.text
+            : node.head.text + node.templateSpans.map((s) => "0" + s.literal.text).join("");
+          const p = node.parent;
+          const skip =
+            !JA.test(text) ||
+            ts.isLiteralTypeNode(p) || // 型の中の文字列
+            ((ts.isPropertyAssignment(p) || ts.isPropertySignature(p)) && p.name === node) || // 欄の名前
+            underConsole(node);
+          if (!skip) {
+            inspected += 1;
+            const exempt = EXEMPT_TEXTS[rel]?.includes(text);
+            if (exempt) usedExempt.add(`${rel}\u0000${text}`);
+            // 見出し (`dbError(見出し, …)`) は「…に失敗しました」を付けた形で訳される。
+            else if (JA.test(tr(text)) && JA.test(tr(`${text}に失敗しました`))) {
+              const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+              untranslated.push(`${rel}:${line} ${text.replace(/\n/g, "⏎").slice(0, 60)}`);
+            }
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+    check("reason の形でない日本語の文字列も、訳すと日本語が残らない", untranslated, []);
+    check("棚卸しが空でない (検査が壊れていない)", inspected > 500, true);
+    const unusedExempt = [
+      ...Object.keys(EXEMPT_FILES).filter((k) => !usedExempt.has(k)),
+      ...Object.entries(EXEMPT_TEXTS).flatMap(([file, texts]) =>
+        texts.filter((t) => !usedExempt.has(`${file}\u0000${t}`)).map((t) => `${file}: ${t}`),
+      ),
+    ];
+    check("対象外の表に、使われていない行が無い", unusedExempt, []);
+    // `textLengthError()` をサーバーから呼ぶ所は locale を渡さないので、日本語で
+    // 返る。全部の欄について、訳すと日本語が残らないこと。
+    const tle = await import(pathToFileURL(join(outDir, "tle", "text-length-error.js")).href);
+    const lengthLeft = ["body", "label", "note", "name", "title", "url", "description"]
+      .map((field) => tr(tle.textLengthError([{ field, value: "xx", max: 1 }])))
+      .filter((s) => JA.test(s));
+    check("textLengthError (日本語) の全部の欄が訳される", lengthLeft, []);
+    check(
+      "textLengthError の訳は、自前の英語と同じ文になる",
+      tr(tle.textLengthError([{ field: "title", value: "xx", max: 1 }])),
+      tle.textLengthError([{ field: "title", value: "xx", max: 1 }], "en"),
+    );
+    // `noPermissionError()` も同じ (0 行の更新・削除を失敗にする所から呼ぶ)。
+    for (const action of ["update", "delete"]) {
+      check(
+        `noPermissionError("${action}") の訳は、自前の英語と同じ文になる`,
+        tr(tle.noPermissionError(action)),
+        tle.noPermissionError(action, "en"),
+      );
+    }
     if (process.argv.includes("--stale")) {
       const stale = [
         ...Object.keys(SERVER_TEXT_EN.exact).filter((k) => !literals.has(k)),

@@ -415,6 +415,16 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Enter a display name",
     "解除できませんでした（権限がない可能性があります）":
       "Could not remove it (you may not have permission)",
+    // `noPermissionError()` (src/lib/text-length-error.ts)。サーバーからは locale
+    // を渡さずに呼ぶので日本語で返る。訳は同じ関数の英語と揃える。
+    "更新できませんでした（権限がない可能性があります）":
+      "Could not update it (you may not have permission)",
+    "削除できませんでした（権限がない可能性があります）":
+      "Could not delete it (you may not have permission)",
+    "URL が長すぎて登録できませんでした（短い URL にしてください）":
+      "The URL is too long to save (use a shorter URL)",
+    "メンバーの一覧に自分の行が無いため、コメントを保存できませんでした":
+      "Your comment could not be saved because you are not in the member list",
     "通知の種類が不正です":
       "Invalid notification type",
     "通知先チャンネル ID 未設定":
@@ -510,6 +520,89 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Possibly a private report — ",
     "cookie: 未登録":
       "cookie: not set",
+    // 2026-12-10 (監査 RI-8): `reason: "…"` の形でないため検査に掛からず、訳が
+    // 抜けていたもの (検証関数の return・条件式・定数・投げる Error・文の継ぎ足し)。
+    "ラベルを入力してください":
+      "Enter a label",
+    "ラベルが長すぎます":
+      "The label is too long",
+    "ジョブ名が長すぎます":
+      "The job name is too long",
+    "担当者名が長すぎます":
+      "The owner name is too long",
+    "メモが長すぎます":
+      "The note is too long",
+    "Discord ID (17〜20 桁の数字) またはローカルキー (local_<英数字>, 3〜32 文字) を入力してください":
+      "Enter a Discord ID (a 17–20 digit number) or a local key (local_<alphanumerics>, 3–32 characters)",
+    "FFLogs にリダイレクトされました — session cookie が期限切れか無効です。fflogs.com に再ログインして cookie を取り直してください":
+      "FFLogs redirected the request — the session cookie has expired or is invalid. Log in to fflogs.com again and copy a fresh cookie",
+    "セットが見つかりませんでした (URL を確認してください)":
+      "The set was not found (check the URL)",
+    "シートが非公開です（「ウェブに公開」または「リンクを知っている全員が閲覧可」が必要）":
+      "The sheet is private (it must be published to the web, or shared so that anyone with the link can view)",
+    "アルバムページが大きすぎます":
+      "The album page is too large",
+    // 同期の結果文に入る経路の名前。訳は `logsNotify.routeLabels` (dict/settings.ts) と揃える。
+    "guild から自動":
+      "From the guild",
+    "自分のアカウントから自動":
+      "From your account",
+    "guild ID が未設定です":
+      "the guild ID is not set",
+    "FFLogs OAuth が未接続です":
+      "FFLogs OAuth is not connected",
+    "除外リストを読めなかったため、今回の発見は見送りました":
+      "The exclusion list could not be read, so discovery was skipped this time",
+    "今回の発見枠が埋まったので次回に回します":
+      "this run's discovery quota is full, so it is deferred to the next run",
+    "新しいレポートはありませんでした":
+      "No new reports",
+    "v2: 権限なし":
+      "v2: no permission",
+    " (SECRET_ENCRYPTION_KEY と SUPABASE_SERVICE_ROLE_KEY を env に設定してください)":
+      " (set SECRET_ENCRYPTION_KEY and SUPABASE_SERVICE_ROLE_KEY in the environment)",
+    " (SECRET_ENCRYPTION_KEY と SUPABASE_SERVICE_ROLE_KEY を Vercel の env に設定してから再連携してください)":
+      " (set SECRET_ENCRYPTION_KEY and SUPABASE_SERVICE_ROLE_KEY in Vercel's environment, then connect again)",
+    " — Supabase の SQL Editor で supabase/schema.sql を再実行してください":
+      " — re-run supabase/schema.sql in the Supabase SQL Editor",
+    "対象の開催予定なし":
+      "No upcoming sessions to remind about",
+    "未入力者なし":
+      "Everyone has answered",
+    "時間切れ":
+      "Timed out",
+    "練習ログを読めませんでした":
+      "Could not read the practice log",
+    "手動の記録を読めませんでした":
+      "Could not read the manual records",
+    "SECRET_ENCRYPTION_KEY が未設定です。`openssl rand -hex 32` で 32 バイトの鍵を生成して env に設定してください":
+      "SECRET_ENCRYPTION_KEY is not set. Generate a 32-byte key with `openssl rand -hex 32` and set it in the environment",
+    "SECRET_ENCRYPTION_KEY は 64 文字の hex (= 32 バイト) で指定してください":
+      "SECRET_ENCRYPTION_KEY must be 64 hex characters (= 32 bytes)",
+    "encrypted_value のフォーマットが不正です":
+      "Invalid encrypted_value format",
+    "iv の長さが不正です":
+      "Invalid IV length",
+    "SUPABASE_SERVICE_ROLE_KEY / NEXT_PUBLIC_SUPABASE_URL が未設定":
+      "SUPABASE_SERVICE_ROLE_KEY / NEXT_PUBLIC_SUPABASE_URL is not set",
+    "YOUTUBE_API_KEY 未設定 — 限定公開動画は取得不可":
+      "YOUTUBE_API_KEY is not set — unlisted videos cannot be fetched",
+    // 軽減表のアイコンの読み取り元 (`source` の先頭)。
+    "HTML ビュー":
+      "HTML view",
+    // 軽減表のアイコン判定の診断 (mitigation-icons.ts の `log.push`)。
+    "xlsx ダウンロード":
+      "xlsx download",
+    "CSV (層の照合用)":
+      "CSV (to identify the tab)",
+    "xlsx: 通常の共有 URL ではないため試行せず (公開専用 URL)":
+      "xlsx: not tried because this is not a normal share URL (publish-only URL)",
+    "xlsx: zip として読めませんでした (ログイン画面の可能性)":
+      "xlsx: could not be read as a zip (possibly a login page)",
+    "シート照合: 決め手に欠けたため、チェック列の重なりで選びます":
+      "Sheet match: inconclusive, so choosing by overlap with the check columns",
+    "見出し行: アビリティ名の行を特定できませんでした":
+      "Header rows: could not identify the ability-name row",
   },
   templates: {
     "${row} 行目: 日時の形式が不正です":
@@ -582,6 +675,81 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Failed to load the settings: {0}",
     "難易度ラベルは ${DIFFICULTY_LABEL_MAX_LENGTH} 文字以内です":
       "The difficulty label must be {0} characters or fewer",
+    // 2026-12-10 (監査 RI-8): 条件式・投げる Error・結果の欄に入る雛形。
+    "XivGear API エラー (${res.status})":
+      "XivGear API error ({0})",
+    "シート取得に失敗しました (${res.status})":
+      "Failed to fetch the sheet ({0})",
+    "数値 ID「${username}」は使えません — fflogs.com/profile の表示名（display name）を入力してください":
+      'The numeric ID "{0}" cannot be used — enter the display name shown on fflogs.com/profile',
+    "表示名「${username}」が API に拒否されました — fflogs.com/profile と一致しているか確認":
+      'The display name "{0}" was rejected by the API — check that it matches fflogs.com/profile',
+    'アルバムを取得できませんでした (HTTP ${res?.status ?? "?"})':
+      "Could not fetch the album (HTTP {0})",
+    "(取得ソース: ${usedSource})":
+      "(source: {0})",
+    "${via} / ${best.sheet} (${best.row + 1} 行目)":
+      "{0} / {1} (row {2})",
+    // 軽減表のアイコン判定の診断 (mitigation-icons.ts の `log.push` と
+    // sheet-icons.ts の `rejectedIdentified`)。
+    "${label}: (キャッシュ) 取得済み":
+      "{0}: (cached) fetched",
+    "${label}: (キャッシュ) 取得失敗":
+      "{0}: (cached) fetch failed",
+    "${label}: サイズ超過 (${Math.round(buf.byteLength / 1e6)}MB)":
+      "{0}: too large ({1}MB)",
+    "${label}: 失敗 (${e instanceof Error ? e.message : String(e)})":
+      "{0}: failed ({1})",
+    "xlsx: IMAGE 数式 ${formulaCount} 件 / 埋め込み画像 ${mediaCount} 件 (候補 ${byRow.size} 行)":
+      "xlsx: {0} IMAGE formulas / {1} embedded images ({2} candidate rows)",
+    "シート照合: 「${hit.sheet}」に確定 (CSV にシート名そのものが出現)":
+      'Sheet match: decided on "{0}" (the sheet name itself appears in the CSV)',
+    "シート照合: 「${hit.sheet}」に確定 (重み付き一致 ${(hit.score * 100).toFixed(0)}% / 次点 ${(hit.runnerUp * 100).toFixed(0)}%)":
+      'Sheet match: decided on "{0}" (weighted match {1}% / runner-up {2}%)',
+    "HTML (${kind}): 画像のある行が見つかりませんでした":
+      "HTML ({0}): no row with images was found",
+    "指定された候補が見つかりません: ${pick}":
+      "The specified candidate was not found: {0}",
+    "${c.sheet} の ${c.row + 1} 行目に ${c.cells.length} 件 (${cols})":
+      "{0} row {1}: {2} icons ({3})",
+    "候補: ${top.join(\" / \")}":
+      "Candidates: {0}",
+    "チェック列: ${checkCols}":
+      "Check columns: {0}",
+    "採用: ${best.sheet} の ${best.row + 1} 行目 / アイコン ${best.cells.length} 件 / チェック列との一致 ${overlap} 件":
+      "Picked: {0}, row {1} / {2} icons / {3} matching check columns",
+    "${pickedLine} (手動指定)":
+      "{0} (picked by hand)",
+    "見出し行: ${best.sheet} の ${rows.abilityRow + 1} 行目をアビリティ名、${rows.jobRow + 1} 行目をジョブ名として読み取り (${readCount} 列)":
+      "Header rows: read row {1} of {0} as ability names and row {2} as job names ({3} columns)",
+    "見出し行: ${best.sheet} の ${rows.abilityRow + 1} 行目をアビリティ名として読み取り、ジョブ名は無し (${readCount} 列)":
+      "Header rows: read row {1} of {0} as ability names, no job names ({2} columns)",
+    "ジョブガイド: アクション ${names.size} 件を照合対象に取得":
+      "Job guide: fetched {0} actions to match against",
+    "ジョブガイド: 取得失敗 (${e instanceof Error ? e.message : String(e)})":
+      "Job guide: fetch failed ({0})",
+    "「${identified}」にチェック列と重なるアイコン行が無いため、重なりで選び直しました":
+      '"{0}" has no icon row that overlaps the check columns, so it was re-chosen by overlap',
+    "「${identified}」は列の重なりが ${identBest.overlap} 件しかなく、":
+      'The column overlap of "{0}" is only {1}, ',
+    "「${globalBest.best.sheet}」の ${globalBest.overlap} 件と食い違うため、確定を採用しませんでした":
+      'which conflicts with {1} for "{0}", so the match was not used',
+    // `textLengthError()` をサーバーから既定の言語 (日本語) で呼んだ結果
+    // (src/lib/text-length-error.ts の FIELD_JA × 雛形)。訳は同じファイルの英語と揃える。
+    "本文が長すぎます（最大 ${c.max} 文字）":
+      "Body is too long (max {0} characters)",
+    "ラベルが長すぎます（最大 ${c.max} 文字）":
+      "Label is too long (max {0} characters)",
+    "メモが長すぎます（最大 ${c.max} 文字）":
+      "Note is too long (max {0} characters)",
+    "名前が長すぎます（最大 ${c.max} 文字）":
+      "Name is too long (max {0} characters)",
+    "タイトルが長すぎます（最大 ${c.max} 文字）":
+      "Title is too long (max {0} characters)",
+    "URLが長すぎます（最大 ${c.max} 文字）":
+      "URL is too long (max {0} characters)",
+    "説明が長すぎます（最大 ${c.max} 文字）":
+      "Description is too long (max {0} characters)",
   },
   labels: {
     "${step.table} 削除":
@@ -888,5 +1056,10 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "delete the manual record",
     "練習した日の確認":
       "check the practice days",
+    // 2026-12-10 (監査 RI-8): 配列に入れてから `dbError(label, …)` へ渡す見出し。
+    "日付の取得":
+      "load the dates",
+    "native 日付の取得":
+      "load the dates",
   },
 };

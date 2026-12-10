@@ -14,6 +14,7 @@ import {
   AUTO_CONFIRM_MIN_AVAILABLE_KEY,
 } from "./native-schedule-auto-confirm";
 import { dbError } from "./db-error";
+import { noPermissionError } from "@/lib/text-length-error";
 import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 import {
   computeJstTodayUtcRange,
@@ -308,11 +309,17 @@ export async function updateNativeScheduleSessionTimeAction(
   }
 
   const supabase = await createClient();
-  const { error } = await supabase
+  // 2026-12-10 (監査 RG-12): 0 行 (消された予定・DB 側の権限) を成功にしない。
+  // 上の status の更新 (P3-f) と同じ形。
+  const { data: updated, error } = await supabase
     .from("native_schedule_sessions")
     .update({ start_time: startTime, end_time: endTime })
-    .eq("id", trimmed);
+    .eq("id", trimmed)
+    .select("id");
   if (error) return { ok: false, reason: dbError("時刻更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: "対象の候補日が見つかりませんでした" };
+  }
   try {
     revalidatePath("/");
   } catch {
@@ -346,11 +353,15 @@ export async function updateNativeScheduleSessionNoteAction(
   const normalized = raw || null;
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("native_schedule_sessions")
     .update({ note: normalized })
-    .eq("id", trimmed);
+    .eq("id", trimmed)
+    .select("id");
   if (error) return { ok: false, reason: dbError("備考更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: "対象の候補日が見つかりませんでした" };
+  }
   try {
     revalidatePath("/");
   } catch {
@@ -385,11 +396,15 @@ export async function updateNativeScheduleSessionOptionalAction(
   if (!trimmed) return { ok: false, reason: "sessionId が空です" };
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("native_schedule_sessions")
     .update({ is_optional: input.isOptional === true })
-    .eq("id", trimmed);
+    .eq("id", trimmed)
+    .select("id");
   if (error) return { ok: false, reason: dbError("有志練習の切替", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: "対象の候補日が見つかりませんでした" };
+  }
   try {
     revalidatePath("/");
   } catch {
@@ -578,11 +593,16 @@ export async function updateNativeScheduleMemberAction(
 
   const supabase = await createClient();
   if (Object.keys(update).length > 0) {
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
       .from("native_schedule_members")
       .update(update)
-      .eq("discord_user_id", id);
+      .eq("discord_user_id", id)
+      .select("discord_user_id");
     if (error) return { ok: false, reason: dbError("メンバー更新", error) };
+    // 0 行 = 消されたか、DB 側の権限で弾かれた (2026-12-10 監査 RG-12)。
+    if (!updated || updated.length === 0) {
+      return { ok: false, reason: noPermissionError("update") };
+    }
   }
   if (jobToApply !== undefined) {
     // 割り当て表は RLS policy 0 本 (service role のみ) なので、
@@ -632,11 +652,20 @@ export async function updateNativeScheduleMemberCommentAction(input: {
 
   // RLS は admin only。service role で bypass しつつ本人 row のみ UPDATE。
   const supabase = createSupabaseServiceRoleClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("native_schedule_members")
     .update({ comment: normalized })
-    .eq("discord_user_id", member.discordId);
+    .eq("discord_user_id", member.discordId)
+    .select("discord_user_id");
   if (error) return { ok: false, reason: dbError("コメント更新", error) };
+  // 2026-12-10 (監査 RG-12): メンバーの一覧に自分の行が無い (管理者が外した
+  // 直後など) と 0 行で、以前は何も保存されないまま「保存しました」と出た。
+  if (!updated || updated.length === 0) {
+    return {
+      ok: false,
+      reason: "メンバーの一覧に自分の行が無いため、コメントを保存できませんでした",
+    };
+  }
   // 2026-10-07 セキュリティ精査: `revalidatePath("/")` は呼ばない。画面は
   // 保存後に `router.refresh()` で取り直すので不要で、呼ぶとメンバーが連打する
   // たびに TOP の外部取得 (同期式のスケジュールの Data Cache) を捨てさせられた。

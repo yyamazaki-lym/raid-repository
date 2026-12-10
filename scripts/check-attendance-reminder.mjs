@@ -81,6 +81,42 @@ try {
     pathToFileURL(join(outDir, "schedule", "attendance-reminder-core.js")).href
   );
 
+  // 2026-12-10: 文面の日付 (`{date}`) は、いまの時刻に合わせてから出す。
+  // `raw_date` は作った時の時刻入りの文字列で (メモ・Logs の紐づけのキー)、
+  // 時刻を変えても書き換えないので、そのまま出すと古い時刻が残った。
+  console.log("\n[文面の日付: いまの時刻に合わせる]");
+  {
+    const times = await import(
+      pathToFileURL(join(outDir, "schedule", "attendance-times.js")).href
+    );
+    const f = times.rawDateWithTimes;
+    check("時刻を変えた予定は、いまの時刻にする", f("2026/12/10(木) 21:00~23:00", "22:00", "23:30"), "2026/12/10(木) 22:00~23:30");
+    check("終了だけ変えた", f("2026/12/10(木) 21:00~23:00", "21:00", "22:30"), "2026/12/10(木) 21:00~22:30");
+    check("開始も終了も変えた", f("2026/12/10(木) 21:00~23:00", "20:30", "22:30"), "2026/12/10(木) 20:30~22:30");
+    check("同じ時刻なら元の文字のまま", f("2026/12/10(木) 21:00~23:00", "21:00", "23:00"), "2026/12/10(木) 21:00~23:00");
+    check("同期式の 0:00 表記を書き直さない", f("2026/10/07(水) 22:00~0:00", "22:00", "00:00"), "2026/10/07(水) 22:00~0:00");
+    check("時刻の付いていない形はそのまま", f("2026/12/10(木)", "22:00", "23:00"), "2026/12/10(木)");
+    check("時刻が解釈できなければそのまま", f("2026/12/10(木) 21:00~23:00", null, "23:00"), "2026/12/10(木) 21:00~23:00");
+    const notify = readFileSync("src/lib/server/native-schedule-discord.ts", "utf8");
+    check(
+      "確定の通知: {date} と既定の文面の日付の行に通している",
+      [
+        /"\{date\}": dateLabel,/.test(notify),
+        /lines\.push\(`📅 \$\{dateLabel\} \(\$\{session\.day_of_week\}\)`\)/.test(notify),
+        /const dateLabel = rawDateWithTimes\(session\.raw_date, startTime, endTime\);/.test(notify),
+        // 保存値をそのまま読むのは、開始の時刻の計算と、この差し替えの 2 か所だけ。
+        (notify.match(/session\.raw_date\b/g) ?? []).length,
+      ],
+      [true, true, true, 2],
+    );
+    const reminder = readFileSync("src/lib/server/attendance-reminder.ts", "utf8");
+    check(
+      "催促: 文面の日付に通している (印・ボタンのキーは raw_date のまま)",
+      /rawDate: rawDateWithTimes\(preview\.rawDate, preview\.startTime, preview\.endTime\),/.test(reminder),
+      true,
+    );
+  }
+
   console.log("\n[未回答の判定]");
   check("全角ハイフン (character-sheets の未回答)", mod.isUnanswered("－"), true);
   check("空文字", mod.isUnanswered(""), true);

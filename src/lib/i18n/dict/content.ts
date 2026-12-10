@@ -685,6 +685,9 @@ export const ja = {
     rolesUnavailableHint:
       "（DISCORD_BOT_TOKEN / DISCORD_GUILD_ID 未設定 or bot 権限不足）",
     clearSelection: "選択をクリア",
+    roleMissing: (id: string) => `見つからないロール（ID ${id}）`,
+    roleMissingHelp:
+      "Discord のサーバーに無いロールです（消された可能性があります）。チェックを外して保存すると、条件から消えます。",
     firstClearLabel: "初クリア日（任意）",
     firstClearHelp:
       "手動入力 or 動画タイトルに「クリア / Clear」が初めて現れた時点で自動登録。 一度設定された後は自動上書きされません。",
@@ -1575,6 +1578,9 @@ Lines only in the one in use: ${removed}`,
     rolesUnavailableHint:
       "(DISCORD_BOT_TOKEN / DISCORD_GUILD_ID unset or insufficient bot permissions)",
     clearSelection: "Clear selection",
+    roleMissing: (id) => `Role not found (ID ${id})`,
+    roleMissingHelp:
+      "These roles are not in the Discord server (they may have been deleted). Uncheck them and save to remove them from the condition.",
     firstClearLabel: "First clear date (optional)",
     firstClearHelp:
       'Set manually, or auto-registered the first time a video title contains "クリア / Clear". Not overwritten automatically once set.',

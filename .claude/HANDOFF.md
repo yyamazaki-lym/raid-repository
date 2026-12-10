@@ -130,6 +130,11 @@
 | コメントの小窓のフォーカス (#546、RI-1 の残り) | メンバーの名前の横のコメントの小窓を、キーボードで開いて Esc (自分の欄は保存を Enter) で閉じると開いたボタンへ戻るか。マウスを載せて外しただけのときに、ボタンへ白い枠が付かないか (dev の検証用のページで両方実測。実際のスケジュール表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `closedByHover` |
 | 依存の見張りの次の回 (#546、RJ-9) | 次の月曜 9:00 JST の Advisory Watch が走り、Summary に「前回の定期の実行」を引けなかったというメモが出ていないか (出ていたら `actions: read` が効いていない)。2026-12-09 の手元の実行では Node v24.24.0 (12-07 付の security release) が出たので、次の回は赤くなる見込み → runtime logs の `[runtime] node` を見る | `scripts/advisory-watch.mjs` の `nodeNoticeWindow`・`.github/workflows/advisory-watch.yml` |
 | 除外したレポートの解除 (#543、RF-4) | 「URL から取り込む」に「除外しているレポート」が出て、「除外を解く」のあと URL を貼って取り込み直せるか (dev では一覧と解除の画面まで。実際の行の削除は未実測) | `listBlockedFflogsReportsAction`・`unblockFflogsReportAction` |
+| 並べ替えのキーボード操作 (#547、RI-2) | 並べ替えのつかむ所へ Tab → Space → 矢印 → Space で順が変わり、読み直しても残るか (dev ではコンテンツの一覧で、保存の呼び出しまで。保存そのものは止めて測った)。マクロ・ウェイマーク・BiS はつかむ所を開閉ボタンの外へ出したので、マウスでの並べ替えと開閉が前と同じに動くか | `use-sortable-reorder.ts` の `useReorderAccessibility`・各一覧の `setActivatorNodeRef` |
+| ふつうの編集が保存できるか (#547、RG-12) | コンテンツ・リンク・マクロ・ウェイマーク・募集文・BiS・予定の時刻と備考・メンバー・自分のコメントを 1 つずつ編集して、今までどおり保存できるか (0 行なら失敗にする分岐を足した。保存を伴うので押して確かめていない) | 各 `*-actions.ts` の `.select("id")` と `noPermissionError` |
+| 時刻を変えた予定の通知 (#547) | 作ったあとに時刻を変えた予定の開催通知・催促で、日付の行がいまの時刻か (実際の投稿では未確認) | `rawDateWithTimes` (`attendance-times.ts`) |
+| 英語表示のサーバーの文 (#547、RI-8) | 英語に切り替えて、軽減表の列名のダイアログの判定の経過・取り込みの結果に日本語が残っていないか (辞書の検査は通っている。実際の画面では未確認) | `server-text-en.ts`・`sr()` を通していない表示 |
+| コメントの小窓がフォーカスを奪わない (#547) | スケジュール表で、メモなどを打っている途中にコメントの小窓のボタンへマウスが載っても、続きが打てるか (dev の検証用のページで実測。実際の表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `openedByHover` |
 
 ## 完了済み TODO
 

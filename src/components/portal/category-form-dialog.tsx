@@ -449,6 +449,12 @@ export function CategoryFormDialog({
     };
   }, [open]);
 
+  // 選択中なのに Discord の一覧に無い ID。一覧が取れたときだけ数える。
+  const missingRoleIds =
+    !rolesLoading && availableRoles.length > 0
+      ? selectedRoleIds.filter((id) => !availableRoles.some((r) => r.id === id))
+      : [];
+
   const toggleRole = (id: string) => {
     setSelectedRoleIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -1343,7 +1349,32 @@ export function CategoryFormDialog({
                       </label>
                     );
                   })}
+                  {/* 2026-12-10 (監査 RG-12): 選択中なのに一覧に無い ID (Discord 側で
+                      消されたロール)。以前は「N 選択中」に数えられるだけで行が無く、
+                      「選択をクリア」で全部外す以外に消す方法が無かった。一覧が
+                      取れたときだけ出す (取れなかったときは全部が「無い」に見える)。 */}
+                  {missingRoleIds.map((id) => (
+                    <label
+                      key={id}
+                      className="flex cursor-pointer items-center gap-2 rounded border border-dashed border-border/50 px-2 py-1 text-xs transition-colors hover:bg-secondary/30"
+                    >
+                      <input
+                        type="checkbox"
+                        checked
+                        onChange={() => toggleRole(id)}
+                        className="h-3.5 w-3.5 cursor-pointer accent-[var(--neon-cyan)]"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        {m.categoryForm.roleMissing(id)}
+                      </span>
+                    </label>
+                  ))}
                 </div>
+              )}
+              {missingRoleIds.length > 0 && (
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {m.categoryForm.roleMissingHelp}
+                </p>
               )}
               {selectedRoleIds.length > 0 && (
                 <button

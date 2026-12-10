@@ -48,6 +48,7 @@ import {
 } from "@/lib/category-links-client";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -90,6 +91,7 @@ export function StrategyImagesList({
   // DnD 並び替えの共通フック (C-1/C-4)。
   const { optimisticOrder, sensors, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setCategoryLinkOrder });
+  const dndAccessibility = useReorderAccessibility();
   // Phase 17 (2026-05-13): Lightbox を「集合 + 現在 id」モデルに拡張。
   // 同じ集合の中で左右に前後画像へ遷移できるようにするため、Lightbox を
   // 開いた時点でどのリスト (loose or album:<id>) を集合とするかを保持する。
@@ -226,6 +228,7 @@ export function StrategyImagesList({
               // (category-list.tsx の詳しい注記を参照)。
               id="dnd-strategy-images"
               sensors={sensors}
+              accessibility={dndAccessibility}
               collisionDetection={closestCenter}
               onDragEnd={(e) => handleDragEnd(e, looseLinks)}
             >
@@ -294,6 +297,7 @@ function SortableImageCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -309,10 +313,12 @@ function SortableImageCard({
   const src = safeHref(link.url);
 
   return (
-    <li ref={setNodeRef} style={style} {...attributes}>
+    <li ref={setNodeRef} style={style}>
       <Card className="glass neon-edge group flex items-stretch gap-0 overflow-hidden p-0 transition-transform hover:-translate-y-0.5">
         <button
           type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
           {...listeners}
           aria-label={m.crud.sortHandleAria(link.title)}
           className="flex shrink-0 cursor-grab items-center justify-center border-r border-border/40 bg-secondary/30 px-2 text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"

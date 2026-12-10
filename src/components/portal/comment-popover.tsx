@@ -63,6 +63,11 @@ export function CommentPopover({
   // hover が外れてこちらで閉じたか。閉じたあとのフォーカスの戻し方を決めるのに使う
   // (下の `finalFocus`)。
   const closedByHover = useRef(false);
+  // マウスを載せて開いたか (ボタンを押す・キーボードで開いたときは false)。
+  // 載せただけで開いたときは、フォーカスを小窓へ移さない (下の `initialFocus`)。
+  const [openedByHover, setOpenedByHover] = useState(false);
+  // hover で開いている間に、フォーカスが小窓の中へ入ったか (中を押した・Tab で入った)。
+  const focusInside = useRef(false);
 
   const fingerprint = useMemo(
     () => commentsFingerprint(comments),
@@ -135,8 +140,12 @@ export function CommentPopover({
   };
 
   // 開くたびに印を戻す (前回 hover で閉じた印が、次のキーボードでの閉じ方に残らないように)。
+  // ここへ来る「開く」は、ボタンを押した・キーボードで開いたとき (Base UI から)。
   const onOpenChange = (next: boolean) => {
-    if (next) closedByHover.current = false;
+    if (next) {
+      closedByHover.current = false;
+      setOpenedByHover(false);
+    }
     setOpen(next);
   };
 
@@ -144,7 +153,12 @@ export function CommentPopover({
     ? {
         onMouseEnter: () => {
           cancelClose();
-          onOpenChange(true);
+          // もう開いているとき (押して開いた後にマウスが戻ってきた) は、開き方を変えない。
+          if (open) return;
+          closedByHover.current = false;
+          focusInside.current = false;
+          setOpenedByHover(true);
+          setOpen(true);
         },
         onMouseLeave: scheduleClose,
       }
@@ -209,11 +223,26 @@ export function CommentPopover({
           // 実測 (2026-12-09): 印を持たない形だと、矢印キーでスクロールしたあと
           // (フォーカスは本文) にマウスを載せて外すだけで、ボタンにフォーカスと白い枠が
           // 戻った。印を持つ形では戻らない。
+          //
+          // 2026-12-10: マウスを載せて開いただけのときは、フォーカスを動かさない
+          // (`initialFocus={false}`)。実測 (2026-12-10、直す前): 別の入力欄で打っている
+          // 途中にマウスが載ると、フォーカスが小窓へ移り、続けて打った字はどこにも入らず、
+          // マウスが離れるとフォーカスは本文へ落ちた。押して開いた・キーボードで開いた
+          // ときは、これまでどおり小窓へ移す。hover で開いたままフォーカスが外に居るときに
+          // Esc で閉じても、ボタンへは移さない (別の欄のフォーカスを奪わない)。
+          initialFocus={!openedByHover}
+          onFocus={() => {
+            focusInside.current = true;
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
+          }}
           finalFocus={(closeType) => {
             if (closedByHover.current) {
               closedByHover.current = false;
               return false;
             }
+            if (openedByHover && !focusInside.current) return false;
             return returnFocusOnKeyboardClose(closeType);
           }}
           // Same hover semantics on the popup so moving the cursor onto the

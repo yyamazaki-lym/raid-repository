@@ -1,6 +1,9 @@
 import "server-only";
 import { discordFetch } from "@/lib/server/discord-api";
-import { sessionStartUnixSeconds } from "@/lib/schedule/attendance-times";
+import {
+  rawDateWithTimes,
+  sessionStartUnixSeconds,
+} from "@/lib/schedule/attendance-times";
 
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchAppSetting } from "@/lib/supabase/app-settings";
@@ -461,7 +464,9 @@ export async function buildReminderMessage(
   const template = templateRaw?.trim() ? templateRaw : REMINDER_DEFAULT_TEMPLATE;
   return renderReminderTemplate(template, {
     targets: preview.targets,
-    rawDate: preview.rawDate,
+    // 文面の日付だけ、いまの時刻に合わせる (2026-12-10)。送信済みの印や
+    // ボタンのキーは `preview.rawDate` (保存値) のまま使う。
+    rawDate: rawDateWithTimes(preview.rawDate, preview.startTime, preview.endTime),
     dayOfWeek: preview.dayOfWeek,
     startTime: preview.startTime,
     endTime: preview.endTime,

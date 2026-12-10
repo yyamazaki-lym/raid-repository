@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
+import { noPermissionError } from "@/lib/text-length-error";
 
 /**
  * category_macros の書き込み Server Actions (監査バッチC #18, 2026-06-24)。
@@ -60,12 +61,20 @@ export async function updateCategoryMacroAction(
   if (patch.label !== undefined) dbPatch.label = patch.label;
   if (patch.body !== undefined) dbPatch.body = patch.body;
 
+  if (Object.keys(dbPatch).length === 0) return { ok: true };
+
   const supabase = await createClient();
-  const { error } = await supabase
+  // 2026-12-10 (監査 RG-12): 0 行 (消された行・DB 側の権限) を成功にしない。
+  // PostgREST は UPDATE が 1 行も当たらなくてもエラーにしない。
+  const { data: updated, error } = await supabase
     .from("category_macros")
     .update(dbPatch)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) return { ok: false, reason: dbError("マクロ更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   return { ok: true };
 }
 
@@ -102,6 +111,23 @@ export async function setCategoryMacroCurrentAction(input: {
   }
 
   const supabase = await createClient();
+  // 2026-12-10 (監査 RG-12): 先に、採用中にする行があるかを見る。以前は
+  // 「他を外す → 対象を立てる」の 2 段目が 0 行 (別の人が消した直後など) でも
+  // 成功で返り、採用中のマクロが 1 本も無い状態になった。
+  if (input.macroId !== null) {
+    const target = await supabase
+      .from("category_macros")
+      .select("id")
+      .eq("id", input.macroId)
+      .eq("category_id", input.categoryId)
+      .maybeSingle();
+    if (target.error) {
+      return { ok: false, reason: dbError("採用中の切り替え", target.error) };
+    }
+    if (!target.data) {
+      return { ok: false, reason: noPermissionError("update") };
+    }
+  }
   const cleared = await supabase
     .from("category_macros")
     .update({ is_current: false })
@@ -117,9 +143,13 @@ export async function setCategoryMacroCurrentAction(input: {
     .from("category_macros")
     .update({ is_current: true })
     .eq("id", input.macroId)
-    .eq("category_id", input.categoryId);
+    .eq("category_id", input.categoryId)
+    .select("id");
   if (set.error) {
     return { ok: false, reason: dbError("採用中の切り替え", set.error) };
+  }
+  if (!set.data || set.data.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
   }
   return { ok: true };
 }

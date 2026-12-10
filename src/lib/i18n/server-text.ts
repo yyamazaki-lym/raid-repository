@@ -72,19 +72,33 @@ function fill(to: string, m: RegExpExecArray): string {
   return to.replace(/\{(\d+)\}/g, (_, i: string) => m[Number(i) + 1] ?? "");
 }
 
+/**
+ * 当てる順: 固定の部分 (差し込みを除いた文字) が長いものを先に。
+ *
+ * 2026-12-10 (監査 RI-8 の検査で発覚): 以前はキーの文字数の順だったので、
+ * `${step.table} 削除` (差し込みの式の分だけキーが長い) が「重複 logs 削除」
+ * より先に当たり、「重複 logs 削除に失敗しました」が
+ * 「重複 Failed to delete logs」に崩れていた (「チャンネル ID 削除」
+ * 「通知 template 削除」も同じ)。差し込みの式の長さは一致の強さと関係が無い。
+ */
+function bySpecificity(a: [string, string], b: [string, string]): number {
+  const fixed = (key: string) => key.replace(/\$\{[^}]*\}/g, "").length;
+  return fixed(b[0]) - fixed(a[0]) || b[0].length - a[0].length;
+}
+
 export function compileServerTextDict(raw: ServerTextDictRaw): ServerTextDict {
   const exact = Object.entries(raw.exact).sort((a, b) => b[0].length - a[0].length);
   const rules: Rule[] = [];
   // 見出しつき「…に失敗しました」は雛形より先に当てる (雛形の末尾が
-  // 「失敗しました」で終わるものと取り合わないように、長い順)。
-  const labelEntries = Object.entries(raw.labels).sort((a, b) => b[0].length - a[0].length);
+  // 「失敗しました」で終わるものと取り合わないように)。
+  const labelEntries = Object.entries(raw.labels).sort(bySpecificity);
   for (const [label, phrase] of labelEntries) {
     rules.push({
       re: templateToRegex(`${label}に失敗しました`),
       to: (m) => `Failed to ${fill(phrase, m)}`,
     });
   }
-  const templateEntries = Object.entries(raw.templates).sort((a, b) => b[0].length - a[0].length);
+  const templateEntries = Object.entries(raw.templates).sort(bySpecificity);
   for (const [template, to] of templateEntries) {
     rules.push({ re: templateToRegex(template), to: (m) => fill(to, m) });
   }

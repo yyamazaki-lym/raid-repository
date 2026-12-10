@@ -67,6 +67,7 @@ import {
 } from "@/lib/server/category-bis-actions";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useLocale, useMessages } from "@/lib/i18n/client";
@@ -796,6 +797,7 @@ function BisList({
   /** W-23 (2026-09-07): BiS 行 ID → 取得済みの部位。 */
   slotsByLink: Record<string, string[]>;
 }) {
+  const dndAccessibility = useReorderAccessibility();
   const rows = links.map((l) => {
     const rowProps = {
       link: l,
@@ -827,6 +829,7 @@ function BisList({
       // hydration mismatch になるため id を明示する (category-list.tsx の注記参照)。
       id="bis-links-dnd"
       sensors={sensors}
+      accessibility={dndAccessibility}
       collisionDetection={closestCenter}
       onDragEnd={onDragEnd}
     >
@@ -854,6 +857,7 @@ function SortableBisRow(props: BisRowProps) {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -862,6 +866,7 @@ function SortableBisRow(props: BisRowProps) {
     <BisRow
       {...props}
       setNodeRef={setNodeRef}
+      setActivatorNodeRef={setActivatorNodeRef}
       attributes={attributes}
       listeners={listeners}
       style={{
@@ -883,11 +888,13 @@ function BisRow({
   onEdit,
   onDelete,
   setNodeRef,
+  setActivatorNodeRef,
   attributes,
   listeners,
   style,
 }: BisRowProps & {
   setNodeRef?: (node: HTMLElement | null) => void;
+  setActivatorNodeRef?: (node: HTMLElement | null) => void;
   attributes?: React.HTMLAttributes<HTMLElement>;
   listeners?: Record<string, unknown>;
   style?: React.CSSProperties;
@@ -898,23 +905,27 @@ function BisRow({
           <li
             ref={setNodeRef}
             style={style}
-            {...attributes}
             className="flex flex-col gap-1.5 rounded-md border border-border/40 bg-background/30 px-2 py-1.5"
           >
             <div className="flex items-center gap-2">
             {/* ドラッグハンドル。行全体を掴めるようにすると、
                 ラベルのリンクをタップしたいだけの操作を奪ってしまう
-                (ウェイマーク行と同じ理由でハンドルだけに listeners)。 */}
+                (ウェイマーク行と同じ理由でハンドルだけに listeners)。
+                2026-12-10 (監査 RI-2): <span> だとフォーカスが載らず、
+                キーボードでは並べ替えられなかったので <button> にし、
+                並べ替えの属性も行ではなくここに付ける。 */}
             {listeners && (
-              <span
+              <button
+                type="button"
+                ref={setActivatorNodeRef}
+                {...attributes}
                 {...listeners}
-                role="presentation"
                 aria-label={m.crud.dragHandleAria(link.label)}
                 title={m.crud.dragToReorder}
                 className="-ml-1 inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/70 hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
               >
                 <GripVertical className="h-3.5 w-3.5" aria-hidden />
-              </span>
+              </button>
             )}
             <LinkSiteIcon
               url={link.url}

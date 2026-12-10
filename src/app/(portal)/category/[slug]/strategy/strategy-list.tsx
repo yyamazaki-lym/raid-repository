@@ -39,6 +39,7 @@ import {
 } from "@/lib/category-links-client";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { updateCategory } from "@/lib/categories-client";
@@ -83,6 +84,7 @@ export function StrategyList({
   // DnD 並び替えの共通フック (C-1/C-4)。
   const { optimisticOrder, sensors, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setCategoryLinkOrder });
+  const dndAccessibility = useReorderAccessibility();
   // Phase 14: サムネイル表示 ON/OFF。カテゴリ単位の共有設定 (DB) を
   // local mirror して optimistic に反映。toggle 失敗時に元に戻す。
   // initial が変わった時 (router.refresh 等) は state を再同期。
@@ -286,6 +288,7 @@ export function StrategyList({
               // (category-list.tsx の詳しい注記を参照)。
               id="dnd-strategy-links"
               sensors={sensors}
+              accessibility={dndAccessibility}
               collisionDetection={closestCenter}
               onDragEnd={(e) => handleDragEnd(e, visibleLinks)}
             >
@@ -378,6 +381,7 @@ function SortableStrategyCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -408,10 +412,12 @@ function SortableStrategyCard({
   const linkHref = safeHref(link.url);
 
   return (
-    <li ref={setNodeRef} style={style} {...attributes}>
+    <li ref={setNodeRef} style={style}>
       <Card className="glass neon-edge group flex items-stretch gap-0 p-0 transition-transform hover:-translate-y-0.5">
         <button
           type="button"
+          ref={setActivatorNodeRef}
+          {...(dragEnabled ? attributes : {})}
           {...(dragEnabled ? listeners : {})}
           disabled={!dragEnabled}
           aria-label={m.crud.sortHandleAria(link.title)}
