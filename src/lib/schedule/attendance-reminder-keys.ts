@@ -203,3 +203,35 @@ export const REMINDER_DEFAULT_TEMPLATE = `{mentions}
 
 🕘 {time_start} 〜 {time_end}
 {site_url}`;
+
+/**
+ * 文面に書ける差し込みの名前 (2026-12-10、設定の画面に並べる)。
+ *
+ * 置き換えの本体は `attendance-reminder-core.ts` の `renderReminderTemplate` の
+ * 正規表現。そちらと同じ集まりであることを
+ * `scripts/check-attendance-reminder.mjs` が確かめる (画面に出ているのに
+ * 置き換わらない・置き換わるのに画面に出ていない、を防ぐ)。
+ */
+export const REMINDER_TEMPLATE_PLACEHOLDERS = [
+  "mentions",
+  "names",
+  "count",
+  "answered",
+  "total",
+  "date",
+  "day",
+  "time_start",
+  "time_end",
+  "discord_time",
+  "discord_relative",
+  "site_url",
+  "schedule",
+  "schedule_block",
+] as const;
+
+/**
+ * 文面の長さの上限 (2026-12-10)。Discord の本文の上限と同じ
+ * (`attendance-reminder-core.ts` の `DISCORD_CONTENT_MAX`。開催通知の文面の
+ * 上限とも同じ)。差し込みで伸びるぶんは、送る直前に 2000 字へ収める。
+ */
+export const REMINDER_TEMPLATE_MAX = 2000;

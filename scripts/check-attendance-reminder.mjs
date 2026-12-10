@@ -384,6 +384,46 @@ try {
   check("通知: 既定の書式の 1 行目にも名前", /\$\{mentionPrefix\}\$\{scheduleBlock\}本日の固定活動予定日です/.test(notifySrc), true);
   const tplSrc = readSrc("src/lib/schedule/native-discord-template.ts");
   check("通知の既定テンプレートに {schedule_block}", /"\{mention\}\{schedule_block\}本日の固定活動予定日です"/.test(tplSrc), true);
+
+  // 2026-12-10: 催促の文面を設定の画面から変えられるようにした。
+  console.log("\n[催促の文面を変える欄]");
+  {
+    // 画面に並べる差し込みの名前と、置き換える側の正規表現が同じ集まりか。
+    const coreSrc = readSrc(SRC);
+    const alternation = /template\.replace\(\s*\/\\\{\(([a-z_|]+)\)\\\}\/g/.exec(coreSrc)?.[1] ?? "";
+    const rendered = alternation.split("|").filter(Boolean).sort();
+    // 定数が無いとき (直す前のコード) も、例外で止まらずに下の各行で落とす。
+    const placeholders = keys.REMINDER_TEMPLATE_PLACEHOLDERS ?? [];
+    const listed = [...placeholders].sort();
+    check("置き換える側の差し込みを読めた", rendered.length > 0, true);
+    check("画面に並べる差し込み = 置き換える差し込み", listed, rendered);
+    // 並べた名前は、実際に置き換わる (波かっこのまま残らない)。
+    const all = placeholders.map((n) => `{${n}}`).join("|");
+    const out = mod.renderReminderTemplate(all, { ...base, scheduleName: "絶PT", startUnix: 1_800_000_000 });
+    check("並べた差し込みは全部置き換わる", /\{[a-z_]+\}/.test(out), false);
+    check("既定の文面の差し込みは、並べた名前だけ", [...REMINDER_DEFAULT_TEMPLATE.matchAll(/\{([a-z_]+)\}/g)].every((m) => listed.includes(m[1])), true);
+    check("文面の上限は Discord の本文の上限と同じ", keys.REMINDER_TEMPLATE_MAX, mod.DISCORD_CONTENT_MAX);
+
+    // 保存の入口: admin だけ・上限つき・空は既定に戻す。
+    const actionsSrc = readSrc("src/lib/server/attendance-reminder-actions.ts");
+    const at = actionsSrc.indexOf("export async function setAttendanceReminderTemplateAction(");
+    const body = at < 0 ? "" : actionsSrc.slice(at, actionsSrc.indexOf("\nexport ", at + 10));
+    check("保存の Server Action がある", at >= 0, true);
+    check("  └ saveSetting を通す (admin の確かめはその中)", /return saveSetting\(REMINDER_TEMPLATE_KEY, value\.trim\(\) \? value : ""\);/.test(body), true);
+    check("  └ saveSetting は最初に admin を確かめる", /async function saveSetting\([^)]*\): Promise<WriteResult> \{\s*const auth = await assertAdminResult\(\);\s*if \(!auth\.ok\) return/.test(actionsSrc), true);
+    check("  └ 上限を超えたら保存しない", /if \(value\.length > REMINDER_TEMPLATE_MAX\) \{\s*return \{ ok: false,/.test(body), true);
+    check("  └ 上限の文の数字が上限と同じ", body.includes(`テンプレートは ${keys.REMINDER_TEMPLATE_MAX} 文字以内で入力してください`), true);
+
+    // 画面: 入力欄があり、Server Action を呼ぶ (呼ぶ所の無い入口にしない)。
+    const sectionSrc = readSrc("src/components/portal/settings/attendance-reminder-section.tsx");
+    check("画面が保存の Server Action を呼ぶ", /await setAttendanceReminderTemplateAction\(value\)/.test(sectionSrc), true);
+    check("入力欄の上限が同じ定数", /maxLength=\{REMINDER_TEMPLATE_MAX\}/.test(sectionSrc), true);
+    check("既定の文面を placeholder に出す", /placeholder=\{REMINDER_DEFAULT_TEMPLATE\}/.test(sectionSrc), true);
+    check("差し込みの一覧は定数から並べる", /REMINDER_TEMPLATE_PLACEHOLDERS\.map\(/.test(sectionSrc), true);
+    check("読み込んだ保存値を下書きに写す", /setTemplateDraft\(r\.settings\.template\);/.test(sectionSrc), true);
+    // 読む側は空を既定の文面として扱う (空で保存 = 既定に戻す、が成り立つ)。
+    check("読む側は空なら既定の文面", /const template = templateRaw\?\.trim\(\) \? templateRaw : REMINDER_DEFAULT_TEMPLATE;/.test(reminderSrc), true);
+  }
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

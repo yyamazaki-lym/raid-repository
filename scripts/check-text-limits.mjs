@@ -11,6 +11,9 @@
  *   3. 自動取り込み (Discord / Google フォト) がリンクのタイトルを切り詰めて
  *      から保存する — 1 行でも上限を超えると bulk upsert ごと失敗する
  *   4. 利用者が入力する 3 つのフォームに maxLength がある
+ *   5. FFLogs のレポートの URL の上限 (`LOGS_URL_MAX`、2026-12-10) —
+ *      索引の 1 行の上限より短い・`fflogs_report_videos.video_url` の CHECK と
+ *      同じ値・保存する Server Action 4 本が見ている・入力欄 3 つに maxLength
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -103,6 +106,46 @@ try {
   ]) {
     const src = readFileSync(file, "utf8");
     check(file, consts.every((c) => src.includes(`maxLength={${c}}`)), true);
+  }
+
+  // 2026-12-10: FFLogs のレポートの URL (日程のログ・動画の Logs URL) の上限。
+  // 画面にも Server Action にも無く、長い URL は UNIQUE の索引の 1 行の上限
+  // (2,704 バイト) に当たって原因の分からない失敗になった。
+  console.log("FFLogs のレポートの URL の上限 (LOGS_URL_MAX)");
+  check("索引の 1 行の上限より手前", L.LOGS_URL_MAX > 0 && L.LOGS_URL_MAX <= 2600, true);
+  check(
+    "fflogs_report_videos.video_url の CHECK と同じ値",
+    L.LOGS_URL_MAX,
+    Number(sql.match(/char_length\(video_url\) <= (\d+)/)?.[1]),
+  );
+  const actionBody = (name) => {
+    const at = actions.indexOf(`export async function ${name}(`);
+    if (at < 0) return "";
+    const next = actions.indexOf("\nexport async function ", at + 10);
+    return next < 0 ? actions.slice(at) : actions.slice(at, next);
+  };
+  for (const name of ["addSessionLogsUrl", "addNativeSessionLogsUrl"]) {
+    const body = actionBody(name);
+    const limitAt = body.indexOf("{ field: \"url\", value: t, max: LOGS_URL_MAX }");
+    const insertAt = body.indexOf(".insert(");
+    check(`${name}: 保存の前に長さを見る`, limitAt > 0 && insertAt > limitAt, true);
+  }
+  check(
+    "createCategoryLinkAction: 動画の Logs URL の長さを見る",
+    actionBody("createCategoryLinkAction").includes("{ field: \"url\", value: input.logsUrl, max: LOGS_URL_MAX }"),
+    true,
+  );
+  check(
+    "updateCategoryLinkAction: 動画の Logs URL の長さを見る",
+    actionBody("updateCategoryLinkAction").includes("{ field: \"url\", value: patch.logs_url, max: LOGS_URL_MAX }"),
+    true,
+  );
+  for (const file of [
+    "src/components/portal/link-form-dialog.tsx",
+    "src/components/portal/session-memo-popover.tsx",
+    "src/components/portal/native-schedule/native-fflogs-link-popover.tsx",
+  ]) {
+    check(`${file}: 入力欄の maxLength`, readFileSync(file, "utf8").includes("maxLength={LOGS_URL_MAX}"), true);
   }
 } finally {
   rmSync(outDir, { recursive: true, force: true });
