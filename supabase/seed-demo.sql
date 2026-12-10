@@ -21,6 +21,8 @@
 --     ワイプ原因 / 実績バッジ / フェーズ滞在時間が全部空だった。あわせて
 --     スケジュールを native へ切り替える (sync = 外部シート依存では出欠系の
 --     追加機能がデータを入れても画面に出ない)
+--   - 2026-12-10: Section 10 追加。これからの予定が候補日だけになっていた
+--     (確定の予定が 9 月から 1 件も無い) ので、近い 2 週の候補日を確定にする
 -- ============================================================================
 
 -- ---- 0. Sample seed categories (was schema.sql Section 11) ----------------
@@ -1394,4 +1396,76 @@ BEGIN
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 
   RAISE NOTICE 'Demo seed (manual days) applied — savage %, ultimate %.', v_day, v_fru_last + 4;
+END $$;
+
+-- ============================================================================
+-- Section 10: これからの「確定」の予定 (2026-12-10)
+-- ============================================================================
+-- Section 3 が入れた「直近の確定 1 件」は適用日から 2 週間ぶんだけなので、
+-- 日が過ぎると、これからの予定は定期枠が作る候補日 (CANDIDATE) だけになる
+-- (2026-12-10 に読んだとき、いちばん新しい確定は 2026/09/10 だった)。確定の
+-- 予定が 1 件も無いと、ホームの「次の活動」と、確定の日にだけ出るもの
+-- (予定表の FFLogs の URL を付ける小窓など) がデモで見られない。
+--
+--   - 新しい行は作らない。既にある候補日を確定に変えるだけ
+--   - 対象は既定のスケジュールの、適用日の 2 日後より先の候補日のうち、
+--     **週ごとに最初の 1 件を、近い週から 2 件**。有志練習 (is_optional) は除く。
+--     2 日あけるのは、適用した当日・翌日の分だとすぐ過去になるため
+--   - 確定にした日には、アクティブなメンバー全員の出欠を '全' で埋める
+--     (既に入っている回答は変えない)。確定なのに未回答だらけ、を避ける
+--   - 日付は焼かない (適用時の JST の今日から決める)
+--   - 冪等: sentinel `demo_seed_2026_12_decision_applied` で 2 回目以降スキップ。
+--     ⚠ 1 回きりなので、選んだ日が過ぎたらまた確定の予定は無くなる。過ぎた日は
+--       ログの無い確定日 = 練習ログの「ログが欠けている日」に数えられる
+--   - 候補日が無い (定期枠を消した後など) なら何もしない
+DO $$
+DECLARE
+  v_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+  v_rows  integer := 0;
+  v_att   integer := 0;
+  v_n     integer;
+  r       record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.app_settings WHERE key = 'demo_seed_2026_12_decision_applied') THEN
+    RAISE NOTICE 'Demo seed (upcoming decisions) already applied — skipping.';
+    RETURN;
+  END IF;
+
+  FOR r IN
+    SELECT DISTINCT ON (d.week_start) d.id, d.day
+      FROM (
+        SELECT s.id,
+               (s.parsed_date AT TIME ZONE 'Asia/Tokyo')::date AS day,
+               (s.parsed_date AT TIME ZONE 'Asia/Tokyo')::date
+                 - (EXTRACT(ISODOW FROM (s.parsed_date AT TIME ZONE 'Asia/Tokyo')::date)::integer - 1)
+                 AS week_start
+          FROM public.native_schedule_sessions s
+         WHERE s.status = 'CANDIDATE'
+           AND s.is_optional = false
+           AND s.schedule_id = '00000000-0000-0000-0000-0000000005e1'
+           AND (s.parsed_date AT TIME ZONE 'Asia/Tokyo')::date >= v_today + 2
+      ) d
+     ORDER BY d.week_start, d.day
+     LIMIT 2
+  LOOP
+    UPDATE public.native_schedule_sessions
+       SET status = 'DECISION'
+     WHERE id = r.id;
+    v_rows := v_rows + 1;
+
+    INSERT INTO public.native_schedule_attendances
+      (session_id, discord_user_id, symbol)
+    SELECT r.id, m.discord_user_id, '全'
+      FROM public.native_schedule_members m
+     WHERE m.is_active
+    ON CONFLICT (session_id, discord_user_id) DO NOTHING;
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    v_att := v_att + v_n;
+  END LOOP;
+
+  INSERT INTO public.app_settings (key, value) VALUES
+    ('demo_seed_2026_12_decision_applied', '1')
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+
+  RAISE NOTICE 'Demo seed (upcoming decisions) applied — % sessions confirmed, % attendances filled.', v_rows, v_att;
 END $$;
