@@ -137,7 +137,8 @@
 | 通知の mention のロールの表示 (#548、RG-12) | 設定 → Native Schedule Discord Notify を開き、「mention 対象 Role ID」の下に「現在のロール: @名前」が出るか (本物の Discord のロールの一覧では未実測。dev では一覧を差し替えて、ある・無い・一覧が空の 3 通りを測った)。出ないときは bot の設定か Discord の応答を疑う (空の一覧では何も出さない作り) | `native-discord-notify-section.tsx` の `savedRole`・`fetchAvailableGuildRoles` |
 | コメントの小窓がフォーカスを奪わない (#547) | スケジュール表で、メモなどを打っている途中にコメントの小窓のボタンへマウスが載っても、続きが打てるか (dev の検証用のページで実測。実際の表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `openedByHover` |
 | 催促の文面の保存 (#549) | 設定 → 出欠の催促 で文面を変えて保存し、開き直しても残るか。プレビューと実際の催促が変えた文面になるか。空にして保存すると既定の文面に戻るか (dev では保存を DB の手前で止めて、欄・通知・2,000 字の上限まで測った。実際の保存と Discord への投稿は未実測) | `setAttendanceReminderTemplateAction`・`attendance-reminder-section.tsx` の `onSaveTemplate` |
-| 動画のカードの押し分け (#549) | スマホで、サムネイルを押すと再生・右上の「YouTube で開く」を押すと YouTube が開くか (dev の PC の幅では、マウス・Tab・Enter を実測。スマホの指では未実測) | `videos-list.tsx` の `YouTubePreview` |
+| 同期式のスケジュールの取得 (#550) | 同期式 (character-sheets) を使っている環境で、TOP の表が出るか・編集ダイアログで出欠を変えて閉じた直後に表へ反映されるか・runtime logs に `[schedule-swr]` の warn が続けて出ていないか (本番は自前作成式で運用している想定で、その場合この経路は通らない — この環境から本番の設定は読めていない。dev では存在しない鍵の URL で、取得の回数と捨てた後の取り直しまで測った。本物の表の HTML と Upstash の保存先では未実測) | `next-session.ts` の `loadScheduleHtml`・`scheduleHtmlSwr`・`invalidateScheduleHtml` |
+| 動画のカードの押し分け (#549) | スマホで、サムネイルを押すと再生・右上の「YouTube で開く」を押すと YouTube が開くか (dev の PC の幅では、マウス・Tab・Enter を実測。スマホの指では未実測)。**配った直後の公開デモで、TOP → コンテンツ一覧 → ヘビー級の動画のページと続けて開いたとき、エラー画面 (React #185 = 更新の繰り返しが上限超え) が 1 回出た。** 同じ順を 4 回・全コンテンツの動画のページを 1 回ずつ開き直しても再現せず、原因は分かっていない (配信の切り替わりの直後だったことと、#549 の変更のどちらが関係するかも不明)。動画のページでエラー画面を見たら、そのときの操作の順を控える | `videos-list.tsx` の `YouTubePreview`・`(portal)/error.tsx` |
 
 ## 完了済み TODO
 
