@@ -4,14 +4,26 @@
  * Combined entry point — exposes both the full schedule (users + sessions)
  * for the native list view, and a derived "next confirmed session".
  *
- * **Cache 戦略 (TODO #55 part3)**: `next: { revalidate: 60, tags: [SCHEDULE_CACHE_TAG] }`。
- * 60 秒 TTL の Vercel Data Cache に乗せて FCP を短縮しつつ、portal 経由の
- * iframe edit dialog 閉じる時に Server Action `invalidateScheduleCache`
- * (`updateTag(SCHEDULE_CACHE_TAG)`) で read-your-own-writes 即時無効化する。
- * TODO #61 で `revalidatePath("/")` が fetch cache key を外せないケースに
- * 遭遇し `cache: "no-store"` に逃げていたが、tag-based 無効化は cache key
- * に直接効くので stale 問題を回避できる。外部編集 (portal を介さない
- * character-sheets 直接編集) は最大 60s lag。
+ * **キャッシュ (2026-12-10)**: 取得した HTML は、共有の保存先 (Upstash) に置く
+ * 自前の stale-while-revalidate (`redis-swr.ts`) に載せる。60 秒までは保存した
+ * HTML をそのまま使い、過ぎたら古い HTML を返しつつ応答の後に取り直す。
+ * 編集ダイアログを閉じたときは Server Action `invalidateScheduleCache` が
+ * `invalidateScheduleHtml()` で保存した HTML を捨て、次の描画がその場で取り直す
+ * (自分の編集がすぐ見える)。ポータルを通さない character-sheets の直接の編集は、
+ * これまでどおり最大 60 秒遅れる。
+ *
+ * 以前は Next の Data Cache (`fetch` の `next.revalidate` / `next.tags` と
+ * `updateTag`) に載せていた。Data Cache を保つには素の `fetch` を使うしかなく、
+ * 「解決先を確かめる → もう一度解決して接続する」の 2 段になり、確かめた後に
+ * 解決先が内部へ変わる窓が残っていた (2026-10-01 監査 S-2、2026-12-09 に覚える
+ * 時間を 60 秒へ)。キャッシュを自前にしたので、ほかの外への取得と同じく、
+ * 確かめたアドレスにそのまま接続する `safeFetch` (`fetchWithSafeRedirect`) を使える。
+ *
+ * ⚠ Upstash の env が無い環境 (手元の dev・fork) では保存先がプロセス内になり、
+ *   捨てられるのは Server Action を受けたインスタンスの分だけ。別のインスタンスは
+ *   最大 60 秒古い HTML を返す。
+ * ⚠ 別のインスタンスが取り直しの途中だと、編集の前の HTML が捨てた後に書かれる
+ *   ことがある (次の取り直しで追いつく)。
  */
 
 import { unstable_rethrow } from "next/navigation";
@@ -30,7 +42,10 @@ import {
 import { buildSheetAttendanceMapper } from "./attendance-sync-symbols";
 import { planPastSessionMerge } from "./past-session-dedup";
 import { isPublicHttpUrl } from "@/lib/url-safe";
-import { assertPublicResolution } from "@/lib/server/safe-fetch";
+import { fetchWithSafeRedirect, readBodyWithLimit } from "@/lib/server/page-title";
+import { createRedisSwr, type SwrFetched } from "@/lib/server/redis-swr";
+import { hashArg, nextSwrDeps } from "@/lib/server/redis-swr-next";
+import { SWR_NAMESPACE } from "@/lib/server/redis-swr-store";
 
 export type {
   ScheduleSession,
@@ -49,26 +64,27 @@ export type NextSessionResult =
   | { ok: true; session: ScheduleSession | null }
   | { ok: false; reason: "no-url" | "fetch-failed" | "parse-failed" };
 
-/**
- * Vercel Data Cache tag for character-sheets fetches。
- * iframe edit dialog 閉じる時に server action から `updateTag` で
- * 明示無効化される (`@/lib/server/schedule-cache-actions`、Next.js 16 の
- * read-your-own-writes 向け API)。
- */
-export const SCHEDULE_CACHE_TAG = "schedule";
-
 /** "Still relevant" = up to 6 hours past the start time. */
 const STILL_RELEVANT_MS = 6 * 60 * 60 * 1000;
 
 /**
- * character-sheets fetch の上限 (2026-07-12 監査)。Data Cache は
- * stale-while-revalidate なので通常はブロックしないが、cold cache と
- * `updateTag` 直後の同期再取得だけは応答をそのまま待つ。外部サイトが
- * 「遅いが生きている」状態のとき TOP 描画が関数タイムアウトまで張り付く
- * のを防ぐ。8s 超は既存の catch → fetch-failed カードに落ち、60s 以内の
- * 再訪 (revalidate) で自然回復する。
+ * character-sheets fetch の上限 (2026-07-12 監査)。保存した HTML があれば
+ * 待たないが、保存が無いとき (初回・捨てた直後) だけは取得をそのまま待つ。
+ * 外部サイトが「遅いが生きている」状態のとき TOP 描画が関数タイムアウトまで
+ * 張り付くのを防ぐ。8s 超は fetch-failed カードに落ち、失敗は 30 秒覚える
+ * (その間は取りに行かない)。リダイレクトを辿る分と本文の読み込みも、この
+ * 8 秒の中に入る。
  */
 const SCHEDULE_FETCH_TIMEOUT_MS = 8_000;
+
+/** 保存した HTML をそのまま使う時間。過ぎたら応答の後に取り直す。 */
+const SCHEDULE_FRESH_MS = 60_000;
+
+/**
+ * 読む HTML の上限。保存先 (Upstash) に 1 件として置くので、際限なく大きい
+ * 応答は受けない (Data Cache の頃の 1 件の上限と同じ 2MB)。
+ */
+const SCHEDULE_HTML_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
  * 過去セッション merge の読み込み窓 (2026-07-12 監査 A-4、ユーザー決定)。
@@ -108,54 +124,90 @@ function deriveEditUrl(listUrl: string): string | null {
 /** リダイレクトを手で辿る最大段数 (http → https の 1 段 + 余裕)。 */
 const SCHEDULE_MAX_REDIRECT_HOPS = 3;
 
-async function fetchHtmlOrNull(target: string): Promise<string | null> {
-  // SSRF defense-in-depth: schedule_url は admin が設定する DB 値だが、
-  // 内部 IP / loopback / link-local への fetch を明示的に弾く。
+/**
+ * character-sheets から HTML を 1 本取る (キャッシュの中身を作る側)。
+ *
+ * - SSRF: schedule_url は admin が設定する DB の値だが、内部 IP / loopback /
+ *   link-local へは取りに行かない。入口の `isPublicHttpUrl` (スキーマと IP
+ *   リテラル) と、`fetchWithSafeRedirect` → `safeFetch` (解決先を確かめて、その
+ *   アドレスにそのまま接続する。リダイレクト先も 1 段ずつ同じ検査) の二層
+ * - 投げずに `SwrFetched` で返す。失敗はどれも一時的 (transient) として扱い、
+ *   保存してある HTML は残す (相手が落ちている間も、最後に取れた表を出す)
+ * - ⚠ ログに URL を出さない (URL の `key` がスケジュールの編集の鍵)。
+ *   `detail` には状態コードと例外の名前だけ
+ */
+async function loadScheduleHtml(target: string): Promise<SwrFetched<string>> {
   if (!isPublicHttpUrl(target)) {
-    console.warn("[schedule] blocked non-public url:", target);
-    return null;
+    return { ok: false, kind: "transient", reason: "blocked", detail: "non-public url" };
   }
   try {
-    // 2026-10-01 監査 S-2: `isPublicHttpUrl` は IP リテラルしか見ないので、
-    // 内部 IP に解決するホスト名 (`127.0.0.1.nip.io` 等) を素通りしていた。
-    // Data Cache (`next.tags` + `updateTag` の即時無効化) を保つため `fetch`
-    // は替えず、接続前に解決先を検査する (`assertPublicResolution`)。
-    // リダイレクトも自動では辿らず、行き先を同じ検査にかけてから辿る。
-    let current = target;
-    for (let hop = 0; hop < SCHEDULE_MAX_REDIRECT_HOPS; hop++) {
-      await assertPublicResolution(current);
-      // `signal` 付き fetch は request memoization の対象外になる (Next.js 16
-      // fetch docs) が、fetchSchedule の呼び出しは page.tsx の 1 箇所のみで
-      // 同一 render 内の重複 fetch が無く、Data Cache (revalidate/tags) は
-      // signal の有無に関係なく効くため実害なし。
-      const res = await fetch(current, {
-        next: { revalidate: 60, tags: [SCHEDULE_CACHE_TAG] },
+    const res = await fetchWithSafeRedirect(
+      target,
+      {
         headers: { "User-Agent": "RaidRepository/0.1" },
         signal: AbortSignal.timeout(SCHEDULE_FETCH_TIMEOUT_MS),
-        redirect: "manual",
-      });
-      if (res.status >= 300 && res.status < 400) {
-        const loc = res.headers.get("location");
-        const next = loc ? new URL(loc, current).toString() : null;
-        if (!next || !isPublicHttpUrl(next)) {
-          console.warn("[schedule] blocked redirect:", res.status, current);
-          return null;
-        }
-        current = next;
-        continue;
-      }
-      if (!res.ok) {
-        console.warn("[schedule] non-OK response:", res.status, target);
-        return null;
-      }
-      return await res.text();
+      },
+      SCHEDULE_MAX_REDIRECT_HOPS,
+    );
+    if (!res) {
+      return { ok: false, kind: "transient", reason: "blocked", detail: "redirect" };
     }
-    console.warn("[schedule] too many redirects:", target);
-    return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, kind: "transient", reason: "http", detail: `HTTP ${res.status}` };
+    }
+    const html = await readBodyWithLimit(res, SCHEDULE_HTML_MAX_BYTES);
+    if (html === null) {
+      return { ok: false, kind: "content", reason: "too-large" };
+    }
+    return { ok: true, value: html };
   } catch (err) {
-    console.warn("[schedule] fetch error:", err, target);
-    return null;
+    // 例外の名前だけ出す (文には相手のホスト名が入ることがある)。undici は
+    // 接続の失敗を `TypeError` に包むので、中の原因 (`BlockedAddressError`・
+    // `TimeoutError` など) の名前も添える。
+    const cause = err instanceof Error ? err.cause : undefined;
+    const name = err instanceof Error ? err.name : typeof err;
+    return {
+      ok: false,
+      kind: "transient",
+      reason: "fetch-error",
+      detail: cause instanceof Error ? `${name} (${cause.name})` : name,
+    };
   }
+}
+
+/**
+ * 取得した HTML の置き場。キーは URL のハッシュ (URL そのものをキーにもログにも
+ * 出さない)。list と edit は別の URL なので別のキーになる。
+ */
+const scheduleHtmlSwr = createRedisSwr<string>(nextSwrDeps("schedule-swr"), {
+  storeKey: (url) => `schedule:v1:${SWR_NAMESPACE}:html:${hashArg(url)}`,
+  fetch: loadScheduleHtml,
+  freshMs: SCHEDULE_FRESH_MS,
+  ttlSeconds: 86_400,
+  failTtlMs: 30_000,
+  timedOutReason: "timeout",
+});
+
+async function fetchHtmlOrNull(target: string): Promise<string | null> {
+  // 保存が無いときは取得の終わりまで待つ (上限は取得の側の 8 秒)。
+  const r = await scheduleHtmlSwr.get(target, Infinity);
+  return r.ok ? r.value : null;
+}
+
+/**
+ * 保存した HTML (list と edit) を捨てる。次の `fetchScheduleRaw` がその場で
+ * 取り直す。⚠ 書き込みの Server Action (`invalidateScheduleCache`) から、返る前に
+ * await して呼ぶ。描画中には呼ばない (`redis-swr.ts` の `invalidate`)。
+ */
+export async function invalidateScheduleHtml(): Promise<void> {
+  const url = await getScheduleSourceUrl();
+  if (!url) return;
+  const editUrl = deriveEditUrl(url);
+  await Promise.all([
+    scheduleHtmlSwr.invalidate(url),
+    editUrl ? scheduleHtmlSwr.invalidate(editUrl) : Promise.resolve(),
+  ]);
 }
 
 export async function fetchScheduleRaw(): Promise<ScheduleFetchResult> {

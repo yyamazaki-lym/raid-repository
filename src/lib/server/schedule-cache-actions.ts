@@ -1,25 +1,22 @@
 "use server";
 
-import { updateTag } from "next/cache";
-import { SCHEDULE_CACHE_TAG } from "@/lib/schedule/next-session";
+import { invalidateScheduleHtml } from "@/lib/schedule/next-session";
 import { assertAdminResult } from "@/lib/server/auth";
 
 /**
- * character-sheets HTML の Vercel Data Cache を即時無効化する。
+ * 保存してある character-sheets の HTML を捨てる (次の描画がその場で取り直す)。
  *
- * iframe edit dialog 閉じる時に呼び出して、ユーザーの編集を次回 fetch で
- * 確実に拾えるようにする。Next.js 16 の `updateTag` は Server Action 専用
- * の read-your-own-writes 向け API で、次リクエストは stale を返さず
- * blocking で fresh fetch を待つ。TODO #61 で `revalidatePath("/")` が
- * 外していた fetch cache 行も tag 単位で確実に invalidate できる。
+ * iframe の編集ダイアログを閉じるときに呼び、自分の編集を次の描画で確実に拾う。
+ * 2026-12-10: Next の Data Cache (`updateTag`) から、自前のキャッシュ
+ * (`redis-swr.ts`) の `invalidate` に替えた (理由は `next-session.ts` の冒頭)。
+ * 返る前に await するので、呼んだ側の `router.refresh()` は捨てた後に走る。
  *
  * 認可 (2026-08-05 監査 M-4): **admin gate あり**。
  *
- * 以前は「cache miss を強制するだけで無害」として無ゲートだったが、この tag が
- * 保護しているのは 60 秒 `revalidate` 付きの**外部ホストへの fetch**
- * (`next-session.ts` の list + edit 2 本) で、無効化はブロッキング再フェッチを
- * 誘発する。`PUBLIC_DEMO_MODE=true` では proxy が gate を外すため未認証
- * ユーザーが next-action ヘッダ付きで連打でき、以降のページ表示すべてが
+ * 以前は「cache miss を強制するだけで無害」として無ゲートだったが、ここで
+ * 捨てるのは**外部ホストから取った HTML** (`next-session.ts` の list + edit 2 本)
+ * で、捨てると次の描画が取得を待つ。`PUBLIC_DEMO_MODE=true` では proxy が gate を
+ * 外すため未認証ユーザーが next-action ヘッダ付きで連打でき、以降のページ表示が
  * キャッシュを外れて外向き fetch が飛ぶ。この Server Action のパスは
  * `RATE_LIMIT_RULES` のどのルールにもマッチしないため、第三者ホストへの
  * 増幅と Vercel 関数課金の両方に効いてしまう。
@@ -31,5 +28,5 @@ import { assertAdminResult } from "@/lib/server/auth";
 export async function invalidateScheduleCache(): Promise<void> {
   const gate = await assertAdminResult();
   if (!gate.ok) return; // 非 admin は no-op (UI 側にエラーを出す必要はない)
-  updateTag(SCHEDULE_CACHE_TAG);
+  await invalidateScheduleHtml();
 }

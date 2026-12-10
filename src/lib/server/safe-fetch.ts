@@ -1,10 +1,6 @@
 import "server-only";
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
-import {
-  lookup as dnsLookup,
-  promises as dnsPromises,
-  type LookupAddress,
-} from "node:dns";
+import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { isBlockedIpLiteral } from "@/lib/url-safe";
 import { refuseBrotliInterceptor, withSafeAcceptEncoding } from "./refuse-brotli";
 
@@ -172,42 +168,9 @@ function assertNotBlockedLiteral(url: string): void {
   if (isBlockedIpLiteral(host)) throw new BlockedAddressError(host, host);
 }
 
-/**
- * `assertPublicResolution` が「公開アドレスだった」と覚えておく時間。
- *
- * 2026-12-09: 10 分 → 60 秒。覚えている間は解決先を確かめ直さないので、
- * 長いほど「確かめたあとで解決先が内部へ変わる」窓が広い。呼び出し元
- * (スケジュールの取得) が相手へ取りに行くのは 60 秒に 1 回 (Data Cache の
- * revalidate) なので、それより長く覚えても引く回数は減らず、窓だけが残る。
- */
-const RESOLUTION_OK_TTL_MS = 60 * 1000;
-/** ホスト名 → 確認済みの期限。描画のたびに DNS を引かないため。 */
-const resolutionOk = new Map<string, number>();
-
-/**
- * URL のホスト名が**公開アドレスにしか解決しない**ことを確かめる
- * (2026-10-01 監査 S-2)。内部アドレスが 1 つでも混ざれば
- * `BlockedAddressError` を投げる。
- *
- * `safeFetch` を使えない経路のためのもの。TOP のスケジュール取得は
- * Next.js の Data Cache (`fetch` の `next.tags` + `updateTag`) に乗っており、
- * undici を直接使う `safeFetch` に替えるとキャッシュと即時無効化が外れる。
- * そこで接続前にこの関数で解決先を検査し、`fetch` 自体はそのまま使う。
- *
- * ⚠ 検査と接続で 2 回解決するので、`safeFetch` (検査した IP にピン留め) と
- * 違い DNS rebinding の窓は残る。塞げるのは「公開 DNS が静的に内部 IP を
- * 返すホスト名」(`127.0.0.1.nip.io` 等、H-3 の本体) まで。新しい経路では
- * `safeFetch` を使うこと。
- */
-export async function assertPublicResolution(url: string): Promise<void> {
-  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
-  if (isBlockedIpLiteral(host)) throw new BlockedAddressError(host, host);
-  const okUntil = resolutionOk.get(host);
-  if (okUntil !== undefined && okUntil > Date.now()) return;
-  const list = await dnsPromises.lookup(host, { all: true });
-  if (list.length === 0) throw new BlockedAddressError(host, "(no address)");
-  const blocked = list.find((a) => isBlockedIpLiteral(a.address));
-  if (blocked) throw new BlockedAddressError(host, blocked.address);
-  if (resolutionOk.size > 256) resolutionOk.clear();
-  resolutionOk.set(host, Date.now() + RESOLUTION_OK_TTL_MS);
-}
+// 2026-12-10: 「解決先を確かめるだけで、接続は素の fetch に任せる」ための
+// `assertPublicResolution` は外した。使っていたのは TOP のスケジュールの取得
+// (Next の Data Cache に載せるため素の fetch が要った) だけで、確かめた後に
+// もう一度解決して接続する作りは、その間に解決先が内部へ変わる窓を残していた。
+// スケジュールの取得は自前のキャッシュ + `safeFetch` に替えた
+// (`schedule/next-session.ts`)。**外へ取りに行く経路は `safeFetch` を使うこと。**

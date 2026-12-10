@@ -5,7 +5,8 @@
  * どれも呼び出し側のソースにしか書けない前提なので、ソースを読んで確かめる。
  *
  *   S-2 ユーザー / admin 入力の URL を取りに行く経路は、解決先を検査する
- *       (`safeFetch` / `fetchWithSafeRedirect` / `assertPublicResolution`)。
+ *       (`safeFetch` / `fetchWithSafeRedirect`)。2026-12-10 から、TOP の
+ *       スケジュール取得も同じ (解決先だけ先に確かめる作りをやめた)。
  *       `isPublicHttpUrl` は IP リテラルしか見ないので単独では不十分
  *   S-4 ミス注釈の読み取りは、公開デモのゲストに ID を伏せて返す
  *   S-6 FFLogs session cookie を app_settings (平文) から読まない
@@ -50,11 +51,11 @@ function fnBody(src, marker) {
 
 console.log("S-2 URL を取りに行く経路");
 // `isPublicHttpUrl` で入口を見ているファイルで、素の `fetch(` を使ってよい
-// 回数。固定ホスト (YouTube oEmbed) への fetch と、Data Cache を保つために
-// `assertPublicResolution` を先に通す TOP のスケジュール取得だけ。
+// 回数。固定ホスト (YouTube oEmbed) への fetch だけ。
+// 2026-12-10: TOP のスケジュール取得は、Data Cache を保つために素の fetch を
+// 使っていた (解決先だけ先に確かめる)。自前のキャッシュに替えて 0 回にした。
 const BARE_FETCH_ALLOWED = {
   "src/lib/server/page-title.ts": 1, // https://www.youtube.com/oembed (固定ホスト)
-  "src/lib/schedule/next-session.ts": 1, // assertPublicResolution を先に通す
 };
 const offenders = [];
 for (const file of walk("src")) {
@@ -71,13 +72,36 @@ check("スケジュール名の取得は fetchWithSafeRedirect", /await fetchWit
 check("  └ 本文は上限つきで読む", /readBodyWithLimit\(res, SCHEDULE_NAME_MAX_HTML_BYTES\)/.test(nameRaw), true);
 check("  └ 素の fetch が残っていない", /await fetch\(/.test(nameRaw), false);
 
-const ns = readFileSync("src/lib/schedule/next-session.ts", "utf8");
-const html = fnBody(ns, "async function fetchHtmlOrNull(");
-const resolveAt = html.indexOf("await assertPublicResolution(current)");
-const fetchAt = html.indexOf("await fetch(current,");
-check("TOP のスケジュール取得は接続前に解決先を検査", resolveAt > 0 && fetchAt > resolveAt, true);
-check("  └ リダイレクトは自動で辿らない", /redirect: "manual"/.test(html), true);
-check("  └ リダイレクト先も isPublicHttpUrl にかける", /!isPublicHttpUrl\(next\)/.test(html), true);
+// 2026-12-10: TOP のスケジュール取得。以前は「解決先を確かめる
+// (`assertPublicResolution`) → 素の fetch がもう一度解決して接続する」の 2 段で、
+// その間に解決先が変わる窓が残っていた。確かめたアドレスにそのまま接続する
+// `fetchWithSafeRedirect` (→ `safeFetch`) に替えたので、形を固定する。
+const ns = readFileSync("src/lib/schedule/next-session.ts", "utf8").replace(/\r\n/g, "\n");
+/** コメントを除いたコード (コメントの中の語で当たらないように)。 */
+const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+const nsCode = stripComments(ns);
+const load = stripComments(fnBody(ns, "async function loadScheduleHtml("));
+check("TOP のスケジュール取得は fetchWithSafeRedirect", /await fetchWithSafeRedirect\(\s*target,/.test(load), true);
+check("  └ 入口で isPublicHttpUrl にかける", /if \(!isPublicHttpUrl\(target\)\)/.test(load), true);
+check("  └ 本文は上限つきで読む", /readBodyWithLimit\(res, SCHEDULE_HTML_MAX_BYTES\)/.test(load), true);
+check("  └ 打ち切りがある", /signal: AbortSignal\.timeout\(SCHEDULE_FETCH_TIMEOUT_MS\)/.test(load), true);
+check("  └ ログに URL を出さない (console を使わない・detail に target を入れない)", /console\.|detail: [^,}]*target/.test(load), false);
+check("  └ 素の fetch・Data Cache の指定が残っていない", /await fetch\(|next: \{|revalidate:/.test(nsCode), false);
+check("  └ 取得は自前のキャッシュ (redis-swr) を通る", /createRedisSwr<string>\(nextSwrDeps\("schedule-swr"\)/.test(nsCode) && /fetch: loadScheduleHtml,/.test(nsCode), true);
+check("  └ キーに URL をそのまま入れない", /storeKey: \(url\) => `schedule:v1:\$\{SWR_NAMESPACE\}:html:\$\{hashArg\(url\)\}`/.test(nsCode), true);
+const htmlOrNull = stripComments(fnBody(ns, "async function fetchHtmlOrNull("));
+check("  └ fetchHtmlOrNull はキャッシュ越しにしか取らない", /scheduleHtmlSwr\.get\(target, Infinity\)/.test(htmlOrNull) && !/fetchWithSafeRedirect|loadScheduleHtml/.test(htmlOrNull), true);
+const inval = stripComments(fnBody(ns, "export async function invalidateScheduleHtml("));
+check("  └ 捨てるのは list と edit の両方", /scheduleHtmlSwr\.invalidate\(url\)/.test(inval) && /scheduleHtmlSwr\.invalidate\(editUrl\)/.test(inval), true);
+const cacheAction = stripComments(readFileSync("src/lib/server/schedule-cache-actions.ts", "utf8").replace(/\r\n/g, "\n"));
+check(
+  "  └ 捨てる Server Action は admin だけ・返る前に待つ",
+  /const gate = await assertAdminResult\(\);\s*if \(!gate\.ok\) return;[^\n]*\n\s*await invalidateScheduleHtml\(\);/.test(cacheAction),
+  true,
+);
+check("  └ Data Cache の無効化 (updateTag) を使っていない", /updateTag|next\/cache/.test(cacheAction), false);
+const assertUsers = walk("src").filter((f) => /assertPublicResolution\(/.test(stripComments(readFileSync(f, "utf8"))));
+check("解決先だけ先に確かめる関数 (assertPublicResolution) は src に残っていない", assertUsers, []);
 
 console.log("S-4 ミス注釈の読み取り");
 const read = readFileSync("src/lib/server/pull-notes-read.ts", "utf8");

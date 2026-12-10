@@ -268,8 +268,10 @@ console.log("RG-6 「全 logs URL クリア」は自前作成式の予定のロ�
 
 console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動いている仕組みの印)");
 {
+  // 2026-12-10: 解決先の確認を覚える仕組みごと外した (スケジュールの取得を
+  // safeFetch に替えた。形は check-security-followups.mjs の S-2 が見る)。
   const f = src("src/lib/server/safe-fetch.ts");
-  check("解決先の確認を覚えるのは 60 秒", has(f, "const RESOLUTION_OK_TTL_MS = 60 * 1000;"));
+  check("解決先の確認を覚える仕組みは残っていない", !has(f, "RESOLUTION_OK_TTL_MS") && !has(f, "resolutionOk"));
   const actions = src("src/lib/server/data-import-actions.ts");
   check("断る側は分ける側と同じ上限", has(actions, "const IMPORT_ROWS_MAX = IMPORT_BATCH_MAX_ROWS;"));
   check("動いている仕組みの印は書かない", has(actions, "!isRuntimeStateSettingKey(String(r.key ?? \"\"))"));

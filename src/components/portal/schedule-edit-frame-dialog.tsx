@@ -62,9 +62,9 @@ export function ScheduleEditFrameDialog({
   const safeUrl = safeHref(url);
 
   /**
-   * dialog 閉じた時に Vercel Data Cache の `schedule` tag を invalidate
-   * し、router.refresh で RSC を再 fetch (cache miss → fresh HTML 取得)。
-   * 編集が反映されない症状 (TODO #55 cache 戦略) を防ぐ。
+   * dialog を閉じたら、保存してある character-sheets の HTML を捨てて
+   * (`invalidateScheduleCache`)、router.refresh で RSC を取り直す (保存が無い →
+   * その場で新しい HTML を取る)。編集が反映されない症状 (TODO #55) を防ぐ。
    */
   const handleClose = () => {
     void invalidateScheduleCache().then(() => router.refresh());
