@@ -46,6 +46,7 @@ import { safeHref } from "@/lib/url-safe";
 import {
   applyOptimisticOrder,
   useReorderAccessibility,
+  useReorderHandleAttributes,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import {
@@ -357,7 +358,10 @@ function SortableWaymarkRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: waymark.id });
+  } = useSortable({
+    id: waymark.id,
+    attributes: useReorderHandleAttributes(),
+  });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,

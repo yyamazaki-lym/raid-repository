@@ -36,6 +36,8 @@ export const ja = {
     reorderDropped: (pos: number, total: number) =>
       `${total} 件中 ${pos} 番目に置きました`,
     reorderCancelled: "並べ替えを取り消しました",
+    // つかむ所の役割の読み (aria-roledescription)。「ボタン」の代わりに読まれる。
+    reorderHandleRole: "並べ替えボタン",
     // 第 2 段 (スケジュール画面の popover / dialog 群)
     add: "追加",
     delete: "削除",
@@ -757,6 +759,7 @@ export const en: CoreMessages = {
     reorderMoved: (pos, total) => `Moved to position ${pos} of ${total}`,
     reorderDropped: (pos, total) => `Dropped at position ${pos} of ${total}`,
     reorderCancelled: "Reordering cancelled",
+    reorderHandleRole: "reorder button",
     add: "Add",
     delete: "Delete",
     close: "Close",

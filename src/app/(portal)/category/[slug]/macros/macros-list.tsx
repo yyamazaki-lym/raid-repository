@@ -56,6 +56,7 @@ import {
 import {
   applyOptimisticOrder,
   useReorderAccessibility,
+  useReorderHandleAttributes,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -389,7 +390,10 @@ function SortableMacroRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: macro.id });
+  } = useSortable({
+    id: macro.id,
+    attributes: useReorderHandleAttributes(),
+  });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -796,7 +800,10 @@ function SortableTemplateRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: template.id });
+  } = useSortable({
+    id: template.id,
+    attributes: useReorderHandleAttributes(),
+  });
   const dragStyle: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,

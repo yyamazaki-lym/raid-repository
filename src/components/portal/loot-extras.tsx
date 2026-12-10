@@ -68,6 +68,7 @@ import {
 import {
   applyOptimisticOrder,
   useReorderAccessibility,
+  useReorderHandleAttributes,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useLocale, useMessages } from "@/lib/i18n/client";
@@ -861,7 +862,10 @@ function SortableBisRow(props: BisRowProps) {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: props.link.id });
+  } = useSortable({
+    id: props.link.id,
+    attributes: useReorderHandleAttributes(),
+  });
   return (
     <BisRow
       {...props}

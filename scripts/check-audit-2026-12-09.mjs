@@ -87,7 +87,13 @@ console.log("RE-3 通知の設定の下書きは欄ごとに戻す");
   const f = src(
     "src/components/portal/settings/native-discord-notify-section.tsx",
   );
-  check("3 つまとめて戻す effect が無い", !f.includes("useEffect"));
+  // 2026-12-10: ロールの一覧を引く effect を 1 つ足した (下の「RG-12 の残り」)。
+  // effect を全部禁じるのではなく、「下書きを戻す effect が無い」を見る。
+  const effects = f.split("useEffect(").slice(1).map((part) => between(`useEffect(${part}`, "useEffect(", "\n  }, ["));
+  check(
+    "3 つまとめて戻す effect が無い (effect は下書きに触らない)",
+    effects.length <= 1 && effects.every((body) => !/set(Channel|Role|Template)Draft\(/.test(body)),
+  );
   for (const v of ["channelId", "roleId", "template"]) {
     check(`${v} は自分の保存値だけを見る`, has(f, `useSavedDraft(${v}, loaded)`));
   }
@@ -716,6 +722,44 @@ check(
     "} else if (openedByHover) { setOpenedByHover(false); }",
   ),
 );
+
+console.log("RG-12 の残り: 通知の mention のロールが Discord から消えたら設定で知らせる");
+{
+  const s = src("src/components/portal/settings/native-discord-notify-section.tsx");
+  check("保存済みの ID があるときだけ、編集できる人の画面で一覧を引く", has(s, "if (!canEdit || !loaded || !roleId) return;"));
+  check(
+    "どの ID について引いた一覧かを一緒に持つ (保存し直した直後に前の一覧で判定しない)",
+    has(s, "setRoleLookup({ forRoleId: roleId, roles });") && has(s, "roleLookup?.forRoleId === roleId"),
+  );
+  // 空の一覧 (bot の設定が無い・Discord が応えない・admin でない) を「無い」と
+  // 読むと、全部のロールが消えたように見える。
+  check(
+    "一覧が空のときは判定しない",
+    has(
+      s,
+      'roleId && roleLookup?.forRoleId === roleId && roleLookup.roles.length > 0 ? (roleLookup.roles.find((r) => r.id === roleId) ?? "missing") : null;',
+    ),
+  );
+  check(
+    "無いときは警告、あるときはロールの名前を出す",
+    has(s, 'savedRole === "missing" ? (') &&
+      has(s, "{m.nativeDiscordNotify.roleMissing}") &&
+      has(s, "{m.nativeDiscordNotify.roleFound(savedRole.name)}"),
+  );
+  const dict = read("src/lib/i18n/dict/settings.ts");
+  for (const key of ["roleFound:", "roleMissing:"]) {
+    const n = dict.split(key).length - 1;
+    check(`辞書に ${key.slice(0, -1)} が日本語と英語の 2 つある`, n === 2);
+  }
+  // 一覧を返す action は admin に限ったまま (bot の token で Discord を叩く)。
+  check(
+    "ロールの一覧の action は admin に限る",
+    has(
+      between(src("src/lib/server/categories-actions.ts"), "export async function fetchAvailableGuildRoles()", "\n}\n"),
+      "const auth = await assertAdminResult(); if (!auth.ok) return []; return fetchGuildRoles();",
+    ),
+  );
+}
 
 console.log("RJ-4 セットアップ診断は schema.sql が作る表を全部見る");
 {

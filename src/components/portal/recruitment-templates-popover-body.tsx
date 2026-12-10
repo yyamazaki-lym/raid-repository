@@ -28,6 +28,7 @@ import {
 import {
   applyOptimisticOrder,
   useReorderAccessibility,
+  useReorderHandleAttributes,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { cn } from "@/lib/utils";
@@ -288,7 +289,10 @@ function SortableCategorySection({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: groupKey });
+  } = useSortable({
+    id: groupKey,
+    attributes: useReorderHandleAttributes(),
+  });
   const style: React.CSSProperties = {
     transform: CSS.Translate.toString(transform),
     transition,
@@ -429,7 +433,10 @@ function SortableTemplateRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: template.id });
+  } = useSortable({
+    id: template.id,
+    attributes: useReorderHandleAttributes(),
+  });
   const style: React.CSSProperties = {
     transform: CSS.Translate.toString(transform),
     transition,

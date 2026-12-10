@@ -49,6 +49,7 @@ import {
 import {
   applyOptimisticOrder,
   useReorderAccessibility,
+  useReorderHandleAttributes,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -301,7 +302,10 @@ function SortableImageCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: link.id });
+  } = useSortable({
+    id: link.id,
+    attributes: useReorderHandleAttributes(),
+  });
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),

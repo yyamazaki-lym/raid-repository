@@ -134,6 +134,7 @@
 | ふつうの編集が保存できるか (#547、RG-12) | コンテンツ・リンク・マクロ・ウェイマーク・募集文・BiS・予定の時刻と備考・メンバー・自分のコメントを 1 つずつ編集して、今までどおり保存できるか (0 行なら失敗にする分岐を足した。保存を伴うので押して確かめていない) | 各 `*-actions.ts` の `.select("id")` と `noPermissionError` |
 | 時刻を変えた予定の通知 (#547) | 作ったあとに時刻を変えた予定の開催通知・催促で、日付の行がいまの時刻か (実際の投稿では未確認) | `rawDateWithTimes` (`attendance-times.ts`) |
 | 英語表示のサーバーの文 (#547、RI-8) | 英語に切り替えて、軽減表の列名のダイアログの判定の経過・取り込みの結果に日本語が残っていないか (辞書の検査は通っている。実際の画面では未確認) | `server-text-en.ts`・`sr()` を通していない表示 |
+| 通知の mention のロールの表示 (#548、RG-12) | 設定 → Native Schedule Discord Notify を開き、「mention 対象 Role ID」の下に「現在のロール: @名前」が出るか (本物の Discord のロールの一覧では未実測。dev では一覧を差し替えて、ある・無い・一覧が空の 3 通りを測った)。出ないときは bot の設定か Discord の応答を疑う (空の一覧では何も出さない作り) | `native-discord-notify-section.tsx` の `savedRole`・`fetchAvailableGuildRoles` |
 | コメントの小窓がフォーカスを奪わない (#547) | スケジュール表で、メモなどを打っている途中にコメントの小窓のボタンへマウスが載っても、続きが打てるか (dev の検証用のページで実測。実際の表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `openedByHover` |
 
 ## 完了済み TODO
