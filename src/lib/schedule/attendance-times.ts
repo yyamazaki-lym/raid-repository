@@ -101,6 +101,35 @@ export function sessionStartUnixSeconds(
 }
 
 /**
+ * Discord の文面に出す日付 (`{date}`)。`rawDate` の末尾の時刻を、**いまの**
+ * 開始・終了の時刻に合わせる (2026-12-10)。
+ *
+ * 自前作成式の `raw_date` は作った時の時刻を焼き込んだ文字列
+ * (`2026/12/10(木) 21:00~23:00`) で、メモや Logs の紐づけのキーでもあるので、
+ * 予定の時刻を変えても (個別の時刻の編集・既定の時刻の変更) 保存値は
+ * 書き換えない。以前はそのまま文面に出していたため、時刻を変えた予定の
+ * 通知に「📅 2026/12/10(木) 21:00~23:00」(古い) と「🕘 22:00 〜 24:00」(新しい)
+ * が並んだ。保存値は変えず、出す直前にだけ差し替える。
+ *
+ * 時刻が同じなら何もしない (同期式の `22:00~0:00` のような表記を
+ * `00:00` に書き直さない)。時刻の付いていない形・解釈できない時刻もそのまま。
+ */
+export function rawDateWithTimes(
+  rawDate: string,
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
+): string {
+  const m = /^(.*\S)\s+(\d{1,2}:\d{2})\s*[~〜]\s*(\d{1,2}:\d{2})$/.exec(rawDate.trim());
+  if (!m) return rawDate;
+  const start = normalizeAttendanceTime(startTime);
+  const end = normalizeAttendanceTime(endTime);
+  if (!start || !end) return rawDate;
+  const same =
+    normalizeAttendanceTime(m[2]) === start && normalizeAttendanceTime(m[3]) === end;
+  return same ? rawDate : `${m[1]} ${start}~${end}`;
+}
+
+/**
  * Discord のタイムスタンプ表記。閲覧者のタイムゾーンとロケールで描画される
  * (`<t:unix:F>` = 曜日込みの日時、`<t:unix:R>` = 「3 時間後」などの相対)。
  * unix が null なら空文字 (テンプレートの placeholder がそのまま消える)。

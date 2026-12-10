@@ -45,6 +45,7 @@ import {
 import { safeHref } from "@/lib/url-safe";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import {
@@ -122,6 +123,7 @@ export function WaymarksSection({
   const [busy, setBusy] = useState(false);
   const { optimisticOrder, sensors, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setCategoryWaymarkOrder });
+  const dndAccessibility = useReorderAccessibility();
   const confirm = useConfirm();
 
   const ordered = useMemo(
@@ -225,6 +227,7 @@ export function WaymarksSection({
           // (category-list.tsx の詳しい注記を参照)。
           id={meta.dndId}
           sensors={sensors}
+          accessibility={dndAccessibility}
           collisionDetection={closestCenter}
           onDragEnd={(e) => handleDragEnd(e, ordered)}
         >
@@ -350,6 +353,7 @@ function SortableWaymarkRow({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -377,7 +381,6 @@ function SortableWaymarkRow({
     <li
       ref={setNodeRef}
       style={style}
-      {...attributes}
       className="rounded-md border border-border/40 bg-secondary/20 transition-colors hover:border-border/80"
     >
       <div
@@ -386,6 +389,20 @@ function SortableWaymarkRow({
           (expanded ? "border-b border-border/30" : "")
         }
       >
+        {/* ハンドルは開閉ボタンの外に置く (2026-12-10 監査 RI-2)。以前は開閉
+            ボタンの中の <span> で、フォーカスが載らないのでキーボードでは
+            並べ替えられなかった (ボタンの中にボタンは入れられない)。 */}
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label={m.crud.dragHandleAria(name)}
+          title={m.crud.dragToReorder}
+          className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="h-3.5 w-3.5" aria-hidden />
+        </button>
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -393,16 +410,6 @@ function SortableWaymarkRow({
           aria-label={m.waymarks.toggleAria(name, bodyLabel, expanded)}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded px-1 text-left hover:bg-secondary/40"
         >
-          <span
-            {...listeners}
-            role="presentation"
-            aria-label={m.crud.dragHandleAria(name)}
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-            title={m.crud.dragToReorder}
-          >
-            <GripVertical className="h-3.5 w-3.5" aria-hidden />
-          </span>
           <ChevronDown
             className={
               "h-3 w-3 shrink-0 text-muted-foreground transition-transform " +

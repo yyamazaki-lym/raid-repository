@@ -1623,7 +1623,9 @@ async function linkFflogsReportsToVideosUnlocked(opts?: {
     .slice(0, 10)
     .map((r) => ({
       date: jstYmdString(new Date(r.startMs)),
-      title: r.title || "(無題のレポート)",
+      // 題が空のときの代わりの文は画面の辞書で出す (`fflogsSync.untitledReport`、
+      // 2026-12-10 監査 RI-8)。ここで日本語を入れると英語表示に残る。
+      title: r.title || "",
       url: `https://www.fflogs.com/reports/${r.id}`,
     }));
 

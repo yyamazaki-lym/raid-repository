@@ -47,6 +47,7 @@ import {
 } from "@/lib/categories-client";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -117,6 +118,7 @@ export function CategoryList({
   // 値マッチ (syncOnSettle) で楽観 state を畳む (旧 setTimeout 方式を廃止)。
   const { optimisticOrder, sensors, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setCategoryOrder });
+  const dndAccessibility = useReorderAccessibility();
   const confirm = useConfirm();
   // Single edit dialog controlled at the list level. Lifting state here
   // (rather than embedding the dialog inside the per-card menu) avoids the
@@ -198,6 +200,7 @@ export function CategoryList({
         // その値がそのまま使われるので、両者が一致する。
         id="dnd-category-list"
         sensors={sensors}
+        accessibility={dndAccessibility}
         collisionDetection={closestCenter}
         onDragEnd={canEdit ? (e) => handleDragEnd(e, sorted) : undefined}
       >
@@ -277,6 +280,7 @@ function SortableCategoryCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -315,7 +319,7 @@ function SortableCategoryCard({
   // min-w-0: grid item は min-width:auto のため、空白を含まない長い
   // カテゴリ名 (英数字 1 トークン等) で列幅が押し広げられるのを防ぐ。
   return (
-    <li ref={setNodeRef} style={style} {...attributes} className="min-w-0">
+    <li ref={setNodeRef} style={style} className="min-w-0">
       {/* h-full (2026-10-21): li は段で一番高いカードの高さまで伸びるが、
           中の Card は伸びないので、名前の折り返しなどで高さが違うと同じ段で
           カードの大きさが揃わない。Card を li の高さに合わせる。 */}
@@ -362,8 +366,12 @@ function SortableCategoryCard({
           </>
         )}
         {canEdit && (
+          // 並べ替えの属性 (role・説明・掴んでいるか) はハンドルに付ける。行に
+          // 付けると行全体がボタンとして読まれ、キーも効かない (2026-12-10 RI-2)。
           <button
             type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
             {...listeners}
             aria-label={m.categoryList.dragHandleAria(category.name)}
             className="relative z-10 flex shrink-0 cursor-grab items-center justify-center rounded-l-lg border-r border-border/40 bg-secondary/30 px-2 text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"

@@ -744,7 +744,8 @@ export function FflogsSyncSection({
                               <li>
                                 {m.fflogsSync.queriedUsername}{" "}
                                 <strong className="text-foreground/90">
-                                  {logsResult.queriedUsername}
+                                  {/* 「(取得ソース: v2-owned)」はサーバーの日本語 (2026-12-10 監査 RI-8) */}
+                                  {sr(logsResult.queriedUsername)}
                                 </strong>
                               </li>
                             )}
@@ -849,9 +850,9 @@ export function FflogsSyncSection({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="min-w-0 flex-1 truncate text-foreground/85 underline decoration-dotted underline-offset-2 hover:text-[var(--neon-cyan)]"
-                                  title={r.title}
+                                  title={r.title || m.fflogsSync.untitledReport}
                                 >
-                                  {r.title}
+                                  {r.title || m.fflogsSync.untitledReport}
                                 </a>
                               </li>
                             ))}

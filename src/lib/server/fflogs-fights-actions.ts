@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
+import { noPermissionError } from "@/lib/text-length-error";
 import { syncFflogsFights } from "./fflogs-fights";
 import { deleteAttendanceActualsForReport } from "./attendance-actuals";
 import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
@@ -215,11 +216,16 @@ export async function setReportVideoAction(input: {
   };
 
   if (id) {
-    const { error } = await supabase
+    // 2026-12-10 (監査 RG-12): 0 行 (消された行・DB 側の権限) を成功にしない。
+    const { data: updated, error } = await supabase
       .from("fflogs_report_videos")
       .update(values)
-      .eq("id", id);
+      .eq("id", id)
+      .select("id");
     if (error) return { ok: false, reason: dbError("動画オフセット保存", error) };
+    if (!updated || updated.length === 0) {
+      return { ok: false, reason: noPermissionError("update") };
+    }
     revalidateQuietly();
     return { ok: true };
   }
@@ -536,11 +542,15 @@ export async function setCategoryMinDifficultyAction(
     return { ok: false, reason: "難易度は 0〜1000 の整数で指定してください" };
   }
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("categories")
     .update({ fflogs_min_difficulty: minDifficulty })
-    .eq("id", categoryId);
+    .eq("id", categoryId)
+    .select("id");
   if (error) return { ok: false, reason: dbError("難易度設定の保存", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   revalidateQuietly();
   return { ok: true };
 }

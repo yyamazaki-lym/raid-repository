@@ -55,6 +55,7 @@ import {
 } from "@/lib/recruitment-templates-client";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -177,6 +178,7 @@ function MacrosSection({
   // DnD 並び替えの共通フック (C-1/C-4)。
   const { optimisticOrder, sensors, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setCategoryMacroOrder });
+  const dndAccessibility = useReorderAccessibility();
   const confirm = useConfirm();
 
   const ordered = useMemo(
@@ -313,6 +315,7 @@ function MacrosSection({
           // (category-list.tsx の詳しい注記を参照)。
           id="dnd-macros"
           sensors={sensors}
+          accessibility={dndAccessibility}
           collisionDetection={closestCenter}
           onDragEnd={(e) => handleDragEnd(e, ordered)}
         >
@@ -378,8 +381,15 @@ function SortableMacroRow({
   onCopy: () => void;
 }) {
   const m = useMessages();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: macro.id });
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: macro.id });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -406,7 +416,6 @@ function SortableMacroRow({
     <li
       ref={setNodeRef}
       style={style}
-      {...attributes}
       className={
         "rounded-md border bg-secondary/20 transition-colors " +
         // UI-7: 採用中は ring で強調する。「うちが使っているのはどれか」が
@@ -422,6 +431,20 @@ function SortableMacroRow({
           (expanded ? "border-b border-border/30" : "")
         }
       >
+        {/* ハンドルは開閉ボタンの外に置く (2026-12-10 監査 RI-2)。以前は開閉
+            ボタンの中の <span> で、フォーカスが載らないのでキーボードでは
+            並べ替えられなかった (ボタンの中にボタンは入れられない)。 */}
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label={m.crud.dragHandleAria(name)}
+          title={m.crud.dragToReorder}
+          className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="h-3.5 w-3.5" aria-hidden />
+        </button>
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -429,16 +452,6 @@ function SortableMacroRow({
           aria-label={m.macros.toggleBodyAria(name, expanded)}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded px-1 text-left hover:bg-secondary/40"
         >
-          <span
-            {...listeners}
-            role="presentation"
-            aria-label={m.crud.dragHandleAria(name)}
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-            title={m.crud.dragToReorder}
-          >
-            <GripVertical className="h-3.5 w-3.5" aria-hidden />
-          </span>
           <ChevronDown
             className={
               "h-3 w-3 shrink-0 text-muted-foreground transition-transform " +
@@ -589,6 +602,7 @@ function TemplatesSection({
     handleDragEnd,
     syncOnSettle,
   } = useSortableReorder({ persist: setRecruitmentTemplateOrder });
+  const dndAccessibility = useReorderAccessibility();
   const confirm = useConfirm();
 
   const orderedTemplates = useMemo(
@@ -714,6 +728,7 @@ function TemplatesSection({
           // (category-list.tsx の詳しい注記を参照)。
           id="dnd-macro-templates"
           sensors={dndSensors}
+          accessibility={dndAccessibility}
           collisionDetection={closestCenter}
           onDragEnd={(e) => handleDragEnd(e, orderedTemplates, toGlobalOrder)}
         >
@@ -777,6 +792,7 @@ function SortableTemplateRow({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -792,7 +808,6 @@ function SortableTemplateRow({
     <li
       ref={setNodeRef}
       style={dragStyle}
-      {...attributes}
       className={
         "rounded-md border bg-secondary/20 transition-colors " +
         (isGlobalTop
@@ -809,6 +824,8 @@ function SortableTemplateRow({
         {/* Drag handle — クリックターゲットを expand toggle と分離 */}
         <button
           type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
           {...listeners}
           aria-label={m.crud.dragHandleAria(heading)}
           title={m.macros.templateHandleTitle}

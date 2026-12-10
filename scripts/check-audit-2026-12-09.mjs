@@ -680,15 +680,42 @@ for (const f of [
     `${name}: hover が外れて閉じる直前に印を立てる`,
     has(s, "closeTimer.current = setTimeout(() => { closedByHover.current = true; setOpen(false); }, 120);"),
   );
+  // 2026-12-10: 載せて開いただけのとき (フォーカスは小窓の外) も戻さない、を
+  // 間に足した。ほかは returnFocusOnKeyboardClose に任せるまま。
   check(
     `${name}: 印があれば戻さず、無ければ returnFocusOnKeyboardClose に任せる`,
     has(
       s,
-      "finalFocus={(closeType) => { if (closedByHover.current) { closedByHover.current = false; return false; } return returnFocusOnKeyboardClose(closeType); }}",
+      "finalFocus={(closeType) => { if (closedByHover.current) { closedByHover.current = false; return false; } if (openedByHover && !focusInside.current) return false; return returnFocusOnKeyboardClose(closeType); }}",
     ),
   );
-  check(`${name}: 開くたびに印を戻す`, has(s, "if (next) closedByHover.current = false;"));
+  check(
+    `${name}: 開くたびに印を戻す`,
+    has(s, "if (next) { closedByHover.current = false; setOpenedByHover(false); }"),
+  );
+  // 2026-12-10 (hover で開く小窓がフォーカスを奪う): 載せて開いただけのときは
+  // フォーカスを小窓へ移さない。押して開いた・キーボードで開いたときは移す。
+  check(`${name}: 載せて開いたときはフォーカスを移さない`, has(s, "initialFocus={!openedByHover}"));
+  check(`${name}: 常に移さない・常に移す指定になっていない`, !has(s, "initialFocus={false}") && !has(s, "initialFocus={true}"));
+  check(
+    `${name}: 載せて開くときに印を立てる (もう開いているときは変えない)`,
+    has(s, "if (open) return; closedByHover.current = false; focusInside.current = false; setOpenedByHover(true);"),
+  );
+  check(
+    `${name}: フォーカスが小窓の中に居るかを追う`,
+    has(s, "onFocus={() => { focusInside.current = true; }}") &&
+      has(s, "onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) focusInside.current = false; }}"),
+  );
 }
+// 名前のセルから開くとき (親が open を直接変える) は setOpen を通らないので、
+// 閉じたときに開き方の印を戻す。
+check(
+  "native-member-comment-popover.tsx: 閉じたら開き方の印を戻す",
+  has(
+    src("src/components/portal/native-schedule/native-member-comment-popover.tsx"),
+    "} else if (openedByHover) { setOpenedByHover(false); }",
+  ),
+);
 
 console.log("RJ-4 セットアップ診断は schema.sql が作る表を全部見る");
 {

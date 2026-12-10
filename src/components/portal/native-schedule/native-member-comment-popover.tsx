@@ -76,8 +76,17 @@ export function NativeMemberCommentPopover({
   // hover が外れてこちらで閉じたか。閉じたあとのフォーカスの戻し方を決めるのに使う
   // (下の `finalFocus`)。開くたびに戻す。
   const closedByHover = useRef(false);
+  // マウスを載せて開いたか。載せただけで開いたときは、フォーカスを小窓へ移さない
+  // (下の `initialFocus`)。ボタンを押す・キーボード・名前のセルから開いたときは false。
+  const [openedByHover, setOpenedByHover] = useState(false);
+  // hover で開いている間に、フォーカスが小窓の中へ入ったか (入力欄を押した・Tab で入った)。
+  const focusInside = useRef(false);
+  // ここへ来る「開く」は、ボタンを押した・キーボードで開いたとき (Base UI から)。
   const setOpen = (next: boolean) => {
-    if (next) closedByHover.current = false;
+    if (next) {
+      closedByHover.current = false;
+      setOpenedByHover(false);
+    }
     if (openProp === undefined) setOpenInner(next);
     onOpenChange?.(next);
   };
@@ -108,6 +117,11 @@ export function NativeMemberCommentPopover({
     if (open) {
       setError(null);
       if (draft.trim() === "") setDraft(currentComment ?? "");
+    } else if (openedByHover) {
+      // 閉じたら開き方の印を戻す。名前のセルから開くとき (親が `open` を直接変える) は
+      // 上の `setOpen` を通らないので、ここで戻さないと前回の hover の印が残る。
+      // 閉じるときの `finalFocus` は、開いていたときの描画の値 (= 戻す前) を見る。
+      setOpenedByHover(false);
     }
   }
 
@@ -144,7 +158,13 @@ export function NativeMemberCommentPopover({
     ? {
         onMouseEnter: () => {
           cancelClose();
-          setOpen(true);
+          // もう開いているとき (押して開いた後にマウスが戻ってきた) は、開き方を変えない。
+          if (open) return;
+          closedByHover.current = false;
+          focusInside.current = false;
+          setOpenedByHover(true);
+          if (openProp === undefined) setOpenInner(true);
+          onOpenChange?.(true);
         },
         onMouseLeave: scheduleClose,
       }
@@ -215,11 +235,25 @@ export function NativeMemberCommentPopover({
           // ページの先頭へ飛ぶ)。hover が外れて閉じたときだけ戻さず (戻すとボタンに
           // 白い枠が残る = TODO #72)、ほかは `returnFocusOnKeyboardClose` に任せる。
           // 同期式の `comment-popover.tsx` と同じ作り (理由はそちらのコメント)。
+          //
+          // 2026-12-10: マウスを載せて開いただけのときは、フォーカスを動かさない
+          // (`initialFocus={false}`)。実測 (2026-12-10、直す前): 本人の小窓は、載せただけで
+          // 入力欄にフォーカスが入り、別の欄で打っていた続きの字が下書きに入り、マウスを
+          // 離しても閉じなかった (入力中は閉じない作りのため)。入力欄を押せば、そこからは
+          // これまでどおり書ける (離しても閉じない)。
+          initialFocus={!openedByHover}
+          onFocus={() => {
+            focusInside.current = true;
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
+          }}
           finalFocus={(closeType) => {
             if (closedByHover.current) {
               closedByHover.current = false;
               return false;
             }
+            if (openedByHover && !focusInside.current) return false;
             return returnFocusOnKeyboardClose(closeType);
           }}
           onMouseEnter={hoverEnabled ? cancelClose : undefined}

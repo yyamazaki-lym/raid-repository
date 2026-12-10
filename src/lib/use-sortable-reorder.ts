@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useMessages } from "@/lib/i18n/client";
 import {
   KeyboardSensor,
@@ -8,7 +8,9 @@ import {
   TouchSensor,
   useSensor,
   useSensors,
+  type Active,
   type DragEndEvent,
+  type Over,
 } from "@dnd-kit/core";
 import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
@@ -33,6 +35,61 @@ export function applyOptimisticOrder<T extends { id: string }>(
     if (bi === undefined) return -1;
     return ai - bi;
   });
+}
+
+/**
+ * `<DndContext accessibility={…}>` に渡す、並べ替えのキーボード操作の説明と
+ * 読み上げへの知らせ (2026-12-10 監査 RI-2)。
+ *
+ * 何も渡さないと dnd-kit の既定の英文 (「To pick up a draggable item, press
+ * the space bar…」「Draggable item <uuid> was moved over droppable area
+ * <uuid>」) が、日本語表示でも・項目の id のまま読まれる。位置 (何件中の
+ * 何番目) で知らせる — 名前はハンドルの aria-label が読む。
+ *
+ * ⚠ 行の側の約束 (scripts/check-sortable-a11y.mjs が見る): `useSortable` の
+ * `attributes` は **ハンドルの `<button>`** に付け、`setActivatorNodeRef` も
+ * そこへ渡す。行 (`<li>`) に付けると、行全体が role="button" の tab 位置に
+ * なり (中のリンクやボタンが読み上げから隠れる)、キーを受けるのはハンドル
+ * だけなので、行にフォーカスがあっても何も起きなかった。
+ */
+export function useReorderAccessibility() {
+  const m = useMessages();
+  // つかんだ直後は、まだ動かしていないのに「自分の位置の上に来た」が 1 回
+  // 届く。そのまま読むと「つかみました」が「1 番目へ動かしました」に上書き
+  // される (2026-12-10 に実測)。一度よそへ動かすまでは、元の位置を読まない。
+  // (描画のあとで書き換えるので、変数ではなく ref で持つ。)
+  const moved = useRef(false);
+  return useMemo(() => {
+    const place = (x: Active | Over | null) => {
+      const s = x?.data.current?.sortable as
+        | { index: number; items: unknown[] }
+        | undefined;
+      return s ? { pos: s.index + 1, total: s.items.length } : null;
+    };
+    return {
+      screenReaderInstructions: { draggable: m.common.reorderInstructions },
+      announcements: {
+        onDragStart({ active }: { active: Active }) {
+          moved.current = false;
+          const p = place(active);
+          return p ? m.common.reorderPickedUp(p.pos, p.total) : undefined;
+        },
+        onDragOver({ active, over }: { active: Active; over: Over | null }) {
+          if (over && over.id !== active.id) moved.current = true;
+          if (!moved.current) return undefined;
+          const p = place(over);
+          return p ? m.common.reorderMoved(p.pos, p.total) : undefined;
+        },
+        onDragEnd({ over }: { over: Over | null }) {
+          const p = place(over);
+          return p ? m.common.reorderDropped(p.pos, p.total) : undefined;
+        },
+        onDragCancel() {
+          return m.common.reorderCancelled;
+        },
+      },
+    };
+  }, [m]);
 }
 
 /**
@@ -77,9 +134,19 @@ export function useSortableReorder(opts: {
       persistIds: string[] = displayIds,
     ): Promise<ReorderResult> => {
       setOptimisticOrder(displayIds);
-      const result = await persist(persistIds);
+      let result: ReorderResult;
+      try {
+        result = await persist(persistIds);
+      } catch {
+        // 通信が切れたなどで、action そのものが投げたとき (2026-12-10 に実測:
+        // 以前はここで止まり、保存されていない並び順が画面に残って、通知も
+        // 出なかった)。失敗として扱い、下で元の順へ戻す。
+        result = { ok: false };
+      }
       if (!result.ok) {
-        toast.error(`${errorMessage}: ${result.reason ?? ""}`);
+        toast.error(
+          result.reason ? `${errorMessage}: ${result.reason}` : errorMessage,
+        );
         setOptimisticOrder(null);
       }
       return result;

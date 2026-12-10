@@ -67,6 +67,7 @@ import {
 import { jstYmd, jstYmdString } from "@/lib/jst-date";
 import {
   applyOptimisticOrder,
+  useReorderAccessibility,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -128,6 +129,7 @@ export function VideosList({
   // 永続化時に reverse する (toPersistIds)。
   const { optimisticOrder, sensors, handleDragEnd, syncOnSettle } =
     useSortableReorder({ persist: setCategoryLinkOrder });
+  const dndAccessibility = useReorderAccessibility();
   const confirm = useConfirm();
   // ページ全体で「いま再生中の動画」を 1 つだけ保持する。別の動画カードで
   // 再生を開くと前のは自動で閉じる (= iframe unmount = 再生停止)。
@@ -939,6 +941,7 @@ export function VideosList({
           // (category-list.tsx の詳しい注記を参照)。
           id="dnd-videos"
           sensors={sensors}
+          accessibility={dndAccessibility}
           collisionDetection={closestCenter}
           onDragEnd={(e) => handleDragEnd(e, videos, (ids) => [...ids].reverse())}
         >
@@ -1121,6 +1124,7 @@ const SortableVideoCard = memo(function SortableVideoCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -1147,7 +1151,6 @@ const SortableVideoCard = memo(function SortableVideoCard({
     <li
       ref={composedRef}
       style={style}
-      {...attributes}
       className={
         focused
           ? "rounded-lg ring-2 ring-[var(--neon-cyan)]/60 ring-offset-2 ring-offset-background transition-shadow"
@@ -1159,6 +1162,8 @@ const SortableVideoCard = memo(function SortableVideoCard({
         onEdit={onEdit}
         onToggleFavorite={onToggleFavorite}
         dragListeners={listeners}
+        dragAttributes={attributes}
+        dragHandleRef={setActivatorNodeRef}
         selectMode={selectMode}
         selected={selected}
         onToggleSelect={onToggleSelect}
@@ -1175,6 +1180,8 @@ const VideoCard = memo(function VideoCard({
   onEdit,
   onToggleFavorite,
   dragListeners,
+  dragAttributes,
+  dragHandleRef,
   selectMode = false,
   selected = false,
   onToggleSelect,
@@ -1186,6 +1193,9 @@ const VideoCard = memo(function VideoCard({
   onEdit: (video: CategoryLink) => void;
   onToggleFavorite?: (video: CategoryLink) => void;
   dragListeners?: ReturnType<typeof useSortable>["listeners"];
+  /** 並べ替えの属性とハンドルの ref (ハンドルのボタンに付ける。2026-12-10 RI-2)。 */
+  dragAttributes?: ReturnType<typeof useSortable>["attributes"];
+  dragHandleRef?: ReturnType<typeof useSortable>["setActivatorNodeRef"];
   selectMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
@@ -1321,6 +1331,8 @@ const VideoCard = memo(function VideoCard({
         {dragListeners && !selectMode && (
           <button
             type="button"
+            ref={dragHandleRef}
+            {...dragAttributes}
             {...dragListeners}
             aria-label={m.crud.sortHandleAria(video.title)}
             className="absolute top-2 left-2 inline-flex tap-target h-7 w-7 cursor-grab items-center justify-center rounded-md bg-black/60 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/80 hover:text-white active:cursor-grabbing"

@@ -189,11 +189,14 @@ export function MitigationColumnsDialog({
       const added = Object.keys(filled).length;
       setAutoFilled(Object.keys(filled));
       setLabels({ ...base, ...filled });
+      // 読み取り元 (「HTML ビュー / シート名 (3 行目)」) はサーバーの日本語なので
+      // 訳してから入れる (2026-12-10 監査 RI-8)。
+      const source = sr(r.source);
       setDetectNote(
         r.namedCount === 0
-          ? m.mitigationColumns.detectNoteNoNames(r.source, r.icons.length)
+          ? m.mitigationColumns.detectNoteNoNames(source, r.icons.length)
           : m.mitigationColumns.detectNoteFilled(
-              r.source,
+              source,
               r.icons.length,
               added,
             ),
@@ -374,7 +377,7 @@ export function MitigationColumnsDialog({
                   <ul className="mt-1 flex flex-col gap-0.5 font-mono text-[12px] text-muted-foreground/80">
                     {detectLog.map((line, i) => (
                       <li key={i} className="break-all">
-                        {line}
+                        {sr(line)}
                       </li>
                     ))}
                   </ul>

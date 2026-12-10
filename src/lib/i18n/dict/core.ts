@@ -26,6 +26,16 @@ export const ja = {
     settings: "設定",
     language: "表示言語",
     reorderFailed: "並び替えの保存に失敗しました",
+    // 並べ替えのキーボード操作の説明と、読み上げへの知らせ (2026-12-10 監査 RI-2)。
+    reorderInstructions:
+      "スペースキーか Enter キーで掴み、矢印キーで動かします。もう一度スペースキーか Enter キーで置き、Esc キーで取り消します。",
+    reorderPickedUp: (pos: number, total: number) =>
+      `${total} 件中 ${pos} 番目を掴みました`,
+    reorderMoved: (pos: number, total: number) =>
+      `${total} 件中 ${pos} 番目へ動かしました`,
+    reorderDropped: (pos: number, total: number) =>
+      `${total} 件中 ${pos} 番目に置きました`,
+    reorderCancelled: "並べ替えを取り消しました",
     // 第 2 段 (スケジュール画面の popover / dialog 群)
     add: "追加",
     delete: "削除",
@@ -335,6 +345,7 @@ export const ja = {
     title: "コマンドパレット",
     placeholder: "コンテンツ名や設定の名前で検索…",
     empty: "一致する項目がありません",
+    results: "候補",
     groupJump: "ジャンプ",
     groupSettings: "設定",
     contents: "コンテンツ一覧",
@@ -740,6 +751,12 @@ export const en: CoreMessages = {
     settings: "Settings",
     language: "Language",
     reorderFailed: "Failed to save the new order",
+    reorderInstructions:
+      "Press Space or Enter to pick up, use the arrow keys to move, press Space or Enter again to drop, and press Escape to cancel.",
+    reorderPickedUp: (pos, total) => `Picked up item ${pos} of ${total}`,
+    reorderMoved: (pos, total) => `Moved to position ${pos} of ${total}`,
+    reorderDropped: (pos, total) => `Dropped at position ${pos} of ${total}`,
+    reorderCancelled: "Reordering cancelled",
     add: "Add",
     delete: "Delete",
     close: "Close",
@@ -1024,6 +1041,7 @@ export const en: CoreMessages = {
     title: "Command palette",
     placeholder: "Search contents or settings…",
     empty: "No matching entries",
+    results: "Results",
     groupJump: "Jump",
     groupSettings: "Settings",
     contents: "All contents",

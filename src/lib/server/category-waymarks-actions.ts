@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { assertAdminResult } from "./auth";
 import { dbError } from "./db-error";
+import { noPermissionError } from "@/lib/text-length-error";
 
 /**
  * category_waymarks の書き込み Server Actions (TODO #94 / A-5)。
@@ -61,12 +62,19 @@ export async function updateCategoryWaymarkAction(
   if (patch.body !== undefined) dbPatch.body = patch.body;
   if (patch.note !== undefined) dbPatch.note = patch.note;
 
+  if (Object.keys(dbPatch).length === 0) return { ok: true };
+
   const supabase = await createClient();
-  const { error } = await supabase
+  // 2026-12-10 (監査 RG-12): 0 行 (消された行・DB 側の権限) を成功にしない。
+  const { data: updated, error } = await supabase
     .from("category_waymarks")
     .update(dbPatch)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) return { ok: false, reason: dbError("ウェイマーク更新", error) };
+  if (!updated || updated.length === 0) {
+    return { ok: false, reason: noPermissionError("update") };
+  }
   return { ok: true };
 }
 

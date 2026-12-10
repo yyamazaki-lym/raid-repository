@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -72,6 +73,10 @@ export function CommandPalette({
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  /** 開く前にフォーカスがあった所 (選ばずに閉じたら、そこへ戻す)。 */
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const listId = useId();
+  const optionId = (index: number) => `${listId}-option-${index}`;
 
   const items = useMemo(
     () => buildItems({ categories, scheduleSourceMode, router, m, locale }),
@@ -90,14 +95,26 @@ export function CommandPalette({
   // ⚠ 「閉じたら effect で reset」にすると `react-hooks/set-state-in-effect`
   // の error になり CI が落ちる (実際に踏んだ)。開閉は必ずここを通す。
   const openPalette = useCallback(() => {
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     setQuery("");
     setCursor(0);
     setOpen(true);
   }, []);
-  const closePalette = useCallback(() => {
+  // `restoreFocus`: 選ばずに閉じたとき (Esc / Ctrl+K / 背景) は、開く前の所へ
+  // フォーカスを戻す (2026-12-10 監査 RI-5)。以前は入力欄ごと消えて本文へ
+  // 落ち、キーボードでは画面の先頭からたどり直しになった。項目を実行した
+  // ときは戻さない (移動先のページや、開く設定ダイアログがフォーカスを持つ)。
+  const closePalette = useCallback((restoreFocus = true) => {
     setOpen(false);
     setQuery("");
     setCursor(0);
+    const back = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (restoreFocus && back?.isConnected) back.focus();
   }, []);
 
   // Cmd/Ctrl + K でトグル。入力中でも効かせる (修飾キー付きなので誤爆しない)。
@@ -105,7 +122,7 @@ export function CommandPalette({
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (open) closePalette();
+        if (open) closePalette(true);
         else openPalette();
       }
     };
@@ -126,14 +143,20 @@ export function CommandPalette({
     (index: number) => {
       const item = filtered[index];
       if (!item) return;
-      closePalette();
+      closePalette(false);
       item.run();
     },
     [filtered, closePalette],
   );
 
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") {
+    // 日本語入力の変換中のキー (候補の ↑↓・確定の Enter) は IME のもの。
+    // 拾うと、変換を確定しただけで項目が実行される。
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Tab") {
+      // モーダルの中でフォーカスを持てるのは入力欄だけ。Tab で背面へ出さない。
+      e.preventDefault();
+    } else if (e.key === "ArrowDown") {
       e.preventDefault();
       setCursor((c) => (filtered.length === 0 ? 0 : (c + 1) % filtered.length));
     } else if (e.key === "ArrowUp") {
@@ -146,7 +169,7 @@ export function CommandPalette({
       runAt(clampedCursor);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      closePalette();
+      closePalette(true);
     }
   };
 
@@ -179,7 +202,7 @@ export function CommandPalette({
           aria-label={m.commandPalette.title}
           onMouseDown={(e) => {
             // 背景クリックで閉じる (中身のクリックは拾わない)。
-            if (e.target === e.currentTarget) closePalette();
+            if (e.target === e.currentTarget) closePalette(true);
           }}
         >
           <div className="glass flex w-full max-w-lg flex-col overflow-hidden rounded-lg border border-border/60 shadow-2xl">
@@ -199,6 +222,16 @@ export function CommandPalette({
                 onKeyDown={onInputKeyDown}
                 placeholder={m.commandPalette.placeholder}
                 aria-label={m.commandPalette.placeholder}
+                // 2026-12-10 (監査 RI-5): 候補の一覧と入力欄を結ぶ。フォーカスは
+                // 入力欄に置いたまま ↑↓ で選ぶ作りなので、結ばないと読み上げは
+                // 「いまどれを選んでいるか」も「候補が何件あるか」も読めなかった。
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={filtered.length > 0}
+                aria-controls={listId}
+                aria-activedescendant={
+                  filtered.length > 0 ? optionId(clampedCursor) : undefined
+                }
                 spellCheck={false}
                 autoComplete="off"
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70"
@@ -212,36 +245,48 @@ export function CommandPalette({
             </div>
 
             {filtered.length === 0 ? (
-              <div className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+              <div
+                role="status"
+                className="px-3 py-6 text-center text-[12px] text-muted-foreground"
+              >
                 {m.commandPalette.empty}
               </div>
             ) : (
               <ul
                 ref={listRef}
+                id={listId}
                 className="max-h-[50svh] overflow-y-auto py-1"
                 role="listbox"
+                aria-label={m.commandPalette.results}
               >
                 {filtered.map((it, i) => (
-                  <li key={it.id} data-index={i} role="option" aria-selected={i === clampedCursor}>
-                    <button
-                      type="button"
-                      onMouseEnter={() => setCursor(i)}
-                      onClick={() => runAt(i)}
-                      className={
-                        "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors " +
-                        (i === clampedCursor
-                          ? "bg-[var(--neon-cyan)]/12 text-foreground"
-                          : "text-muted-foreground hover:text-foreground")
-                      }
-                    >
-                      <span className="grid h-4 w-4 shrink-0 place-items-center text-muted-foreground/80">
-                        {it.icon}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">{it.label}</span>
-                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground/60">
-                        {it.group}
-                      </span>
-                    </button>
+                  // 選択肢そのものを押せる要素にする。以前は option の中に
+                  // <button> があり (option の中身は読み上げでは文字だけに
+                  // なる)、Tab でも 1 件ずつ止まった。
+                  <li
+                    key={it.id}
+                    id={optionId(i)}
+                    data-index={i}
+                    role="option"
+                    aria-selected={i === clampedCursor}
+                    onMouseEnter={() => setCursor(i)}
+                    // 押してもフォーカスは入力欄に残す (候補はフォーカスを持たない)。
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => runAt(i)}
+                    className={
+                      "flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors " +
+                      (i === clampedCursor
+                        ? "bg-[var(--neon-cyan)]/12 text-foreground"
+                        : "text-muted-foreground hover:text-foreground")
+                    }
+                  >
+                    <span className="grid h-4 w-4 shrink-0 place-items-center text-muted-foreground/80">
+                      {it.icon}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{it.label}</span>
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground/60">
+                      {it.group}
+                    </span>
                   </li>
                 ))}
               </ul>
