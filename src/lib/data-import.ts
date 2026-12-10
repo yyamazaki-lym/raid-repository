@@ -35,6 +35,8 @@ import {
   isSensitiveSettingKey,
   type ExportPart,
 } from "./data-export";
+import { LOGS_URL_MAX } from "./text-limits";
+import { isSafeUrl } from "./url-safe";
 
 /** 1 回の Server Action で送る行の上限 (UTF-8 のバイト数)。既定上限 1MB に余裕を残す。 */
 export const IMPORT_BATCH_MAX_BYTES = 700_000;
@@ -152,6 +154,48 @@ export function parseExportFile(
       ignoredTables: Object.keys(tablesIn).filter((k) => !known.has(k)),
     },
   };
+}
+
+/**
+ * FFLogs のレポートの URL が入る列 (2026-12-10)。`required` は、空のままでは
+ * 入れられない列 (日程のログの `url` は NOT NULL で、画面のリンクの href になる)。
+ *
+ * 画面からの保存 (Server Action 4 本) は http(s) と長さの上限 (`LOGS_URL_MAX`)
+ * を確かめるが、取り込みは service role で列をそのまま書くので、どちらも
+ * 通っていなかった。動画の Logs URL は http(s) だけ見ていて長さを見ず、日程の
+ * ログの URL は何も見ていなかった。
+ */
+const IMPORT_LOGS_URL_COLUMNS: ReadonlyMap<string, { column: string; required: boolean }> =
+  new Map([
+    ["category_links", { column: "logs_url", required: false }],
+    ["schedule_past_session_logs", { column: "url", required: true }],
+    ["native_schedule_session_logs", { column: "url", required: true }],
+  ]);
+
+/**
+ * 取り込む行のうち、FFLogs のレポートの URL が http(s) でない行と、上限
+ * (`LOGS_URL_MAX`) を超える行を数える。対象の列が無い表は 0 / 0。
+ *
+ * 長さは画面からの保存 (`textLengthError`) と同じ数え方 (`String#length`)。
+ */
+export function countBadLogsUrls(
+  table: string,
+  rows: readonly ImportRow[],
+): { unsafe: number; tooLong: number } {
+  const target = IMPORT_LOGS_URL_COLUMNS.get(table);
+  let unsafe = 0;
+  let tooLong = 0;
+  if (!target) return { unsafe, tooLong };
+  for (const r of rows) {
+    const value = r[target.column];
+    if (value == null || value === "") {
+      if (target.required) unsafe += 1;
+      continue;
+    }
+    if (typeof value !== "string" || !isSafeUrl(value)) unsafe += 1;
+    else if (value.length > LOGS_URL_MAX) tooLong += 1;
+  }
+  return { unsafe, tooLong };
 }
 
 /** 行から主キーの値だけを取り出す (確認で送る形)。 */

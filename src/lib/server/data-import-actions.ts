@@ -11,6 +11,7 @@ import { isSafeUrl } from "@/lib/url-safe";
 import {
   IMPORT_BATCH_MAX_ROWS,
   IMPORT_KEY_BATCH,
+  countBadLogsUrls,
   importKeyColumns,
   keyString,
   type ImportRow,
@@ -153,6 +154,20 @@ export async function applyImportBatchAction(input: {
         reason: `http(s) でない URL を含むリンクが ${bad} 行あります (この塊は取り込みませんでした)`,
       };
     }
+  }
+  // 2026-12-10: FFLogs のレポートの URL の列 (動画の Logs URL・日程のログ) は、
+  // 画面からの保存と同じく http(s) と長さの上限を確かめる。動画の Logs URL は
+  // 上で http(s) だけ見ていて長さを見ず、日程のログの URL はどちらも見て
+  // いなかった (長い URL は UNIQUE の索引の 1 行の上限に当たり、塊ごと原因の
+  // 分からない失敗になる)。
+  const badLogs = countBadLogsUrls(input.table, rows);
+  if (badLogs.unsafe > 0 || badLogs.tooLong > 0) {
+    const unsafe = badLogs.unsafe;
+    const tooLong = badLogs.tooLong;
+    return {
+      ok: false,
+      reason: `FFLogs の URL が http(s) でない行が ${unsafe} 行、長すぎる行が ${tooLong} 行あります (この塊は取り込みませんでした)`,
+    };
   }
 
   const db = createSupabaseServiceRoleClient();

@@ -639,6 +639,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Preview failed: {0}",
     "http(s) でない URL を含むリンクが ${bad} 行あります (この塊は取り込みませんでした)":
       "{0} links have a non-http(s) URL (this batch was not imported)",
+    "FFLogs の URL が http(s) でない行が ${unsafe} 行、長すぎる行が ${tooLong} 行あります (この塊は取り込みませんでした)":
+      "{0} rows have a non-http(s) FFLogs URL and {1} rows have one that is too long (this batch was not imported)",
     "pull の保存に失敗: ${error.message}":
       "Failed to save pulls: {0}",
     "保存済みの pull を読めませんでした: ${existingError.message}":
