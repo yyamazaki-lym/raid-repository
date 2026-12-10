@@ -68,6 +68,7 @@ import { jstYmd, jstYmdString } from "@/lib/jst-date";
 import {
   applyOptimisticOrder,
   useReorderAccessibility,
+  useReorderHandleAttributes,
   useSortableReorder,
 } from "@/lib/use-sortable-reorder";
 import { useConfirm } from "@/components/portal/confirm-dialog";
@@ -1128,7 +1129,10 @@ const SortableVideoCard = memo(function SortableVideoCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: video.id });
+  } = useSortable({
+    id: video.id,
+    attributes: useReorderHandleAttributes(),
+  });
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),

@@ -17,6 +17,8 @@
  * `{...attributes}`・`{...listeners}` を 3 つとも同じ要素に付ける。
  * `<DndContext>` には `accessibility={useReorderAccessibility()}` を渡す
  * (操作の説明と、動かしたときの読み上げ。既定は英語で id を読む)。
+ * `useSortable` には `attributes: useReorderHandleAttributes()` を渡す
+ * (`aria-roledescription` の既定は英語の「sortable」)。
  *
  * ## コマンドパレット
  *
@@ -54,6 +56,7 @@ const HANDLE_REF = /\b(setActivatorNodeRef|dragHandleRef)\b/;
 const contexts = [];
 const handles = [];
 const sortableFiles = [];
+const sortableCalls = [];
 
 for (const file of files) {
   const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
@@ -62,7 +65,20 @@ for (const file of files) {
   const at = (node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
   let usesSortable = false;
   const visit = (node) => {
-    if (ts.isCallExpression(node) && node.expression.getText(sf) === "useSortable") usesSortable = true;
+    if (ts.isCallExpression(node) && node.expression.getText(sf) === "useSortable") {
+      usesSortable = true;
+      // 引数の `attributes` に何を渡しているか (役割の読み)。
+      const arg = node.arguments[0];
+      const prop =
+        arg && ts.isObjectLiteralExpression(arg)
+          ? arg.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(sf) === "attributes")
+          : undefined;
+      sortableCalls.push({
+        file: rel(file),
+        line: at(node),
+        attributes: prop ? prop.initializer.getText(sf) : null,
+      });
+    }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(sf);
       const props = node.attributes.properties;
@@ -148,7 +164,22 @@ check(
   );
 }
 {
+  // 何も渡さないと `aria-roledescription` が dnd-kit の既定の英語「sortable」に
+  // なり、日本語表示でも「〇〇 を並べ替え、sortable」と読まれる。
+  const bad = sortableCalls.filter((c) => c.attributes !== "useReorderHandleAttributes()");
+  check(
+    `useSortable には attributes: useReorderHandleAttributes() を渡す (役割の読みの訳。${sortableCalls.length} か所)`,
+    sortableCalls.length >= 10 && bad.length === 0,
+    where(bad),
+  );
+}
+{
   const hook = readFileSync(join(ROOT, "src/lib/use-sortable-reorder.ts"), "utf8");
+  check(
+    "useReorderHandleAttributes は、役割の読みを辞書から作る",
+    /export function useReorderHandleAttributes\b/.test(hook) &&
+      hook.replace(/\s+/g, " ").includes("({ roleDescription: m.common.reorderHandleRole })"),
+  );
   check(
     "useReorderAccessibility は、説明と 4 つの読み上げを辞書から作る",
     /export function useReorderAccessibility\b/.test(hook) &&
@@ -172,7 +203,7 @@ check(
     ) || /try \{ result = await persist\(persistIds\); \} catch \{.*?result = \{ ok: false \}; \} if \(!result[.]ok\) \{.*?setOptimisticOrder\(null\);/.test(squashedHook),
   );
   const dict = readFileSync(join(ROOT, "src/lib/i18n/dict/core.ts"), "utf8");
-  for (const key of ["reorderInstructions", "reorderPickedUp", "reorderMoved", "reorderDropped", "reorderCancelled"]) {
+  for (const key of ["reorderInstructions", "reorderPickedUp", "reorderMoved", "reorderDropped", "reorderCancelled", "reorderHandleRole"]) {
     const n = dict.split(`${key}:`).length - 1;
     check(`辞書に ${key} が日本語と英語の 2 つある`, n === 2, `${n} 件`);
   }

@@ -369,6 +369,10 @@ export const ja = {
     channelLabel: "通知先 Channel ID",
     roleLabel: "mention 対象 Role ID（任意）",
     rolePlaceholder: "123456789012345678 (空なら mention なし)",
+    // 保存済みのロール ID を Discord の一覧と突き合わせた結果 (2026-12-10)。
+    roleFound: (name: string) => `現在のロール: @${name}`,
+    roleMissing:
+      "このロール ID は Discord のサーバーに見つかりません（削除された可能性があります）。このままだと通知の mention は誰にも届きません。ID を入れ直すか、空にして保存してください。",
     onDecisionLabel: "確定時に自動通知",
     onDecisionDescription:
       "開催日を「確定」に切り替えた瞬間に 1 回だけ Discord 投稿 (同セッションの再送は last_notified_at で抑止)",
@@ -1254,6 +1258,9 @@ export const en: SettingsMessages = {
     channelLabel: "Notification channel ID",
     roleLabel: "Mention role ID (optional)",
     rolePlaceholder: "123456789012345678 (empty = no mention)",
+    roleFound: (name) => `Current role: @${name}`,
+    roleMissing:
+      "This role ID was not found on the Discord server (it may have been deleted). Notifications will mention no one until you enter a new ID, or clear it and save.",
     onDecisionLabel: "Notify on confirmation",
     onDecisionDescription:
       "Posts to Discord once the moment a date is switched to “confirmed” (re-sends for the same session are suppressed via last_notified_at)",

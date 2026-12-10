@@ -93,6 +93,23 @@ export function useReorderAccessibility() {
 }
 
 /**
+ * `useSortable({ id, attributes: … })` に渡す、つかむ所の役割の読み
+ * (`aria-roledescription`)。
+ *
+ * 何も渡さないと dnd-kit の既定の英語「sortable」が入り、日本語表示でも
+ * 「〇〇 を並べ替え、sortable」と読まれる。役割の読みは「ボタン」の代わりに
+ * 読まれるので、押せるものだと分かる語にする (scripts/check-sortable-a11y.mjs
+ * が、10 か所とも渡しているかを見る)。
+ */
+export function useReorderHandleAttributes() {
+  const m = useMessages();
+  return useMemo(
+    () => ({ roleDescription: m.common.reorderHandleRole }),
+    [m],
+  );
+}
+
+/**
  * DnD 並び替えの共通フック (総合レビュー C-1 / C-4)。
  *
  * - sensors (Mouse 距離 6 / Touch 長押し 200ms / Keyboard) を共通化。

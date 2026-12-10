@@ -187,6 +187,8 @@ export async function fetchAvailableGuildRoles(): Promise<DiscordGuildRole[]> {
   // (結果に guild の全ロールも返していた)。ロール欄はカテゴリの編集ダイアログ
   // (admin 専用) にしか出ないので admin に限る。admin でなければ空配列
   // (= ロール欄を出さない、docstring の劣化と同じ)。
+  // 2026-12-10: 設定の「通知の mention のロール」が今もあるかの確かめ
+  // (native-discord-notify-section.tsx) もこれを呼ぶ。こちらも admin の画面。
   const auth = await assertAdminResult();
   if (!auth.ok) return [];
   return fetchGuildRoles();

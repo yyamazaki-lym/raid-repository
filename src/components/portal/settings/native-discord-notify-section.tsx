@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Save, Loader2, RotateCcw } from "lucide-react";
+import { AlertTriangle, Bell, Save, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,6 +15,7 @@ import {
   setNativeScheduleDiscordNotifyTemplateAction,
   setNativeScheduleDiscordNotifyOnDecisionAction,
 } from "@/lib/server/native-schedule-actions";
+import { fetchAvailableGuildRoles } from "@/lib/server/categories-actions";
 import { NATIVE_DISCORD_DEFAULT_TEMPLATE } from "@/lib/schedule/native-discord-template";
 import { useMessages } from "@/lib/i18n/client";
 import { isSubmitEnter } from "@/lib/enter-key";
@@ -97,6 +98,36 @@ export function NativeDiscordNotifySection({
   const [channelDraft, setChannelDraft] = useSavedDraft(channelId, loaded);
   const [roleDraft, setRoleDraft] = useSavedDraft(roleId, loaded);
   const [templateDraft, setTemplateDraft] = useSavedDraft(template, loaded);
+
+  // 2026-12-10 (監査 RG-12 の残り): 保存済みのロール ID が、Discord のサーバーに
+  // 今もあるか。ロールが Discord の側で消されると、通知は「誰にも届かない
+  // メンション」つきで送られ続け、どこにも出なかった。ここで一覧と突き合わせて
+  // 知らせる (送る経路には触らない)。どの ID について引いたかを一緒に持ち、
+  // ID を保存し直した直後に、前の一覧で「無い」と出ないようにする。
+  const [roleLookup, setRoleLookup] = useState<{
+    forRoleId: string;
+    roles: { id: string; name: string }[];
+  } | null>(null);
+  useEffect(() => {
+    if (!canEdit || !loaded || !roleId) return;
+    let cancelled = false;
+    fetchAvailableGuildRoles()
+      .then((roles) => {
+        if (!cancelled) setRoleLookup({ forRoleId: roleId, roles });
+      })
+      .catch(() => {
+        // 取れなかったときは何も出さない (下の savedRole が null のまま)。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canEdit, loaded, roleId]);
+  // 一覧が取れたときだけ判定する。空 (bot の設定が無い・Discord が応えない・
+  // admin でない) を「無い」と読むと、全部のロールが消えたように見える。
+  const savedRole =
+    roleId && roleLookup?.forRoleId === roleId && roleLookup.roles.length > 0
+      ? (roleLookup.roles.find((r) => r.id === roleId) ?? "missing")
+      : null;
 
   const channelDirty = channelDraft !== (channelId ?? "");
   const roleDirty = roleDraft !== (roleId ?? "");
@@ -371,6 +402,23 @@ export function NativeDiscordNotifySection({
             </Button>
           )}
         </div>
+        {savedRole === "missing" ? (
+          <p
+            role="status"
+            data-notify-role="missing"
+            className="flex items-start gap-1.5 text-[12px] leading-relaxed text-amber-300"
+          >
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            {m.nativeDiscordNotify.roleMissing}
+          </p>
+        ) : savedRole ? (
+          <p
+            data-notify-role="found"
+            className="text-[12px] leading-relaxed text-muted-foreground/80"
+          >
+            {m.nativeDiscordNotify.roleFound(savedRole.name)}
+          </p>
+        ) : null}
       </div>
 
       {/* 2.1 (2026-05-12) PR3-B: 確定 (DECISION) 切替時の自動通知 ON/OFF。 */}
