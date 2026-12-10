@@ -390,6 +390,12 @@ You have to tell it where to call, once.
 Once registered, later schema runs keep the target (repeat step 2 only to change it).
 Without a target the jobs are not registered (a NOTICE explains why).
 
+> With step 9 set up, "Deploy Database (Production)" checks after every run that these
+> three jobs are registered and active (`Assert HTTP cron jobs are registered`). It turns
+> red if only some are missing, if one is disabled, or if `CRON_BASE_URL` is set but the
+> jobs are not there. If you skipped this step (no jobs at all and no `CRON_BASE_URL`),
+> it stays green and prints a single warning.
+
 > ⚠ **Forks that applied the schema before 2026-10-01** still have jobs pointing at
 > the **upstream site** (the notice and reminder never ran, and your CRON_SECRET was
 > sent upstream). Redo step 2.

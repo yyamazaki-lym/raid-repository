@@ -212,3 +212,58 @@ jobs:
             echo "::error::ポリシーの無い表に anon / authenticated の権限が残っています (${rows})。schema.sql 9.5 章の REVOKE に表を足してください。"
             exit 1
           fi
+
+      # 2026-12-09 監査 RJ-3 の回帰ガード。
+      #
+      # schema.sql 13-0 は、叩く先が決まらないとき・形が合わないときに、NOTICE /
+      # WARNING を出すだけで HTTP の pg_cron ジョブを登録・更新しない (適用は成功で
+      # 終わる)。開催確定の通知・出欠の催促・warmup が止まっても、どこも赤くならない。
+      # デモの側は「1 本も無い」ことを確かめているので、本番の側でも「あるはずの
+      # ものがある」ことを適用の後に確かめる (cron.job を読むだけ)。
+      #
+      #   * 3 本とも「登録されていて・有効で・https の宛先を net.http_get で叩く」なら通す
+      #   * 1 本も登録が無く、CRON_BASE_URL も渡していないときは、docs/setup.md の
+      #     手順 10 (任意) をしていない fork と見分けが付かないので、赤にせず注意だけ出す。
+      #     ⚠ 上流の本番で 3 本が全部消えたときも、CRON_BASE_URL が未設定なら注意に
+      #       なる (赤にしたければ CRON_BASE_URL を設定する。宛先が同じなら登録は変わらない)
+      #   * それ以外 (一部だけ無い・止められている・宛先を渡したのに無い) は落とす
+      #
+      # ジョブ名は schema.sql の `pg_temp.raid_upsert_http_cron('<名前>', …)` と揃える
+      # (scripts/check-audit-2026-12-09.mjs が突き合わせる)。
+      # ⚠ 見るのは cron.job の登録だけ。vault の secret があるか・route が 200 を返すかは
+      #   見ない (そちらは cron.job_run_details と Vercel の runtime logs)。
+      - name: Assert HTTP cron jobs are registered
+        if: steps.guard.outputs.skip == 'false'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          CRON_BASE_URL: ${{ vars.CRON_BASE_URL }}
+        run: |
+          out=$(psql "$SUPABASE_DB_URL" -tAc "
+            SELECT count(j.jobid) || '|' ||
+                   coalesce(string_agg(e.jobname, ', ' ORDER BY e.jobname)
+                            FILTER (WHERE j.jobid IS NULL
+                                       OR NOT j.active
+                                       OR j.command NOT ILIKE '%net.http_get%'
+                                       OR j.command NOT LIKE '%url := ''https://%'), '')
+              FROM unnest(ARRAY[
+                'notify-native-schedule-hourly',
+                'attendance-reminder-hourly',
+                'warmup-portal-function'
+              ]) AS e(jobname)
+              LEFT JOIN cron.job j ON j.jobname = e.jobname;")
+          registered=${out%%|*}
+          missing=${out#*|}
+          echo "HTTP cron jobs registered: ${registered} / missing or inactive: '${missing}'"
+          if [ -z "$out" ] || [ "$out" = "$registered" ]; then
+            echo "::error::cron.job を読めませんでした (psql の出力: '${out}')。"
+            exit 1
+          fi
+          if [ -z "$missing" ]; then
+            exit 0
+          fi
+          if [ "$registered" = "0" ] && [ -z "$CRON_BASE_URL" ]; then
+            echo "::warning::HTTP の pg_cron ジョブが 1 本も登録されていません。開催確定の通知・出欠の催促・warmup は動きません。使うときは docs/setup.md の手順 10 (CRON_BASE_URL) を設定してください (使わないなら、このままで構いません)。"
+            exit 0
+          fi
+          echo "::error::本番 DB で HTTP の pg_cron ジョブが登録されていないか、止められています (${missing})。docs/setup.md の手順 10 (CRON_BASE_URL) と、Apply の節のログの [cron] の行を確認してください。"
+          exit 1

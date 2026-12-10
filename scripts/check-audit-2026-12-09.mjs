@@ -415,6 +415,51 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
     .filter((l) => !/^\s*#/.test(l))
     .join("\n");
   check("ci.yml: 時間切れ", /\n\s+timeout-minutes: \d+\n/.test(ci));
+
+  console.log("RJ-3 本番の DB への適用の後に、HTTP の cron のジョブがあることを確かめる");
+  {
+    // schema.sql 13-0 は、叩く先が決まらないと NOTICE を出すだけで登録しない
+    // (適用は成功で終わる)。適用の後に cron.job を読んで確かめる節が、schema が
+    // 登録するジョブと同じ名前を見ていること・落とす分岐が残っていることを見る。
+    const schemaJobs = [...sql.matchAll(/pg_temp\.raid_upsert_http_cron\(\s*'([^']+)'/g)].map((m) => m[1]).sort();
+    const prod = read(".github/workflows/deploy-database.yml")
+      .split("\n")
+      .filter((l) => !/^\s*#/.test(l))
+      .join("\n");
+    const stepAt = prod.indexOf("- name: Assert HTTP cron jobs are registered");
+    const step = stepAt < 0 ? "" : prod.slice(stepAt).split("\n      - name: ")[0];
+    const stepJobs = [...between(step, "unnest(ARRAY[", "])").matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
+    check("schema が登録する HTTP のジョブを読めている (3 本)", schemaJobs.length === 3 && new Set(schemaJobs).size === 3);
+    check("確かめる節がある", step !== "");
+    check("schema の適用より後ろにある", stepAt > prod.indexOf("- name: Apply supabase/schema.sql") && prod.includes("- name: Apply supabase/schema.sql"));
+    check("secret の無い fork では飛ばす", has(step, "if: steps.guard.outputs.skip == 'false'"));
+    check(
+      "見るジョブの名前が schema と同じ",
+      stepJobs.length > 0 && JSON.stringify(stepJobs) === JSON.stringify(schemaJobs),
+    );
+    check(
+      "登録・有効・https の宛先を net.http_get で叩く、を見る",
+      has(step, "LEFT JOIN cron.job j ON j.jobname = e.jobname") &&
+        has(step, "j.jobid IS NULL") &&
+        has(step, "OR NOT j.active") &&
+        has(step, "OR j.command NOT ILIKE '%net.http_get%'") &&
+        has(step, "OR j.command NOT LIKE '%url := ''https://%'"),
+    );
+    check("cron.job を読めなかったら落とす", has(step, 'if [ -z "$out" ] || [ "$out" = "$registered" ]; then echo "::error::'));
+    check(
+      "注意で済ませるのは、1 本も登録が無く宛先も渡していないときだけ",
+      (step.match(/::warning::/g) ?? []).length === 1 &&
+        has(step, 'if [ "$registered" = "0" ] && [ -z "$CRON_BASE_URL" ]; then echo "::warning::') &&
+        has(step, "CRON_BASE_URL: ${{ vars.CRON_BASE_URL }}"),
+    );
+    check("それ以外は落とす (節の最後が exit 1)", /::error::本番 DB で HTTP の pg_cron ジョブ[^\n]*\n\s+exit 1\s*$/.test(step));
+    // デモは逆 (1 本も無いこと) を確かめる。両方が同じ「HTTP を叩く」の見分け方をしている。
+    const demo = read(".github/workflows/deploy-database-demo.yml")
+      .split("\n")
+      .filter((l) => !/^\s*#/.test(l))
+      .join("\n");
+    check("対照: デモは HTTP のジョブが 1 本も無いことを確かめる", has(demo, "FROM cron.job WHERE command ILIKE '%net.http_get%';"));
+  }
 }
 
 // =========================================================
