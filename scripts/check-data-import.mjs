@@ -51,7 +51,8 @@ try {
   }
   const imp = await import(pathToFileURL(join(outDir, "data-import.js")).href);
   const exp = await import(pathToFileURL(join(outDir, "data-export.js")).href);
-  const { parseExportFile, importKeyColumns, pickKey, keyString, chunkRowsBySize, chunkByCount, IMPORT_PART_ORDER, IMPORT_BATCH_MAX_BYTES } = imp;
+  const { parseExportFile, importKeyColumns, pickKey, keyString, chunkRowsBySize, chunkByCount, countBadLogsUrls, IMPORT_PART_ORDER, IMPORT_BATCH_MAX_BYTES } = imp;
+  const { LOGS_URL_MAX } = await import(pathToFileURL(join(outDir, "text-limits.js")).href);
   const { EXPORT_PARTS, EXPORT_FORMAT, EXPORT_VERSION } = exp;
 
   console.log("1. ファイルの読み取り");
@@ -102,6 +103,43 @@ try {
   check("空", chunkRowsBySize([]), []);
   check("既定の上限は 1MB 未満", IMPORT_BATCH_MAX_BYTES < 1_000_000, true);
   check("数で分ける", chunkByCount([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+
+  // 2026-12-10: FFLogs のレポートの URL の列は、画面からの保存と同じく http(s) と
+  // 長さの上限を確かめる (取り込みは service role で列をそのまま書くので、
+  // Server Action の確かめを通らない)。
+  console.log("\n2b. FFLogs のレポートの URL の列 (http(s)・長さの上限)");
+  const okUrl = "https://www.fflogs.com/reports/aBcD1234efGH5678";
+  const atMax = okUrl + "#" + "a".repeat(LOGS_URL_MAX - okUrl.length - 1);
+  check("上限ちょうどの長さを作れている (この検査が効く前提)", atMax.length, LOGS_URL_MAX);
+  for (const table of ["schedule_past_session_logs", "native_schedule_session_logs"]) {
+    check(`${table}: 本物の URL と上限ちょうどは通る`, countBadLogsUrls(table, [{ url: okUrl }, { url: atMax }]), { unsafe: 0, tooLong: 0 });
+    check(`${table}: 上限を 1 字超えたら数える`, countBadLogsUrls(table, [{ url: atMax + "a" }]), { unsafe: 0, tooLong: 1 });
+    check(
+      `${table}: http(s) でない・空・文字列でない url を数える`,
+      countBadLogsUrls(table, [{ url: "javascript:alert(1)" }, { url: "" }, {}, { url: 1 }, { url: okUrl }]),
+      { unsafe: 4, tooLong: 0 },
+    );
+  }
+  check("category_links: logs_url は空でよい", countBadLogsUrls("category_links", [{ url: "x" }, { logs_url: null }, { logs_url: "" }]), { unsafe: 0, tooLong: 0 });
+  check(
+    "category_links: logs_url の http(s) と長さを数える",
+    countBadLogsUrls("category_links", [{ logs_url: okUrl }, { logs_url: "data:text/html,x" }, { logs_url: atMax + "a" }]),
+    { unsafe: 1, tooLong: 1 },
+  );
+  check("対象の列が無い表は数えない", countBadLogsUrls("categories", [{ url: "javascript:alert(1)" }]), { unsafe: 0, tooLong: 0 });
+  check("知らない表の名前 (Object の既定の名前) でも落ちない", countBadLogsUrls("constructor", [{ url: "x" }]), { unsafe: 0, tooLong: 0 });
+  // 取り込める表のうち、FFLogs のレポートの URL が入る列を持つ表が増えたら気付く。
+  const schemaForLogs = read("supabase/schema.sql");
+  const tablesWithLogsUrl = EXPORT_PARTS.flatMap((p) => p.tables.map((t) => t.table)).filter((table) => {
+    const m = schemaForLogs.match(new RegExp(`CREATE TABLE IF NOT EXISTS (?:public\\.)?${table} \\(([\\s\\S]*?)\\n\\);`));
+    const alters = [...schemaForLogs.matchAll(new RegExp(`ALTER TABLE (?:public\\.)?${table}\\s+ADD COLUMN IF NOT EXISTS (\\w+)`, "g"))].map((a) => a[1]);
+    return /\n\s*logs_url\s+text/.test(m?.[1] ?? "") || alters.includes("logs_url") || /_session_logs$/.test(table);
+  }).sort();
+  check(
+    "FFLogs の URL の列を持つ取り込める表は、3 つとも確かめの対象",
+    tablesWithLogsUrl.map((table) => [table, countBadLogsUrls(table, [{ url: "javascript:x", logs_url: "javascript:x" }]).unsafe]),
+    [["category_links", 1], ["native_schedule_session_logs", 1], ["schedule_past_session_logs", 1]],
+  );
 
   console.log("\n3. 上書きが効く前提 (主キーの列に schema の PRIMARY KEY / UNIQUE)");
   const schema = read("supabase/schema.sql");
@@ -192,6 +230,16 @@ check("入力検査は importKeyColumns で表を照合する", /const keyColumn
 check("upsert は主キーで照合する (上書き)", /\.upsert\(rows, \{ onConflict: v\.keyColumns\.join\(","\), ignoreDuplicates: false \}\)/.test(actions), true);
 check("秘密になり得る設定キーは書かない", /input\.table === "app_settings"\s*\?\s*v\.rows\.filter\(\(r\) => !isSensitiveSettingKey/.test(actions), true);
 check("delete を使わない (ファイルに無い行は消さない)", /\.delete\(/.test(actions), false);
+{
+  const at = actions.indexOf("export async function applyImportBatchAction(");
+  const body = actions.slice(at);
+  const guardAt = body.indexOf("const badLogs = countBadLogsUrls(input.table, rows);");
+  check(
+    "FFLogs の URL の列を確かめてから書く (秘密の行を除いた後の rows で)",
+    guardAt > 0 && guardAt < body.indexOf(".upsert(rows,") && /if \(badLogs\.unsafe > 0 \|\| badLogs\.tooLong > 0\) \{[\s\S]{0,200}?return \{\s*ok: false,/.test(body),
+    true,
+  );
+}
 const panel = read("src/components/portal/settings/data-import-panel.tsx");
 const importAt = panel.indexOf("const onImport = async");
 const importBody = panel.slice(importAt, panel.indexOf("\n  };", importAt));

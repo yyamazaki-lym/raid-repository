@@ -186,6 +186,25 @@ FFLogs のレポートの URL の入力の上限 (下の節の表で「未確認
 気付いたこと (以前から。今回は変えていない): 古い HTML を返しつつ裏で取り直す作りなので、しばらく
 誰も開かなかった後の最初の 1 回 (cron のスナップショット・催促を含む) は、前に取った HTML を使う。
 
+**2026-12-10 に #551 で調べたこと・直したこと**:
+
+- **FFLogs のレポートの URL の上限 (#549) の抜け**。書き込む経路を全部たどった。画面からの保存
+  (Server Action 4 本) は #549 で上限を見ている。自動の紐づけ (`fflogs.ts` の 3 か所・
+  `fflogs-fights.ts` の橋渡し) は、レポートのコードからコードが組み立てた URL しか書かない。
+  日程のログから動画への橋渡し (`session-logs-video-bridge.ts`) は、既に入っている行の URL を写すだけ。
+  **抜けていたのはデータの取り込み** (`applyImportBatchAction`。admin だけ・service role で列を
+  そのまま書く): 動画の Logs URL は http(s) だけ見ていて長さを見ず、日程のログ
+  (`schedule_past_session_logs` / `native_schedule_session_logs`) の URL は http(s) も長さも
+  見ていなかった。画面からの保存と同じ確かめ (http(s)・2,000 字) を足した (`countBadLogsUrls`)。
+  表示の側は前から `safeHref` を通しているので、http(s) でない URL が入ってもリンクにはならなかった。
+  DB の CHECK は今回も足していない
+- **React #185 (動画のページのエラー画面。#549 を配った直後に 1 回)**。原因は分かっていない。
+  試して出なかった形: 初めて開く状態で同じ順を 4 回 / 動画のページの本体だけ 6 秒遅れて届く形を
+  開発版で 2 回・本番ビルドで 4 回。読んで繰り返しが無いと確かめた所: 動画の一覧・購読・並べ替え・
+  上のタブ・`useSyncExternalStore` の 8 か所。残る候補と、次に出たときの見方は
+  `.claude/HANDOFF.md` の「動画のカードの押し分け」の行
+- `.claude/HANDOFF.md` の「実機確認待ち」を、確かめやすい順の 3 つの表に分けた (行の中身は同じ)
+
 #### RH-4 の机上の計算 (2026-12-10)
 
 - Postgres の btree の索引は、1 行が **2,704 バイトまで** (8kB のページの約 1/3)。超えると
@@ -198,7 +217,7 @@ FFLogs のレポートの URL の入力の上限 (下の節の表で「未確認
 |---|---|---|---|
 | `category_links` | UNIQUE (category_id, kind, url) | 4,096 字 (CHECK と `LINK_URL_MAX`) | **当たる**。uuid 16 + kind 約 10 + URL。URL が約 2,670 バイトを超え、縮まないとき |
 | `category_discord_blocklist` | UNIQUE (category_id, url) | 無し (画面から来るのは `category_links` に入っていた URL) | 上を通った URL しか来ない |
-| `schedule_past_session_logs` / `native_schedule_session_logs` | UNIQUE (日付 / 予定, url) | 2,000 字 (コードだけ。DB の CHECK は無い) | 当たらない。入力の側の上限は無かったので、#549 で 2,000 字にした (`LOGS_URL_MAX`。Server Action 4 本と入力欄 3 つ) |
+| `schedule_past_session_logs` / `native_schedule_session_logs` | UNIQUE (日付 / 予定, url) | 2,000 字 (コードだけ。DB の CHECK は無い) | 当たらない。入力の側の上限は無かったので、#549 で 2,000 字にした (`LOGS_URL_MAX`。Server Action 4 本と入力欄 3 つ)。データの取り込みは #551 で同じ上限を見るようにした |
 | `fflogs_report_videos` | UNIQUE (report_code, video_url) | 2,000 字 | 当たらない |
 | `category_bis_links` | 無し | 2,000 字 | — |
 

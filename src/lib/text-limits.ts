@@ -43,7 +43,9 @@ export const LINK_DESCRIPTION_MAX = 4000;
  * 本物のレポートの URL は 100 字に届かない。`fflogs_report_videos.video_url` の
  * CHECK (2,000 字) と同じ値にして、索引の上限より手前で止める。
  * ⚠ DB の CHECK は足していない (schema は変えていない)。止めるのは画面と
- *   Server Action。
+ *   Server Action、それとデータの取り込み (`data-import.ts` の
+ *   `countBadLogsUrls`。取り込みは service role で列をそのまま書くので、
+ *   Server Action の確かめを通らない)。
  */
 export const LOGS_URL_MAX = 2000;
 

@@ -109,36 +109,58 @@
 / 実物のシートが要る)。詳細は `docs/backlog.md` の各節 (練習ログの手動の記録は
 `docs/release-notes/v2.19-2026-11-08.md`)。
 
+2026-12-10 に、確かめやすい順の 3 つの表に分けた (行の中身は変えていない)。
+表の中も、上にあるものから拾う。「後日行う」「OFF のまま」と決めた行は各表の下の方に置いた。
+
+### 1. 見るだけで確かめられるもの (保存を伴わない)
+
+開いて見る・押して閉じるだけで、データは変わらない。上から順に拾う。
+
 | 対象 | 何を見るか | 外れていたら疑う場所 |
 |---|---|---|
-| W-8 死亡の直前 | 実 pull を 1 つ開いて直前の被弾が並ぶか | `parseDeathLeadUp` の入力側 (レスポンスの形) |
-| W-6 出席の自動突合 | 同期後のトーストで突合が 0 件でないか | `extractPlayerNames` の入力側 (参加者名が `composition` か `damageDone` か) |
-| 練習ログの手動の記録 (#499) | admin で手動の記録の保存・削除ができるか (デモでは読み取りまで実測)。**後日行う (2026-12-09)** | `practice-log-manual-actions.ts` |
-| W-21 Discord の回答ボタン | 催促メッセージのボタンを実際に押して出欠に反映されるか | `/api/discord/interactions` の署名検証・`DISCORD_PUBLIC_KEY` |
-| C-4 週のまとめ | 火曜の同期後に Discord へ実際に投稿されるか (dev ではプレビューのみ確認)。**本番は OFF のまま (2026-12-09 決定)** — `app_settings` に `logs_notify_weekly_summary` の行が無く、送った印 `logs_weekly_summary_last_week` の行も無い。ON にしたら、次の火曜の 01:00 の回では送られず 04:00 の回のあとに印の行が付くかを見る (#532 の時刻の条件) | 練習ログの通知設定の 4 つ目・`isWeeklySummaryDueAt` |
-| 「中止だった」の直後の表示 (#533、2026-12-08 精査 RA-5) | 公開デモ (本物の Upstash) に admin でログインし、欠けている日のカードで「中止だった」を押した直後にその日が消えるか。手動の記録の保存・削除の直後も同じ。デモの DB につないだ dev (保存先はメモリ) では 0.5 秒で消えるのを実測済み。**後日行う (2026-12-09)** | `invalidateMissingPracticeDays` (`practice-log-missing-days.ts`) と、それを呼ぶ admin の Server Action 15 個 |
-| 「ウェブに公開」だけのシート (#533、2026-12-08 精査 RA-4) | 共有せず「ウェブに公開」しただけのシートを軽減表に貼り、全行の表の取得に Google がどう応えるか (ログイン画面か別の形か)。Google のアカウントで公開設定を変えて試す | `sheet-table.ts` の全行の表の「非公開だった」印 (`deniedTtlSeconds`) |
-| 軽減表の列名を層ごとに (#539、2026-12-09 精査 RE-1) | 本番の軽減表で「層 A の列名のダイアログで名前を打つ → 保存せず閉じる → 層 B で開く」と、A で打った内容が出ないか (デモには軽減表の URL が無く、画面で測れていない) | `mitigation/page.tsx` の `key={activeGid}` |
-| 画面の入力の取りこぼし (#539、RE-3〜RE-12) | 保存を伴うので押して確かめていない。通知の設定でチャンネル ID を保存しても書きかけのテンプレートが残るか / コンテンツの新規作成で Discord・難易度・タブの設定が保存されるか (RE-6) を優先して見る | `native-discord-notify-section.tsx`・`category-form-dialog.tsx` の `followUp` |
-| 催促の時刻 (#540、RG-2) | 時刻を入れていない予定の催促に、既定の時刻が出るか | `attendance-reminder.ts` の時刻の補い |
-| URL 識別子の重複の案内 (#540、RH-5) | コンテンツの追加で既にある URL 識別子を入れると「このURL識別子は既に使用されています」と出るか | `categories-actions.ts` の 23505 の扱い |
-| 「全 logs URL クリア」(#540、RG-6) | 自前作成式の予定に紐づけたログも消え、件数が過去予定に合算されるか (**消す操作なので、試すなら消してよい状態で**) | `clearAllFflogsLinks` |
-| 2000 字を超える通知 (#540、RF-2) | 長い開催通知・週のまとめが、送信の失敗でなく 2000 字に収めて届くか | `postToDiscord` の手前の `clampDiscordContent` |
-| キーボードと読み上げ (#542、RI-1 / RI-6 / RI-10) | 出欠・時刻・Logs の URL の小窓を Esc / Enter で閉じると開いたボタンへ戻るか (Logs の URL の小窓はデモに対象の予定が無く未実測)。読み上げソフトで「○ 参加可」と読まれるか・保存の失敗が読まれるか | `ui/popover.tsx` の `returnFocusOnKeyboardClose` |
-| 通知の閉じるボタン (#542、RI-9) | スマホの幅で、通知の閉じるボタンが押せる位置・大きさで出るか (dev のスマホ幅では通知そのものを撮れなかった)。エラーが 8 秒残るか | `ui/sonner.tsx` |
-| 英語表示 (#542、RI-3 / RI-4 / RI-12) | 英語に切り替えて、日付の曜日・FFLogs の取り込み失敗の理由・数え方 (1 pull / 2 pulls) が英語か (dev では 15 画面で日本語の曜日 0 件) | `localizeDateLabel`・`i18n/plural.ts` |
-| コメントの小窓のフォーカス (#546、RI-1 の残り) | メンバーの名前の横のコメントの小窓を、キーボードで開いて Esc (自分の欄は保存を Enter) で閉じると開いたボタンへ戻るか。マウスを載せて外しただけのときに、ボタンへ白い枠が付かないか (dev の検証用のページで両方実測。実際のスケジュール表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `closedByHover` |
-| 依存の見張りの次の回 (#546、RJ-9) | 次の月曜 9:00 JST の Advisory Watch が走り、Summary に「前回の定期の実行」を引けなかったというメモが出ていないか (出ていたら `actions: read` が効いていない)。2026-12-09 の手元の実行では Node v24.24.0 (12-07 付の security release) が出たので、次の回は赤くなる見込み → runtime logs の `[runtime] node` を見る | `scripts/advisory-watch.mjs` の `nodeNoticeWindow`・`.github/workflows/advisory-watch.yml` |
-| 除外したレポートの解除 (#543、RF-4) | 「URL から取り込む」に「除外しているレポート」が出て、「除外を解く」のあと URL を貼って取り込み直せるか (dev では一覧と解除の画面まで。実際の行の削除は未実測) | `listBlockedFflogsReportsAction`・`unblockFflogsReportAction` |
-| 並べ替えのキーボード操作 (#547、RI-2) | 並べ替えのつかむ所へ Tab → Space → 矢印 → Space で順が変わり、読み直しても残るか (dev ではコンテンツの一覧で、保存の呼び出しまで。保存そのものは止めて測った)。マクロ・ウェイマーク・BiS はつかむ所を開閉ボタンの外へ出したので、マウスでの並べ替えと開閉が前と同じに動くか | `use-sortable-reorder.ts` の `useReorderAccessibility`・各一覧の `setActivatorNodeRef` |
-| ふつうの編集が保存できるか (#547、RG-12) | コンテンツ・リンク・マクロ・ウェイマーク・募集文・BiS・予定の時刻と備考・メンバー・自分のコメントを 1 つずつ編集して、今までどおり保存できるか (0 行なら失敗にする分岐を足した。保存を伴うので押して確かめていない) | 各 `*-actions.ts` の `.select("id")` と `noPermissionError` |
-| 時刻を変えた予定の通知 (#547) | 作ったあとに時刻を変えた予定の開催通知・催促で、日付の行がいまの時刻か (実際の投稿では未確認) | `rawDateWithTimes` (`attendance-times.ts`) |
-| 英語表示のサーバーの文 (#547、RI-8) | 英語に切り替えて、軽減表の列名のダイアログの判定の経過・取り込みの結果に日本語が残っていないか (辞書の検査は通っている。実際の画面では未確認) | `server-text-en.ts`・`sr()` を通していない表示 |
+| 動画のカードの押し分け (#549) | スマホで、サムネイルを押すと再生・右上の「YouTube で開く」を押すと YouTube が開くか (dev の PC の幅では、マウス・Tab・Enter を実測。スマホの指では未実測)。**配った直後の公開デモで、TOP → コンテンツ一覧 → ヘビー級の動画のページと続けて開いたとき、エラー画面 (React #185 = 更新の繰り返しが上限超え) が 1 回出た。** 同じ順を 4 回・全コンテンツの動画のページを 1 回ずつ開き直しても再現せず、原因は分かっていない (配信の切り替わりの直後だったことと、#549 の変更のどちらが関係するかも不明)。**2026-12-10 の追加の調査 (#551)**: 初めて開く状態 (cookie・保存領域・キャッシュなし) で同じ順を 4 回、動画のページの本体だけ 6 秒遅れて届く形を手元の開発版で 2 回・本番ビルドで 4 回試しても出なかった。動画の一覧 (`VideosList`)・購読 (`useRealtimeTable`)・並べ替え (`useSortableReorder`)・上のタブ (`SubTabs` / `ActionSlot`) の更新の経路と、`useSyncExternalStore` の 8 か所の値が安定しているかは読んで確かめ、繰り返しになる箇所は見つからなかった。残る候補は、配信の切り替わりの瞬間の取り合わせと、読んでいない外の部品 (タブの下線の motion・遅れて読むダイアログとメニュー) の描画直後の更新。エラーの記録はブラウザのコンソールにしか出ないので、次に出たときに場所まで分かるかは「画面のエラーをサーバーに記録するか」(判断待ち) による。動画のページでエラー画面を見たら、そのときの操作の順を控える | `videos-list.tsx` の `YouTubePreview`・`(portal)/error.tsx` |
 | 通知の mention のロールの表示 (#548、RG-12) | 設定 → Native Schedule Discord Notify を開き、「mention 対象 Role ID」の下に「現在のロール: @名前」が出るか (本物の Discord のロールの一覧では未実測。dev では一覧を差し替えて、ある・無い・一覧が空の 3 通りを測った)。出ないときは bot の設定か Discord の応答を疑う (空の一覧では何も出さない作り) | `native-discord-notify-section.tsx` の `savedRole`・`fetchAvailableGuildRoles` |
+| 英語表示のサーバーの文 (#547、RI-8) | 英語に切り替えて、軽減表の列名のダイアログの判定の経過・取り込みの結果に日本語が残っていないか (辞書の検査は通っている。実際の画面では未確認) | `server-text-en.ts`・`sr()` を通していない表示 |
+| 英語表示 (#542、RI-3 / RI-4 / RI-12) | 英語に切り替えて、日付の曜日・FFLogs の取り込み失敗の理由・数え方 (1 pull / 2 pulls) が英語か (dev では 15 画面で日本語の曜日 0 件) | `localizeDateLabel`・`i18n/plural.ts` |
 | コメントの小窓がフォーカスを奪わない (#547) | スケジュール表で、メモなどを打っている途中にコメントの小窓のボタンへマウスが載っても、続きが打てるか (dev の検証用のページで実測。実際の表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `openedByHover` |
+| 通知の閉じるボタン (#542、RI-9) | スマホの幅で、通知の閉じるボタンが押せる位置・大きさで出るか (dev のスマホ幅では通知そのものを撮れなかった)。エラーが 8 秒残るか | `ui/sonner.tsx` |
+| 軽減表の列名を層ごとに (#539、2026-12-09 精査 RE-1) | 本番の軽減表で「層 A の列名のダイアログで名前を打つ → 保存せず閉じる → 層 B で開く」と、A で打った内容が出ないか (デモには軽減表の URL が無く、画面で測れていない) | `mitigation/page.tsx` の `key={activeGid}` |
+| URL 識別子の重複の案内 (#540、RH-5) | コンテンツの追加で既にある URL 識別子を入れると「このURL識別子は既に使用されています」と出るか | `categories-actions.ts` の 23505 の扱い |
+| W-8 死亡の直前 | 実 pull を 1 つ開いて直前の被弾が並ぶか | `parseDeathLeadUp` の入力側 (レスポンスの形) |
+
+### 2. 保存を伴うもの (admin が書き込む)
+
+押すとデータが変わる。試すなら、変わってよい状態で (公開デモか、あとで戻せる値で)。
+
+| 対象 | 何を見るか | 外れていたら疑う場所 |
+|---|---|---|
 | 催促の文面の保存 (#549) | 設定 → 出欠の催促 で文面を変えて保存し、開き直しても残るか。プレビューと実際の催促が変えた文面になるか。空にして保存すると既定の文面に戻るか (dev では保存を DB の手前で止めて、欄・通知・2,000 字の上限まで測った。実際の保存と Discord への投稿は未実測) | `setAttendanceReminderTemplateAction`・`attendance-reminder-section.tsx` の `onSaveTemplate` |
+| ふつうの編集が保存できるか (#547、RG-12) | コンテンツ・リンク・マクロ・ウェイマーク・募集文・BiS・予定の時刻と備考・メンバー・自分のコメントを 1 つずつ編集して、今までどおり保存できるか (0 行なら失敗にする分岐を足した。保存を伴うので押して確かめていない) | 各 `*-actions.ts` の `.select("id")` と `noPermissionError` |
+| 並べ替えのキーボード操作 (#547、RI-2) | 並べ替えのつかむ所へ Tab → Space → 矢印 → Space で順が変わり、読み直しても残るか (dev ではコンテンツの一覧で、保存の呼び出しまで。保存そのものは止めて測った)。マクロ・ウェイマーク・BiS はつかむ所を開閉ボタンの外へ出したので、マウスでの並べ替えと開閉が前と同じに動くか | `use-sortable-reorder.ts` の `useReorderAccessibility`・各一覧の `setActivatorNodeRef` |
+| 画面の入力の取りこぼし (#539、RE-3〜RE-12) | 保存を伴うので押して確かめていない。通知の設定でチャンネル ID を保存しても書きかけのテンプレートが残るか / コンテンツの新規作成で Discord・難易度・タブの設定が保存されるか (RE-6) を優先して見る | `native-discord-notify-section.tsx`・`category-form-dialog.tsx` の `followUp` |
+| 取り込みの FFLogs の URL の確かめ (#551) | 設定 → データの取り込みで、書き出した「予定」と「コンテンツ」のファイルを取り込み直して、今までどおり通るか (日程のログと動画の Logs URL に、http(s) と 2,000 字の確かめを足した。本物の URL は 100 字に届かないので通る見込み。検査で数え方と配線まで確かめ、実際の取り込みは保存を伴うので押していない) | `data-import.ts` の `countBadLogsUrls`・`applyImportBatchAction` |
+| キーボードと読み上げ (#542、RI-1 / RI-6 / RI-10) | 出欠・時刻・Logs の URL の小窓を Esc / Enter で閉じると開いたボタンへ戻るか (Logs の URL の小窓はデモに対象の予定が無く未実測)。読み上げソフトで「○ 参加可」と読まれるか・保存の失敗が読まれるか | `ui/popover.tsx` の `returnFocusOnKeyboardClose` |
+| コメントの小窓のフォーカス (#546、RI-1 の残り) | メンバーの名前の横のコメントの小窓を、キーボードで開いて Esc (自分の欄は保存を Enter) で閉じると開いたボタンへ戻るか。マウスを載せて外しただけのときに、ボタンへ白い枠が付かないか (dev の検証用のページで両方実測。実際のスケジュール表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `closedByHover` |
+| 除外したレポートの解除 (#543、RF-4) | 「URL から取り込む」に「除外しているレポート」が出て、「除外を解く」のあと URL を貼って取り込み直せるか (dev では一覧と解除の画面まで。実際の行の削除は未実測) | `listBlockedFflogsReportsAction`・`unblockFflogsReportAction` |
+| W-6 出席の自動突合 | 同期後のトーストで突合が 0 件でないか | `extractPlayerNames` の入力側 (参加者名が `composition` か `damageDone` か) |
+| 「ウェブに公開」だけのシート (#533、2026-12-08 精査 RA-4) | 共有せず「ウェブに公開」しただけのシートを軽減表に貼り、全行の表の取得に Google がどう応えるか (ログイン画面か別の形か)。Google のアカウントで公開設定を変えて試す | `sheet-table.ts` の全行の表の「非公開だった」印 (`deniedTtlSeconds`) |
+| 練習ログの手動の記録 (#499) | admin で手動の記録の保存・削除ができるか (デモでは読み取りまで実測)。**後日行う (2026-12-09)** | `practice-log-manual-actions.ts` |
+| 「中止だった」の直後の表示 (#533、2026-12-08 精査 RA-5) | 公開デモ (本物の Upstash) に admin でログインし、欠けている日のカードで「中止だった」を押した直後にその日が消えるか。手動の記録の保存・削除の直後も同じ。デモの DB につないだ dev (保存先はメモリ) では 0.5 秒で消えるのを実測済み。**後日行う (2026-12-09)** | `invalidateMissingPracticeDays` (`practice-log-missing-days.ts`) と、それを呼ぶ admin の Server Action 15 個 |
+| 「全 logs URL クリア」(#540、RG-6) | 自前作成式の予定に紐づけたログも消え、件数が過去予定に合算されるか (**消す操作なので、試すなら消してよい状態で**) | `clearAllFflogsLinks` |
+
+### 3. 条件が揃うまで待つもの
+
+決まった時刻・外の出来事・設定の切り替えを待つ。こちらから急いで起こせない。
+
+| 対象 | 何を見るか | 外れていたら疑う場所 |
+|---|---|---|
+| 依存の見張りの次の回 (#546、RJ-9) | 次の月曜 9:00 JST の Advisory Watch が走り、Summary に「前回の定期の実行」を引けなかったというメモが出ていないか (出ていたら `actions: read` が効いていない)。2026-12-09 の手元の実行では Node v24.24.0 (12-07 付の security release) が出たので、次の回は赤くなる見込み → runtime logs の `[runtime] node` を見る | `scripts/advisory-watch.mjs` の `nodeNoticeWindow`・`.github/workflows/advisory-watch.yml` |
+| 時刻を変えた予定の通知 (#547) | 作ったあとに時刻を変えた予定の開催通知・催促で、日付の行がいまの時刻か (実際の投稿では未確認) | `rawDateWithTimes` (`attendance-times.ts`) |
+| 催促の時刻 (#540、RG-2) | 時刻を入れていない予定の催促に、既定の時刻が出るか | `attendance-reminder.ts` の時刻の補い |
+| 2000 字を超える通知 (#540、RF-2) | 長い開催通知・週のまとめが、送信の失敗でなく 2000 字に収めて届くか | `postToDiscord` の手前の `clampDiscordContent` |
+| W-21 Discord の回答ボタン | 催促メッセージのボタンを実際に押して出欠に反映されるか | `/api/discord/interactions` の署名検証・`DISCORD_PUBLIC_KEY` |
 | 同期式のスケジュールの取得 (#550) | 同期式 (character-sheets) を使っている環境で、TOP の表が出るか・編集ダイアログで出欠を変えて閉じた直後に表へ反映されるか・runtime logs に `[schedule-swr]` の warn が続けて出ていないか (本番は自前作成式で運用している想定で、その場合この経路は通らない — この環境から本番の設定は読めていない。dev では存在しない鍵の URL で、取得の回数と捨てた後の取り直しまで測った。本物の表の HTML と Upstash の保存先では未実測) | `next-session.ts` の `loadScheduleHtml`・`scheduleHtmlSwr`・`invalidateScheduleHtml` |
-| 動画のカードの押し分け (#549) | スマホで、サムネイルを押すと再生・右上の「YouTube で開く」を押すと YouTube が開くか (dev の PC の幅では、マウス・Tab・Enter を実測。スマホの指では未実測)。**配った直後の公開デモで、TOP → コンテンツ一覧 → ヘビー級の動画のページと続けて開いたとき、エラー画面 (React #185 = 更新の繰り返しが上限超え) が 1 回出た。** 同じ順を 4 回・全コンテンツの動画のページを 1 回ずつ開き直しても再現せず、原因は分かっていない (配信の切り替わりの直後だったことと、#549 の変更のどちらが関係するかも不明)。動画のページでエラー画面を見たら、そのときの操作の順を控える | `videos-list.tsx` の `YouTubePreview`・`(portal)/error.tsx` |
+| C-4 週のまとめ | 火曜の同期後に Discord へ実際に投稿されるか (dev ではプレビューのみ確認)。**本番は OFF のまま (2026-12-09 決定)** — `app_settings` に `logs_notify_weekly_summary` の行が無く、送った印 `logs_weekly_summary_last_week` の行も無い。ON にしたら、次の火曜の 01:00 の回では送られず 04:00 の回のあとに印の行が付くかを見る (#532 の時刻の条件) | 練習ログの通知設定の 4 つ目・`isWeeklySummaryDueAt` |
 
 ## 完了済み TODO
 
