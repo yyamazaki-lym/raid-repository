@@ -22,6 +22,7 @@ import {
 import type { SessionLogEntry } from "@/lib/schedule/session-logs";
 import { fflogsLogDedupeKey, parseFflogsReportCode } from "@/lib/fflogs-url";
 import { safeHref } from "@/lib/url-safe";
+import { LOGS_URL_MAX } from "@/lib/text-limits";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
 import { importRegisteredLogs } from "@/lib/logs-import-after-register";
@@ -301,6 +302,7 @@ export function NativeFflogsLinkPopover({
                   }
                 }}
                 placeholder="https://www.fflogs.com/reports/abc123..."
+                maxLength={LOGS_URL_MAX}
                 aria-label={m.fflogsLink.inputAria}
                 type="url"
                 inputMode="url"

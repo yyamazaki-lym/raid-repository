@@ -626,6 +626,18 @@ export const ja = {
     willMention: "メンションされます",
     noIdNameOnly: "ID 未設定 — 名前のみ表示されます",
     previewExcluded: (names: string) => `除外中: ${names}`,
+    // 2026-12-10: 催促の文面を変える欄。
+    templateLabel: "催促メッセージの文面（任意）",
+    templatePlaceholdersLabel: "使える差し込み:",
+    templateHint:
+      "{mentions} は未入力の人へのメンション、{names} は名前だけの並び、{count} は未入力の人数、{answered} / {total} は回答済みと全体の人数です。{discord_time} / {discord_relative} は Discord が読む人のタイムゾーンで出す日時と「3 時間後」の表記です。{schedule_block} はスケジュールが 2 つ以上あるときだけ「【スケジュール名】」になり、文面に {schedule} も {schedule_block} も無いときは先頭に自動で付きます。空欄で保存すると既定の文面に戻ります。",
+    templateFillDefault: "既定を流し込む",
+    templateFillDefaultTitle: "既定の文面を入力欄に入れる (保存はまだしない)",
+    templateClearTitle: "入力欄を空にする (保存すると既定の文面に戻る)",
+    saveTemplate: "文面を保存",
+    errTemplateTooLong: "文面は 2000 文字以内で入力してください",
+    toastTemplateSaved: "催促の文面を保存しました",
+    toastTemplateCleared: "催促の文面を消しました (既定の文面に戻りました)",
   },
   // ---- fflogs-sync-section.tsx ----
   fflogsSync: {
@@ -1492,6 +1504,17 @@ export const en: SettingsMessages = {
     willMention: "Will be mentioned",
     noIdNameOnly: "No ID set — shown by name only",
     previewExcluded: (names) => `Excluded: ${names}`,
+    templateLabel: "Reminder message template (optional)",
+    templatePlaceholdersLabel: "Available placeholders:",
+    templateHint:
+      "{mentions} mentions the people who have not answered, {names} lists their names only, {count} is how many have not answered, and {answered} / {total} are the answered and total counts. {discord_time} / {discord_relative} are rendered by Discord in each reader's time zone (a date and time, and “in 3 hours”). {schedule_block} becomes “【schedule name】” only when there are two or more schedules; if the template has neither {schedule} nor {schedule_block}, the name is added at the top automatically. Saving an empty box restores the default message.",
+    templateFillDefault: "Insert default",
+    templateFillDefaultTitle: "Put the default message into the box (not saved yet)",
+    templateClearTitle: "Empty the box (saving restores the default message)",
+    saveTemplate: "Save message",
+    errTemplateTooLong: "The message must be 2000 characters or fewer",
+    toastTemplateSaved: "Reminder message saved",
+    toastTemplateCleared: "Reminder message cleared (back to the default)",
   },
   fflogsSync: {
     toastCronOn: "Daily auto-sync turned ON",

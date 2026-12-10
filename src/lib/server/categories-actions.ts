@@ -49,6 +49,7 @@ import {
   LINK_DESCRIPTION_MAX,
   LINK_TITLE_MAX,
   LINK_URL_MAX,
+  LOGS_URL_MAX,
   clampText,
 } from "@/lib/text-limits";
 import { extractDateFromTitle, titleDateToIso } from "@/lib/title-date";
@@ -1470,6 +1471,15 @@ export async function addSessionLogsUrl(
       reason: "FFLogs URL は http:// か https:// で始めてください",
     };
   }
+  // 2026-12-10: 長さの上限。下の判定はホスト名と `/reports/<コード>` しか
+  // 見ないので、後ろのクエリやハッシュがいくら長くても通っていた。長い URL は
+  // UNIQUE (raw_date, url) の索引の 1 行の上限に当たる (`LOGS_URL_MAX` の説明)。
+  {
+    const tooLong = textLengthError([
+      { field: "url", value: t, max: LOGS_URL_MAX },
+    ]);
+    if (tooLong) return { ok: false, reason: tooLong };
+  }
   // 2026-12-09 監査 RF-3: `fflogs.com/reports/` を含むかだけを見ていたので、
   // `https://example.com/?x=fflogs.com/reports/…` のような別のサイトの URL も
   // レポートとして保存できた (画面ではログへのリンクとして出る)。ホスト名と
@@ -1701,6 +1711,13 @@ export async function addNativeSessionLogsUrl(
       ok: false,
       reason: "FFLogs URL は http:// か https:// で始めてください",
     };
+  }
+  // 2026-12-10: sync 版 (`addSessionLogsUrl`) と同じ長さの上限。
+  {
+    const tooLong = textLengthError([
+      { field: "url", value: t, max: LOGS_URL_MAX },
+    ]);
+    if (tooLong) return { ok: false, reason: tooLong };
   }
   // 2026-12-09 監査 RF-3: sync 版 (`addSessionLogsUrl`) と同じ判定。
   if (parseFflogsReportCode(t) === null) {
@@ -2898,6 +2915,8 @@ export async function createCategoryLinkAction(input: {
     { field: "title", value: input.title, max: LINK_TITLE_MAX },
     { field: "url", value: input.url, max: LINK_URL_MAX },
     { field: "description", value: input.description, max: LINK_DESCRIPTION_MAX },
+    // 2026-12-10: 動画の Logs URL にも上限 (これまで三層とも無かった)。
+    { field: "url", value: input.logsUrl, max: LOGS_URL_MAX },
   ]);
   if (tooLong) return { ok: false, reason: tooLong };
   const { isSafeUrl } = await import("@/lib/url-safe");
@@ -3044,6 +3063,8 @@ export async function updateCategoryLinkAction(
     { field: "title", value: patch.title, max: LINK_TITLE_MAX },
     { field: "url", value: patch.url, max: LINK_URL_MAX },
     { field: "description", value: patch.description, max: LINK_DESCRIPTION_MAX },
+    // 2026-12-10: 動画の Logs URL にも上限 (`createCategoryLinkAction` と同じ)。
+    { field: "url", value: patch.logs_url, max: LOGS_URL_MAX },
   ]);
   if (tooLong) return { ok: false, reason: tooLong };
   const { isSafeUrl } = await import("@/lib/url-safe");

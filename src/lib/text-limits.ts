@@ -31,6 +31,23 @@ export const LINK_URL_MAX = 4096;
 export const LINK_DESCRIPTION_MAX = 4000;
 
 /**
+ * FFLogs のレポートの URL (日程に紐づけるログ・動画の Logs URL) の上限
+ * (2026-12-10)。
+ *
+ * 入力の側に上限が無かった。レポートの URL は `fflogs.com/reports/<コード>` の
+ * 形かだけを見ていて、後ろのクエリやハッシュはいくら長くても通った。日程の
+ * ログは UNIQUE (日付 / 予定, url) の索引に入るので、約 2,700 バイトを超えて
+ * 圧縮の効かない URL は索引の 1 行の上限に当たり、原因の分からない失敗に
+ * なる (`category_links` の URL と同じ形。docs/backlog.md の RH-4)。
+ *
+ * 本物のレポートの URL は 100 字に届かない。`fflogs_report_videos.video_url` の
+ * CHECK (2,000 字) と同じ値にして、索引の上限より手前で止める。
+ * ⚠ DB の CHECK は足していない (schema は変えていない)。止めるのは画面と
+ *   Server Action。
+ */
+export const LOGS_URL_MAX = 2000;
+
+/**
  * `max` 文字 (コードポイント) を超えていたら切り詰める。
  *
  * ⚠ `String#slice` だとサロゲートペア (絵文字) の途中で切れて、片割れの

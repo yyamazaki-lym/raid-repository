@@ -5,7 +5,7 @@ UI-番号を実装順に並べ直したもの。**調査ノートが根拠、こ
 実機で出た要望はノートに番号が無いので、ここで `L-番号` を振って管理する。
 
 現況: 調査ノートの **★★★ と ★★ は全件実装済み**、★ の一部も入っている。
-検査スクリプト (2026-12-09 時点で 105 本) が CI で全部走る。**2026-09-08 に実機要望の L-1 〜 L-6 を
+検査スクリプト (2026-12-10 時点で 108 本) が CI で全部走る。**2026-09-08 に実機要望の L-1 〜 L-6 を
 全部消化**し、★★ の 3 件 (W-15 / UI-1 + UI-2 / UI-5)、設定の折りたたみ化、
 発見元の FFLogs Sync への集約、進行トレンドの目盛り・凡例も入れた
 (下の「完了」を参照)。
@@ -153,8 +153,6 @@ Next 16.4 の同梱 docs (`route-segment-config/runtime.md`) は Edge Runtime �
 | RJ-5 | cron の認証の失敗 (401) は、記録も通知もされない | 記録の置き場から決める |
 | RJ-8 | `vercel.json` の cron はデモの project でも走る | デモで止めるかは運用の判断 |
 | — | スケジュールの取得: 解決先の確認を覚える時間は 60 秒に縮めた (#540)。作りを変えて完全に閉じるのは未着手 | この取得を Next の Data Cache から外す必要がある |
-| — | 動画のカードで、再生の `<button>` の中に「YouTube で開く」の `<a>` が入っている (押せる要素の入れ子) | 2026-12-10 の実測で気付いた (以前から)。読み上げとキーボードでは中のリンクに届きにくい。カードの作りを分ける必要がある |
-| — | 催促の文面 (`attendance_reminder_template`) を変える画面が無い | 読む側 (`attendance-reminder.ts`) は残っていて、空なら既定の文面。書き換える Server Action は呼ぶ所が無かったので #546 で外した。画面を足すなら、admin だけが呼べる Server Action と一緒に |
 | — | YouTube の取得の診断 (`fetchYouTubeMetaWithDebug`) を呼ぶ画面が無い | 診断の Server Action は #546 で外した。段ごとの記録を取る引数は取得の全部の段に通っているので、関数は手元の確かめ用に残した |
 
 **2026-12-09 に #546 で消化した持ち越し**: RF-4 の残り (呼び出し元の無い Server Action 2 本・
@@ -173,6 +171,13 @@ hover で開くコメントの小窓がフォーカスを奪う / 時刻を変�
 あるときはロールの名前を出す) / 並べ替えのつかむ所の役割の読み (`aria-roledescription` が英語の
 「sortable」のままだった。10 か所へ辞書の語を渡す)。RH-4 は「このまま」と決まった (下の節)。
 
+**2026-12-10 に #549 で消化した持ち越し**: 動画のカードの入れ子 (再生の `<button>` の中にあった
+「YouTube で開く」の `<a>` を、同じ枠の隣どうしに分けた。`scripts/check-nested-interactive.mjs` が
+`src` の全部の `.tsx` で、押せる要素の中に押せる要素を書いていないかを見る) / 催促の文面を変える欄
+(設定の「出欠の催促」。保存の Server Action は admin だけ。空で保存すると既定の文面に戻る) /
+FFLogs のレポートの URL の入力の上限 (下の節の表で「未確認」だった所。上限は無かったので、
+コードで 2,000 字にした。DB の CHECK は足していない)。
+
 #### RH-4 の机上の計算 (2026-12-10)
 
 - Postgres の btree の索引は、1 行が **2,704 バイトまで** (8kB のページの約 1/3)。超えると
@@ -185,7 +190,7 @@ hover で開くコメントの小窓がフォーカスを奪う / 時刻を変�
 |---|---|---|---|
 | `category_links` | UNIQUE (category_id, kind, url) | 4,096 字 (CHECK と `LINK_URL_MAX`) | **当たる**。uuid 16 + kind 約 10 + URL。URL が約 2,670 バイトを超え、縮まないとき |
 | `category_discord_blocklist` | UNIQUE (category_id, url) | 無し (画面から来るのは `category_links` に入っていた URL) | 上を通った URL しか来ない |
-| `schedule_past_session_logs` / `native_schedule_session_logs` | UNIQUE (日付 / 予定, url) | DB の CHECK は無い (入れるのは FFLogs のレポートの URL) | ふつうは短いので当たらない。入力の側の長さの上限は未確認 |
+| `schedule_past_session_logs` / `native_schedule_session_logs` | UNIQUE (日付 / 予定, url) | 2,000 字 (コードだけ。DB の CHECK は無い) | 当たらない。入力の側の上限は無かったので、#549 で 2,000 字にした (`LOGS_URL_MAX`。Server Action 4 本と入力欄 3 つ) |
 | `fflogs_report_videos` | UNIQUE (report_code, video_url) | 2,000 字 | 当たらない |
 | `category_bis_links` | 無し | 2,000 字 | — |
 

@@ -2,11 +2,12 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlarmClock, Eye, Loader2, Save, Send } from "lucide-react";
+import { AlarmClock, Eye, Loader2, RotateCcw, Save, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   getAttendanceReminderSettingsAction,
   previewAttendanceReminderAction,
@@ -19,11 +20,15 @@ import {
   setAttendanceReminderLeadDaysAction,
   setAttendanceReminderCadenceAction,
   setAttendanceReminderMemberMapAction,
+  setAttendanceReminderTemplateAction,
   type AttendanceReminderSettings,
 } from "@/lib/server/attendance-reminder-actions";
 import type { ReminderPreview } from "@/lib/server/attendance-reminder";
 import {
   REMINDER_CADENCES,
+  REMINDER_DEFAULT_TEMPLATE,
+  REMINDER_TEMPLATE_MAX,
+  REMINDER_TEMPLATE_PLACEHOLDERS,
   type ReminderCadence,
 } from "@/lib/schedule/attendance-reminder-keys";
 import { useMessages } from "@/lib/i18n/client";
@@ -72,6 +77,8 @@ export function AttendanceReminderSection({
   const [leadDraft, setLeadDraft] = useState("1");
   const [mapDraft, setMapDraft] = useState<Record<string, string>>({});
   const [excludedDraft, setExcludedDraft] = useState<string[]>([]);
+  // 2026-12-10: 文面の下書き。保存値 (`settings.template`) は空 = 既定の文面。
+  const [templateDraft, setTemplateDraft] = useState("");
 
   useEffect(() => {
     if (!open || !canEdit || loaded) return;
@@ -86,6 +93,7 @@ export function AttendanceReminderSection({
       setLeadDraft(String(r.settings.leadDays));
       setMapDraft(r.settings.memberMap);
       setExcludedDraft(r.settings.excluded);
+      setTemplateDraft(r.settings.template);
     });
     return () => {
       cancelled = true;
@@ -193,6 +201,32 @@ export function AttendanceReminderSection({
       }
       toast.success(m.attendanceReminder.toastMembersSaved);
       router.refresh();
+    });
+  };
+
+  // 2026-12-10: 文面の保存。空 (空白だけ) で保存すると既定の文面に戻る。
+  // 開催通知の文面 (native-discord-notify-section.tsx) と同じ操作にしてある。
+  const templateDirty = templateDraft !== (settings?.template ?? "");
+  const onSaveTemplate = () => {
+    const value = templateDraft;
+    if (value.length > REMINDER_TEMPLATE_MAX) {
+      toast.error(m.attendanceReminder.errTemplateTooLong);
+      return;
+    }
+    startTransition(async () => {
+      const r = await setAttendanceReminderTemplateAction(value);
+      if (!r.ok) {
+        toast.error(r.reason);
+        return;
+      }
+      const saved = value.trim() ? value : "";
+      setSettings((s) => (s ? { ...s, template: saved } : s));
+      setTemplateDraft(saved);
+      toast.success(
+        saved
+          ? m.attendanceReminder.toastTemplateSaved
+          : m.attendanceReminder.toastTemplateCleared,
+      );
     });
   };
 
@@ -463,6 +497,77 @@ export function AttendanceReminderSection({
           >
             <Save className="h-3 w-3" aria-hidden />
             {m.attendanceReminder.saveMembers}
+          </Button>
+        </div>
+      </div>
+
+      {/* 文面 (2026-12-10)。読む側は前からあったが、変える画面が無かった。
+          空欄で保存すると既定の文面 (placeholder に出している文) に戻る。 */}
+      <div
+        data-reminder-template
+        className="flex flex-col gap-1.5 rounded-md border border-border/40 bg-secondary/10 px-3 py-2.5"
+      >
+        <Label htmlFor="reminder-template" className="text-[11px]">
+          {m.attendanceReminder.templateLabel}
+        </Label>
+        <Textarea
+          id="reminder-template"
+          value={templateDraft}
+          onChange={(e) => setTemplateDraft(e.target.value)}
+          disabled={pending || !loaded}
+          placeholder={REMINDER_DEFAULT_TEMPLATE}
+          rows={6}
+          className="font-mono text-xs"
+          spellCheck={false}
+          // Discord の本文の上限と同じ (サーバーの保存の上限とも揃える)。
+          maxLength={REMINDER_TEMPLATE_MAX}
+        />
+        <p className="text-[12px] leading-relaxed text-muted-foreground/80">
+          {m.attendanceReminder.templatePlaceholdersLabel}
+          {REMINDER_TEMPLATE_PLACEHOLDERS.map((name, i) => (
+            <span key={name}>
+              {i > 0 && ","}
+              <code className="ml-1 font-mono">{`{${name}}`}</code>
+            </span>
+          ))}
+          <br />
+          {m.attendanceReminder.templateHint}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending || !loaded}
+            onClick={() => setTemplateDraft(REMINDER_DEFAULT_TEMPLATE)}
+            className="h-7 gap-1 px-2 text-[11px] tracking-normal"
+            title={m.attendanceReminder.templateFillDefaultTitle}
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden />
+            {m.attendanceReminder.templateFillDefault}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending || !loaded || !templateDraft}
+            onClick={() => setTemplateDraft("")}
+            className="h-7 px-2 text-[11px] tracking-normal"
+            title={m.attendanceReminder.templateClearTitle}
+          >
+            {m.common.clear}
+          </Button>
+          <div className="flex-1" />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onSaveTemplate}
+            disabled={pending || !loaded || !templateDirty}
+            className="gap-1.5 text-[11px] tracking-normal"
+          >
+            <Save className="h-3 w-3" aria-hidden />
+            {m.attendanceReminder.saveTemplate}
           </Button>
         </div>
       </div>

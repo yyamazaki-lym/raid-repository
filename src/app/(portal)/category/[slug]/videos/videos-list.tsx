@@ -1518,7 +1518,7 @@ function YouTubePreview({
     else onClose?.();
   };
   const [thumbVisible, setThumbVisible] = useState(false);
-  const containerRef = useRef<HTMLButtonElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (thumbVisible) return;
@@ -1581,49 +1581,58 @@ function YouTubePreview({
     );
   }
 
+  // 2026-12-10: 再生の <button> と「YouTube で開く」の <a> を兄弟に並べる。
+  // 以前は <button> の中に <a> を入れていた (押せる要素の入れ子)。HTML として
+  // 正しくなく、読み上げは中のリンクを 1 つの項目として読まず、キーボードでも
+  // 届きにくかった。枠 (div) が大きさと hover の合図 (group/play) を持ち、
+  // 再生のボタンは枠いっぱい、リンクはその上の角に重ねる。
   return (
-    <button
+    <div
       ref={containerRef}
-      type="button"
-      onClick={() => setActive(true)}
       className="group/play relative aspect-video w-full overflow-hidden bg-black"
-      aria-label={m.videos.playAria(title)}
     >
-      {thumbVisible ? (
-        <Image
-          src={youtubeThumbnailUrl(id)}
-          alt={title}
-          fill
-          sizes="(min-width: 640px) 50vw, 100vw"
-          className="object-cover opacity-90 transition-opacity group-hover/play:opacity-100"
-          loading="lazy"
-          unoptimized
-        />
-      ) : (
-        // viewport 近接前のプレースホルダ — 同じ aspect ratio で枠だけ確保
-        // し画像は読み込まない。subtle gradient で「動画カード」と分かる
-        // だけの最小限の描画。
-        <span
-          aria-hidden
-          className="absolute inset-0 bg-gradient-to-br from-black via-zinc-900/60 to-zinc-800/50"
-        />
-      )}
-      <span className="absolute inset-0 grid place-items-center bg-gradient-to-t from-black/60 via-transparent to-transparent">
-        <span className="grid h-12 w-12 place-items-center rounded-full bg-black/70 text-white shadow-[0_0_24px_-4px_rgba(255,255,255,0.6)] transition-transform group-hover/play:scale-110">
-          <Play className="h-5 w-5 fill-white" aria-hidden />
+      <button
+        type="button"
+        onClick={() => setActive(true)}
+        // 枠が overflow-hidden なので、フォーカスの線は内側に引く (外側だと切れる)。
+        className="absolute inset-0 h-full w-full -outline-offset-2"
+        aria-label={m.videos.playAria(title)}
+      >
+        {thumbVisible ? (
+          <Image
+            src={youtubeThumbnailUrl(id)}
+            alt={title}
+            fill
+            sizes="(min-width: 640px) 50vw, 100vw"
+            className="object-cover opacity-90 transition-opacity group-hover/play:opacity-100"
+            loading="lazy"
+            unoptimized
+          />
+        ) : (
+          // viewport 近接前のプレースホルダ — 同じ aspect ratio で枠だけ確保
+          // し画像は読み込まない。subtle gradient で「動画カード」と分かる
+          // だけの最小限の描画。
+          <span
+            aria-hidden
+            className="absolute inset-0 bg-gradient-to-br from-black via-zinc-900/60 to-zinc-800/50"
+          />
+        )}
+        <span className="absolute inset-0 grid place-items-center bg-gradient-to-t from-black/60 via-transparent to-transparent">
+          <span className="grid h-12 w-12 place-items-center rounded-full bg-black/70 text-white shadow-[0_0_24px_-4px_rgba(255,255,255,0.6)] transition-transform group-hover/play:scale-110">
+            <Play className="h-5 w-5 fill-white" aria-hidden />
+          </span>
         </span>
-      </span>
+      </button>
       <a
         href={safeHref(url)}
         target="_blank"
         rel="noopener noreferrer"
-        onClick={(e) => e.stopPropagation()}
         className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-1 font-mono text-[11px] tracking-[0.18em] text-white/80 uppercase transition-colors hover:text-white"
         aria-label={m.videos.openYoutubeAria}
       >
         <ExternalLink className="h-3 w-3" aria-hidden />
         YouTube
       </a>
-    </button>
+    </div>
   );
 }

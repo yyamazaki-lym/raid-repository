@@ -4,6 +4,7 @@ import {
   LINK_DESCRIPTION_MAX,
   LINK_TITLE_MAX,
   LINK_URL_MAX,
+  LOGS_URL_MAX,
 } from "@/lib/text-limits";
 import { useEffect, useRef, useState } from "react";
 import { Plus, Save, AlertTriangle, Pencil, Wand2, Loader2 } from "lucide-react";
@@ -386,6 +387,7 @@ export function LinkFormDialog({
                   (logsFieldError ? "link-logs-error " : "") + "link-logs-help"
                 }
                 placeholder="https://www.fflogs.com/reports/..."
+                maxLength={LOGS_URL_MAX}
                 className="font-mono text-[12px]"
                 autoComplete="off"
                 spellCheck={false}

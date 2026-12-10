@@ -43,6 +43,7 @@ import {
 } from "@/lib/memo-permissions";
 import { useDismissablePopup } from "@/lib/use-dismissable-popup";
 import { safeHref } from "@/lib/url-safe";
+import { LOGS_URL_MAX } from "@/lib/text-limits";
 import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { DeleteConfirmModal } from "./schedule/session-memo-delete-modal";
@@ -965,6 +966,7 @@ function MemoList({
               if (!logsBusy) void handleAddLogs();
             }}
             placeholder="https://www.fflogs.com/reports/abc123..."
+            maxLength={LOGS_URL_MAX}
             aria-label="FFLogs URL"
             type="url"
             inputMode="url"

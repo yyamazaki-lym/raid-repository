@@ -21,6 +21,8 @@ import {
   REMINDER_CADENCES,
   type ReminderCadence,
   REMINDER_MEMBER_MAP_KEY,
+  REMINDER_TEMPLATE_KEY,
+  REMINDER_TEMPLATE_MAX,
 } from "@/lib/schedule/attendance-reminder-keys";
 
 /**
@@ -139,10 +141,27 @@ export async function setAttendanceReminderExcludedAction(
   return saveSetting(REMINDER_EXCLUDED_KEY, JSON.stringify(cleaned));
 }
 
-// 催促の文面 (`attendance_reminder_template`) を書き換える Server Action は置かない。
-// 設定の画面に文面の入力欄が無く、呼ぶ所が 1 つも無いまま外から呼べる入口だけが
-// 残っていたので外した (2026-12-09 精査 RF-4)。文面は `attendance-reminder.ts` が
-// 読み、空なら既定の文面 (`REMINDER_DEFAULT_TEMPLATE`) を使う。
+/**
+ * 催促の文面 (`attendance_reminder_template`) を保存する (2026-12-10)。
+ *
+ * 2026-12-09 の精査 (RF-4) では、設定の画面に入力欄が無く、呼ぶ所が 1 つも
+ * 無いまま外から呼べる入口だけが残っていたので外した。入力欄
+ * (`attendance-reminder-section.tsx`) を足したので、それと一緒に戻す。
+ *
+ * - 権限は他の設定と同じ (`saveSetting` の `assertAdminResult` + RLS)
+ * - 空 (空白だけ) は空文字で保存する。読む側 (`attendance-reminder.ts` の
+ *   `buildReminderMessage`) は空を既定の文面 (`REMINDER_DEFAULT_TEMPLATE`) として扱う
+ * - 上限は Discord の本文と同じ 2000 字。差し込みで伸びるぶんは送る直前に収める
+ */
+export async function setAttendanceReminderTemplateAction(
+  template: string,
+): Promise<WriteResult> {
+  const value = typeof template === "string" ? template : "";
+  if (value.length > REMINDER_TEMPLATE_MAX) {
+    return { ok: false, reason: "テンプレートは 2000 文字以内で入力してください" };
+  }
+  return saveSetting(REMINDER_TEMPLATE_KEY, value.trim() ? value : "");
+}
 
 export type AttendanceReminderSettings = {
   enabled: boolean;

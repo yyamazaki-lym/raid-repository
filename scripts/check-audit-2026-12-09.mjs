@@ -647,8 +647,16 @@ console.log("RF-4 除外したレポートは画面から解除できる");
 console.log("RF-4 呼び出し元の無い Server Action・export を戻さない");
 {
   // Server Action は、画面から呼ばなくても外から呼べる入口になる。使わないものは置かない。
+  // 2026-12-10: 催促の文面の Server Action は、設定の画面に入力欄を足して戻した。
+  // 「呼ぶ所の無い入口」に戻っていないこと (あるなら、画面が呼んでいること) を見る。
+  // 中身 (admin・上限・空の扱い) は check-attendance-reminder.mjs。
   const reminder = src("src/lib/server/attendance-reminder-actions.ts");
-  check("催促の文面を書き換える Server Action が無い", !reminder.includes("setAttendanceReminderTemplateAction") && !reminder.includes("REMINDER_TEMPLATE_KEY"));
+  const reminderSection = src("src/components/portal/settings/attendance-reminder-section.tsx");
+  check(
+    "催促の文面の Server Action は、あるなら設定の画面が呼んでいる",
+    !reminder.includes("setAttendanceReminderTemplateAction") ||
+      reminderSection.includes("await setAttendanceReminderTemplateAction("),
+  );
   const categories = src("src/lib/server/categories-actions.ts");
   check("YouTube の診断の Server Action が無い", !categories.includes("diagnoseYouTubeUrl") && !categories.includes("fetchYouTubeMetaWithDebug"));
   for (const [file, name] of [
