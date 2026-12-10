@@ -23,6 +23,9 @@
 --     追加機能がデータを入れても画面に出ない)
 --   - 2026-12-10: Section 10 追加。これからの予定が候補日だけになっていた
 --     (確定の予定が 9 月から 1 件も無い) ので、近い 2 週の候補日を確定にする
+--   - 2026-12-10: Section 10 を 1 回きり (sentinel) から「流れるたびに、
+--     これからの確定が無ければ足す」へ。選んだ日が過ぎても、次に seed が
+--     流れたときに戻るようにする (この節だけ sentinel を持たない)
 -- ============================================================================
 
 -- ---- 0. Sample seed categories (was schema.sql Section 11) ----------------
@@ -1399,7 +1402,7 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- Section 10: これからの「確定」の予定 (2026-12-10)
+-- Section 10: これからの「確定」の予定 (2026-12-10。同日に、流れるたびへ変更)
 -- ============================================================================
 -- Section 3 が入れた「直近の確定 1 件」は適用日から 2 週間ぶんだけなので、
 -- 日が過ぎると、これからの予定は定期枠が作る候補日 (CANDIDATE) だけになる
@@ -1414,10 +1417,22 @@ END $$;
 --   - 確定にした日には、アクティブなメンバー全員の出欠を '全' で埋める
 --     (既に入っている回答は変えない)。確定なのに未回答だらけ、を避ける
 --   - 日付は焼かない (適用時の JST の今日から決める)
---   - 冪等: sentinel `demo_seed_2026_12_decision_applied` で 2 回目以降スキップ。
---     ⚠ 1 回きりなので、選んだ日が過ぎたらまた確定の予定は無くなる。過ぎた日は
---       ログの無い確定日 = 練習ログの「ログが欠けている日」に数えられる
+--   - **この節だけは sentinel を持たない** (2026-12-10 に 1 回きりから変えた)。
+--     seed が流れるたびに「2 日後より先に確定の予定が 1 件でもあるか」を見て、
+--     あれば何もしない。無ければ上の決まりで足す。だから同じ日に何回流しても
+--     結果は同じ (1 回目で確定ができ、2 回目からは「ある」ので飛ばす)
+--     - 1 回きりだと、選んだ日が過ぎたあと確定の予定がまた 0 件になり、
+--       戻すには新しい sentinel の節を足すしかなかった
+--     - ⚠ 毎日は流れない。seed が流れるのは schema.sql / seed-demo.sql /
+--       deploy-database-demo.yml が main で変わったときと、Actions から
+--       「Deploy Database (Demo)」を手で流したときだけ。その間に選んだ日が
+--       過ぎれば、次に流れるまで確定の予定は 0 件になる
+--     - ⚠ 過ぎた日は、ログの無い確定日 = 練習ログの「ログが欠けている日」に
+--       数えられる。足すたびに 2 日ずつ増える
+--   - 既に確定のある週は飛ばす (今日・明日が確定の週に、もう 1 件足さない)
 --   - 候補日が無い (定期枠を消した後など) なら何もしない
+--   - 1 回きりだった頃の sentinel `demo_seed_2026_12_decision_applied` は、
+--     もう何も見ていないので消す
 DO $$
 DECLARE
   v_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
@@ -1426,8 +1441,18 @@ DECLARE
   v_n     integer;
   r       record;
 BEGIN
-  IF EXISTS (SELECT 1 FROM public.app_settings WHERE key = 'demo_seed_2026_12_decision_applied') THEN
-    RAISE NOTICE 'Demo seed (upcoming decisions) already applied — skipping.';
+  DELETE FROM public.app_settings
+   WHERE key = 'demo_seed_2026_12_decision_applied';
+
+  IF EXISTS (
+    SELECT 1
+      FROM public.native_schedule_sessions s
+     WHERE s.status = 'DECISION'
+       AND s.is_optional = false
+       AND s.schedule_id = '00000000-0000-0000-0000-0000000005e1'
+       AND (s.parsed_date AT TIME ZONE 'Asia/Tokyo')::date >= v_today + 2
+  ) THEN
+    RAISE NOTICE 'Demo seed (upcoming decisions): a confirmed session already lies ahead — skipping.';
     RETURN;
   END IF;
 
@@ -1444,6 +1469,15 @@ BEGIN
            AND s.is_optional = false
            AND s.schedule_id = '00000000-0000-0000-0000-0000000005e1'
            AND (s.parsed_date AT TIME ZONE 'Asia/Tokyo')::date >= v_today + 2
+           AND NOT EXISTS (
+             SELECT 1
+               FROM public.native_schedule_sessions o
+              WHERE o.status = 'DECISION'
+                AND o.is_optional = false
+                AND o.schedule_id = s.schedule_id
+                AND date_trunc('week', o.parsed_date AT TIME ZONE 'Asia/Tokyo')
+                  = date_trunc('week', s.parsed_date AT TIME ZONE 'Asia/Tokyo')
+           )
       ) d
      ORDER BY d.week_start, d.day
      LIMIT 2
@@ -1462,10 +1496,6 @@ BEGIN
     GET DIAGNOSTICS v_n = ROW_COUNT;
     v_att := v_att + v_n;
   END LOOP;
-
-  INSERT INTO public.app_settings (key, value) VALUES
-    ('demo_seed_2026_12_decision_applied', '1')
-  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 
   RAISE NOTICE 'Demo seed (upcoming decisions) applied — % sessions confirmed, % attendances filled.', v_rows, v_att;
 END $$;
