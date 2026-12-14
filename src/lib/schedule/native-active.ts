@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { getPortalSetting } from "@/lib/supabase/app-settings";
+import { getPortalSetting, readAppSettingStrict } from "@/lib/supabase/app-settings";
 import {
   DEFAULT_NATIVE_SCHEDULE_ID,
   NATIVE_ACTIVE_SCHEDULE_ID_KEY,
@@ -27,3 +27,22 @@ export const getActiveNativeScheduleId = cache(async (): Promise<string> => {
   const v = await getPortalSetting(NATIVE_ACTIVE_SCHEDULE_ID_KEY);
   return isNativeScheduleId(v) ? v.trim() : DEFAULT_NATIVE_SCHEDULE_ID;
 });
+
+/**
+ * 表示中のスケジュールの id を、**読めなかったときは null** で返す
+ * (2026-12-14 の見直し)。
+ *
+ * `getActiveNativeScheduleId()` は、設定の読み取りが失敗しても既定の
+ * スケジュールを返す (描画を止めないため)。「表示中のスケジュールは消せない・
+ * 空にできない」の判定にそれを使うと、読み取りが失敗したとき、表示中の
+ * スケジュールが「表示中でない」ことになって通ってしまう。消す操作の判定は
+ * こちらで読み、null なら断る。
+ *
+ * 値が無い・uuid の形をしていないときは、`getActiveNativeScheduleId()` と同じく
+ * 既定のスケジュール (読み取りは成功しているので、既定が表示中で正しい)。
+ */
+export async function readActiveNativeScheduleIdStrict(): Promise<string | null> {
+  const r = await readAppSettingStrict(NATIVE_ACTIVE_SCHEDULE_ID_KEY);
+  if (!r.ok) return null;
+  return isNativeScheduleId(r.value) ? r.value.trim() : DEFAULT_NATIVE_SCHEDULE_ID;
+}

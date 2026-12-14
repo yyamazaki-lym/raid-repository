@@ -10,10 +10,11 @@
  *   3. 前提: 予定に付く表 (出欠・紐づけたログ) が予定の削除で一緒に消える
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import ts from "typescript";
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -127,7 +128,28 @@ try {
       /if \(refusal === "active"\) \{\s*return \{ ok: false, reason: "表示中のスケジュールの予定は空にできません" \};/.test(resolve),
     true,
   );
-  check("確かめ: 表示中は今の値を読む", resolve.includes("activeId: await getActiveNativeScheduleId()"), true);
+  // 2026-12-14 の見直し: 表示中のスケジュールは、読めなかったら断る
+  // (読み取りの失敗で既定に倒れる `getActiveNativeScheduleId()` で判定しない)。
+  const STRICT_GUARD =
+    /const activeId = await readActiveNativeScheduleIdStrict\(\);\s*if \(activeId === null\) \{\s*return \{ ok: false, reason: "表示中のスケジュールを確かめられませんでした" \};\s*\}/;
+  check(
+    "確かめ: 表示中は今の値を読み、読めなければ断る (断るかの判定より前)",
+    STRICT_GUARD.test(resolve) && resolve.search(STRICT_GUARD) < resolve.indexOf("clearRefusal({") && /clearRefusal\(\{\s*id,\s*activeId,/.test(resolve),
+    true,
+  );
+  {
+    const del = bodyOf(actions, "deleteNativeScheduleAction");
+    check(
+      "削除: 表示中は今の値を読み、読めなければ断る (予定を数えるより前)",
+      STRICT_GUARD.test(del) && del.search(STRICT_GUARD) < del.indexOf("if (id === activeId) {") && del.indexOf("if (id === activeId) {") < del.indexOf(".from("),
+      true,
+    );
+  }
+  check(
+    "消す操作の判定に、読み取りの失敗で既定に倒れる読み方を使わない (import もしない)",
+    [/import \{[^}]*\bgetActiveNativeScheduleId\b/.test(actions), actions.includes("await getActiveNativeScheduleId(")],
+    [false, false],
+  );
   for (const [name, body] of [["確認", preview], ["実行", clear]]) {
     check(
       `${name}: 最初に同じ確かめを通る`,
@@ -234,7 +256,226 @@ try {
     .sort();
   const altered = [...schema.matchAll(/ALTER TABLE public\.([a-z_]+)\b[^;]*REFERENCES public\.native_schedule_sessions\(id\)/g)].map((m) => m[1]);
   check("予定を参照する表は、確認に出している 2 つだけ", [...new Set([...referrers, ...altered])].sort(), ["native_schedule_attendances", "native_schedule_session_logs"]);
+
+  // --- 5. 実物を動かす ---
+  console.log("\n5. Action の実物を偽の DB につないで動かす: 表示中のスケジュールを読めないとき");
+  {
+    const NATIVE_ACTIVE = "src/lib/schedule/native-active.ts";
+    const APP_SETTINGS = "src/lib/supabase/app-settings.ts";
+    const importsOf = (src) => [...src.matchAll(/(?:^|\n)import\s+(?:[^"';]*?from\s+)?"([^"]+)";/g)].map((m) => m[1]);
+    // 実物を読むもの・偽物に差し替えるもの。import が増えたら、ここで扱いを決める。
+    check("Action の import (差し替えるものと実物を用意したものだけ)", importsOf(actions), [
+      "next/cache",
+      "@/lib/supabase/server",
+      "./auth",
+      "./db-error",
+      "@/lib/schedule/settings-keys",
+      "@/lib/schedule/native-active",
+      "@/lib/schedule/native-schedule-clear",
+      "./practice-log-missing-days",
+    ]);
+    const activeSource = read(NATIVE_ACTIVE);
+    check("native-active の import", importsOf(activeSource), ["server-only", "react", "@/lib/supabase/app-settings", "./settings-keys"]);
+    const settingsSource = read(APP_SETTINGS);
+    const KEY_STUBS = ["@/lib/schedule-top-text-keys", "@/lib/schedule/native-defaults", "@/lib/maintenance-schedule", "@/lib/schedule/recurring-frames"];
+    check("app-settings の import", importsOf(settingsSource), ["server-only", "react", "./server", ...KEY_STUBS, "@/lib/schedule/settings-keys"]);
+
+    const G = "globalThis.__nativeScheduleClearCheck";
+    /** 一時ディレクトリの `lib/<dir>/<file>.js` から見た相対の import に直す。 */
+    const rewrite = (js) =>
+      js
+        .replace(/^import ["']server-only["'];\n/m, "")
+        .replace(/(from\s+["'])react(["'])/g, "$1../react.js$2")
+        .replace(/(from\s+["'])next\/cache(["'])/g, "$1../next-cache.js$2")
+        .replace(/(from\s+["'])@\/lib\/([^"']+)(["'])/g, "$1../$2.js$3")
+        .replace(/(from\s+["'])(\.\/[^"']+?)(?<!\.js)(["'])/g, "$1$2.js$3");
+    const transpile = (source, fileName) =>
+      ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: false },
+        fileName,
+      }).outputText;
+    /** 実物と偽物を `dir` に組み立て、Action のモジュールを返す。 */
+    async function build(dir, nativeActiveSource) {
+      const emit = (rel, js) => {
+        const fp = join(dir, rel);
+        mkdirSync(dirname(fp), { recursive: true });
+        writeFileSync(fp, js);
+        return fp;
+      };
+      emit("lib/react.js", "export const cache = (fn) => fn;\n");
+      emit("lib/next-cache.js", "export function revalidatePath() {}\n");
+      emit("lib/server/auth.js", "export async function assertAdminResult() { return { ok: true }; }\n");
+      emit("lib/server/practice-log-missing-days.js", "export async function invalidateMissingPracticeDays() {}\n");
+      emit(
+        "lib/supabase/server.js",
+        `export async function createClient() { return ${G}.client(); }\nexport function createSupabaseServiceRoleClient() { return ${G}.client(); }\n`,
+      );
+      // 設定キーの名前だけを使うモジュールは、import している名前を文字列で返す偽物にする。
+      for (const spec of KEY_STUBS) {
+        const m = settingsSource.match(new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*"${spec}";`));
+        const names = (m?.[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+        emit(`lib/${spec.slice("@/lib/".length)}.js`, names.map((n) => `export const ${n} = "stub:${n}";`).join("\n") + "\n");
+      }
+      emit("lib/server/db-error.js", transpile(read("src/lib/server/db-error.ts"), "db-error.ts"));
+      emit("lib/schedule/settings-keys.js", transpile(read("src/lib/schedule/settings-keys.ts"), "settings-keys.ts"));
+      emit("lib/schedule/native-schedule-clear.js", transpile(read("src/lib/schedule/native-schedule-clear.ts"), "native-schedule-clear.ts"));
+      emit("lib/supabase/app-settings.js", rewrite(transpile(settingsSource, "app-settings.ts")));
+      emit("lib/schedule/native-active.js", rewrite(transpile(nativeActiveSource, "native-active.ts")));
+      const fp = emit("lib/server/native-schedules-actions.js", rewrite(transpile(actions, "native-schedules-actions.ts")));
+      return import(pathToFileURL(fp).href);
+    }
+
+    /**
+     * 偽の DB。照会を記録し、`world` の中身から PostgREST と同じ形で返す。
+     *   world.active: 設定の値 (undefined = 行が無い) / world.settings: "ok" | "error" | "throw"
+     *   world.sessions: スケジュールの id → 予定の数
+     */
+    function makeDb(world) {
+      const log = [];
+      const answer = (q) => {
+        const has = (name) => q.ops.some((o) => o[0] === name);
+        const arg = (name, i = 1) => q.ops.find((o) => o[0] === name)?.[i];
+        if (q.table === "app_settings") {
+          if (world.settings === "throw") throw new Error("boom (偽の DB の例外)");
+          if (world.settings === "error") return { data: null, error: { message: "boom (偽の DB の失敗)" } };
+          if (has("in")) return { data: world.active === undefined ? [] : [{ key: "native_schedule_active_id", value: world.active }], error: null };
+          return { data: world.active === undefined ? null : { value: world.active }, error: null };
+        }
+        const id = arg("eq", 2);
+        if (q.table === "native_schedules") {
+          if (has("delete")) {
+            world.deletedSchedules.push(id);
+            return { error: null };
+          }
+          return { data: id in world.sessions ? { id } : null, error: null };
+        }
+        if (q.table === "native_schedule_sessions") {
+          const n = world.sessions[id] ?? 0;
+          if (has("delete")) {
+            world.clearedSchedules.push(id);
+            world.sessions[id] = 0;
+            return { data: Array.from({ length: n }, (_, i) => ({ id: `s${i}` })), error: null };
+          }
+          if (has("range")) {
+            return { data: Array.from({ length: n }, (_, i) => ({ id: `s${i}`, raw_date: `D${i}`, parsed_date: "2026-10-07T12:00:00+00:00", status: "CANDIDATE" })), error: null };
+          }
+          return { count: n, error: null };
+        }
+        return { count: 0, data: [], error: null };
+      };
+      const client = () => ({
+        from(table) {
+          const q = { table, ops: [] };
+          const api = new Proxy(
+            {},
+            {
+              get(_, prop) {
+                if (prop === "then") {
+                  return (resolve, reject) => {
+                    log.push(q);
+                    return new Promise((res) => res(answer(q))).then(resolve, reject);
+                  };
+                }
+                return (...args) => {
+                  q.ops.push([prop, ...args]);
+                  return api;
+                };
+              },
+            },
+          );
+          return api;
+        },
+      });
+      return { log, client };
+    }
+
+    const ACTIVE = "33333333-3333-4333-8333-333333333333";
+    const OTHER = "44444444-4444-4444-8444-444444444444";
+    const UNREADABLE = { ok: false, reason: "表示中のスケジュールを確かめられませんでした" };
+    const mod = await build(join(outDir, "real"), activeSource);
+    const { DEFAULT_NATIVE_SCHEDULE_ID: DEFAULT_ID } = await import(pathToFileURL(join(outDir, "real/lib/schedule/settings-keys.js")).href);
+    const newWorld = (over) => ({ active: ACTIVE, settings: "ok", sessions: { [DEFAULT_ID]: 5, [ACTIVE]: 3, [OTHER]: 3 }, deletedSchedules: [], clearedSchedules: [], ...over });
+    /** 1 つの世界で、削除・確認・実行を 1 回ずつ呼ぶ。 */
+    async function run(mod, world, id) {
+      const db = makeDb(world);
+      globalThis.__nativeScheduleClearCheck = { client: db.client };
+      const warn = console.warn;
+      console.warn = () => {};
+      try {
+        const preview = await mod.previewNativeScheduleContentsAction(id);
+        const clear = await mod.clearNativeScheduleSessionsAction(id, 3);
+        const del = await mod.deleteNativeScheduleAction(id);
+        return {
+          preview: preview.ok ? { ok: true, sessions: preview.contents.sessions } : preview,
+          clear,
+          del,
+          cleared: world.clearedSchedules,
+          deleted: world.deletedSchedules,
+          writes: db.log.filter((q) => q.ops.some((o) => ["delete", "insert", "update", "upsert"].includes(o[0]))).length,
+        };
+      } finally {
+        console.warn = warn;
+      }
+    }
+
+    check("読める・表示中のスケジュール: 3 つとも断る (書き込み 0 回)", await run(mod, newWorld(), ACTIVE), {
+      preview: { ok: false, reason: "表示中のスケジュールの予定は空にできません" },
+      clear: { ok: false, reason: "表示中のスケジュールの予定は空にできません" },
+      del: { ok: false, reason: "表示中のスケジュールは削除できません" },
+      cleared: [],
+      deleted: [],
+      writes: 0,
+    });
+    check("読める・表示中でないスケジュール: 空にして、消せる (直しで断りすぎない)", await run(mod, newWorld(), OTHER), {
+      preview: { ok: true, sessions: 3 },
+      clear: { ok: true, removed: 3 },
+      del: { ok: true },
+      cleared: [OTHER],
+      deleted: [OTHER],
+      writes: 2,
+    });
+    for (const [label, settings] of [["失敗を返す", "error"], ["例外を投げる", "throw"]]) {
+      check(`設定の読み取りが${label}・表示中のスケジュール: 3 つとも断る (書き込み 0 回)`, await run(mod, newWorld({ settings }), ACTIVE), {
+        preview: UNREADABLE,
+        clear: UNREADABLE,
+        del: UNREADABLE,
+        cleared: [],
+        deleted: [],
+        writes: 0,
+      });
+      check(`設定の読み取りが${label}・表示中でないスケジュール: これも断る (どれが表示中か分からない)`, await run(mod, newWorld({ settings }), OTHER), {
+        preview: UNREADABLE,
+        clear: UNREADABLE,
+        del: UNREADABLE,
+        cleared: [],
+        deleted: [],
+        writes: 0,
+      });
+    }
+    for (const [label, active] of [["設定の行が無い", undefined], ["値が uuid の形でない", "not-a-uuid"]]) {
+      const r = await run(mod, newWorld({ active }), OTHER);
+      check(`${label} (読み取りは成功): 既定が表示中の扱いで、ほかは空にして消せる`, [r.clear, r.del, r.writes], [{ ok: true, removed: 3 }, { ok: true }, 2]);
+    }
+    {
+      const r = await run(mod, newWorld({ settings: "error" }), DEFAULT_ID);
+      check("読み取りが失敗・既定のスケジュール: 3 つとも断る (書き込み 0 回)", [r.preview.ok, r.clear.ok, r.del.ok, r.writes], [false, false, false, 0]);
+    }
+
+    // 対照: 読めなかったときに既定へ倒す写し (直す前と同じ動き)。
+    const GUARD_LINE = "if (!r.ok) return null;";
+    check("対照を作る行が、native-active に 1 か所だけある", activeSource.split(GUARD_LINE).length - 1, 1);
+    const old = await build(join(outDir, "old"), activeSource.replace(GUARD_LINE, "if (!r.ok) return DEFAULT_NATIVE_SCHEDULE_ID;"));
+    check("対照 (既定へ倒す写し): 読み取りの失敗で、表示中のスケジュールの予定が消え、スケジュールも消える", await run(old, newWorld({ settings: "error" }), ACTIVE), {
+      preview: { ok: true, sessions: 3 },
+      clear: { ok: true, removed: 3 },
+      del: { ok: true },
+      cleared: [ACTIVE],
+      deleted: [ACTIVE],
+      writes: 2,
+    });
+  }
 } finally {
+  delete globalThis.__nativeScheduleClearCheck;
   rmSync(outDir, { recursive: true, force: true });
 }
 
