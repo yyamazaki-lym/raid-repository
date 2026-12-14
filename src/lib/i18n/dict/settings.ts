@@ -117,11 +117,42 @@ export const ja = {
     activeCannotRemove: "表示中のスケジュールは削除できません",
     defaultCannotRemove: "既定のスケジュールは削除できません",
     deleteHint:
-      "※ 予定が残っているスケジュールは削除できません（先に予定を空にしてください）。",
+      "※ 予定が残っているスケジュールは削除できません。先に「予定を空にする」で予定を消してください（既定と表示中のスケジュールの予定は空にできません）。",
     removeConfirmTitle: "スケジュールを削除しますか？",
     removeConfirmDescription: (name: string) =>
       `「${name}」を削除します。予定が 1 件でも残っている場合は削除できません。`,
     removeConfirmButton: "削除する",
+    // 2026-12-14 監査 RG-3: 予定を空にする
+    clearLabel: "予定を空にする",
+    clearLabelFor: (name: string) => `${name} の予定を空にする`,
+    activeCannotClear: "表示中のスケジュールの予定は空にできません",
+    defaultCannotClear: "既定のスケジュールの予定は空にできません",
+    clearCheckFailed: "予定の中身を読めませんでした",
+    clearNothing: (name: string) =>
+      `「${name}」に予定はありません（そのまま削除できます）`,
+    clearConfirmTitle: "予定をすべて消しますか？",
+    clearConfirmDescription: (p: {
+      name: string;
+      sessions: number;
+      confirmed: number;
+      first: string | null;
+      last: string | null;
+      attendances: number;
+      logs: number;
+    }): string =>
+      [
+        `「${p.name}」の予定をすべて消します。`,
+        `・予定 ${p.sessions} 件（うち確定 ${p.confirmed} 件）`,
+        ...(p.first && p.last
+          ? [p.first === p.last ? `・日付 ${p.first}` : `・期間 ${p.first} 〜 ${p.last}`]
+          : []),
+        `・出欠の回答 ${p.attendances} 件`,
+        `・予定に紐づけたログの URL ${p.logs} 件`,
+        "消した予定と出欠は元に戻せません（先に「データの書き出し・取り込み」で「予定・出欠・メンバー・日付メモ」を書き出しておくと、取り込みで戻せます）。確定の予定は、出席サマリーと「ログが欠けている日」からも外れます。スケジュール自体は残ります。",
+      ].join("\n"),
+    clearConfirmButton: (n: number) => `予定 ${n} 件を消す`,
+    toastCleared: (n: number) =>
+      `予定を ${n} 件消しました（スケジュールは残っています）`,
     toastAdded: "スケジュールを追加しました",
     toastRemoved: "スケジュールを削除しました",
     toastRenamed: "名前を変更しました",
@@ -423,7 +454,7 @@ export const ja = {
   dataImport: {
     heading: "データの取り込み (書き出したファイルから復元)",
     description:
-      "書き出した JSON を選ぶと、同じ ID の行は上書きし、無い行は足します。ファイルに無い行は消しません。書き込む前に「件数を確認」で、表ごとの追加と上書きの件数を見られます。",
+      "書き出した JSON を選ぶと、同じ ID の行は上書きし、無い行は足します。ファイルに無い行は消しません。書き込む前に「件数を確認」で、表ごとの追加と上書きの件数、上書きのうち中身が実際に変わる行の数を見られます (更新時刻だけの違いは数えません)。",
     orderHint: (order: string): string =>
       `表どうしに参照があるので、${order} の順に取り込んでください。`,
     chooseFile: "ファイルを選ぶ",
@@ -441,8 +472,8 @@ export const ja = {
       `この種類に含まれない表は読みません: ${tables}`,
     rows: (n: number): string => `${n} 行`,
     skipped: (n: number): string => `飛ばす ${n} 行`,
-    counts: (add: number, overwrite: number): string =>
-      `→ 追加 ${add} / 上書き ${overwrite}`,
+    counts: (add: number, changed: number, same: number): string =>
+      `→ 追加 ${add} / 上書き ${changed + same} (中身が変わる ${changed}・今と同じ ${same})`,
     resultOk: (n: number): string => `取り込み ${n} 行`,
     resultFailed: (written: number, failed: number, reason: string): string =>
       `取り込み ${written} 行・失敗 ${failed} 塊 (${reason})`,
@@ -453,8 +484,15 @@ export const ja = {
     checkFailed: (table: string, reason: string): string =>
       `${table} の確認に失敗: ${reason}`,
     confirmTitle: "データを取り込みますか？",
-    confirmDescription: (part: string, add: number, overwrite: number): string =>
-      `「${part}」を取り込みます。追加 ${add} 行・上書き ${overwrite} 行。上書きした行は元に戻せません (先に今のデータを書き出しておくと安全です)。`,
+    confirmDescription: (
+      part: string,
+      add: number,
+      changed: number,
+      same: number,
+    ): string =>
+      add === 0 && changed === 0
+        ? `「${part}」のファイルの ${same} 行は、どれも今のデータと中身が同じです。取り込んでも中身は変わりません (更新時刻だけが新しくなります)。`
+        : `「${part}」を取り込みます。追加 ${add} 行・上書き ${changed + same} 行 (うち中身が変わる ${changed} 行、今と同じ ${same} 行)。中身が変わる行は元に戻せません (先に今のデータを書き出しておくと安全です)。`,
     confirmButton: "上書きして取り込む",
     importDone: "取り込みました",
     importPartial: "一部の取り込みに失敗しました (結果を確認してください)",
@@ -1073,11 +1111,32 @@ export const en: SettingsMessages = {
     activeCannotRemove: "The schedule in use cannot be deleted",
     defaultCannotRemove: "The default schedule cannot be deleted",
     deleteHint:
-      "A schedule that still has sessions cannot be deleted — clear its sessions first.",
+      "A schedule that still has sessions cannot be deleted — use “Clear sessions” first (the default schedule and the one in use cannot be cleared).",
     removeConfirmTitle: "Delete this schedule?",
     removeConfirmDescription: (name) =>
       `Deletes "${name}". It cannot be deleted while any session remains.`,
     removeConfirmButton: "Delete",
+    clearLabel: "Clear sessions",
+    clearLabelFor: (name) => `Clear the sessions of ${name}`,
+    activeCannotClear: "The sessions of the schedule in use cannot be cleared",
+    defaultCannotClear: "The sessions of the default schedule cannot be cleared",
+    clearCheckFailed: "Could not read the sessions",
+    clearNothing: (name) => `"${name}" has no sessions (you can delete it as is)`,
+    clearConfirmTitle: "Delete all sessions?",
+    clearConfirmDescription: (p) =>
+      [
+        `Deletes every session of "${p.name}".`,
+        `• ${p.sessions} ${plural(p.sessions, "session")} (${p.confirmed} confirmed)`,
+        ...(p.first && p.last
+          ? [p.first === p.last ? `• Date: ${p.first}` : `• From ${p.first} to ${p.last}`]
+          : []),
+        `• ${p.attendances} attendance ${plural(p.attendances, "answer")}`,
+        `• ${p.logs} linked log ${plural(p.logs, "URL")}`,
+        "Deleted sessions and attendance cannot be restored (export “Schedule, attendance, members, date memos” under “Export and import data” first if you may need them back). Confirmed sessions also drop out of the attendance summary and the list of days missing a log. The schedule itself stays.",
+      ].join("\n"),
+    clearConfirmButton: (n) => `Delete ${n} ${plural(n, "session")}`,
+    toastCleared: (n) =>
+      `Deleted ${n} ${plural(n, "session")} (the schedule is still there)`,
     toastAdded: "Schedule added",
     toastRemoved: "Schedule deleted",
     toastRenamed: "Name updated",
@@ -1354,7 +1413,7 @@ export const en: SettingsMessages = {
   dataImport: {
     heading: "Import data (restore from an export)",
     description:
-      "Choose an exported JSON file: rows with the same ID are overwritten and missing rows are added. Rows not in the file are never deleted. Before writing, “Check counts” shows how many rows each table will add and overwrite.",
+      "Choose an exported JSON file: rows with the same ID are overwritten and missing rows are added. Rows not in the file are never deleted. Before writing, “Check counts” shows how many rows each table will add and overwrite, and how many of the overwritten rows actually change (a difference in the update time alone is not counted).",
     orderHint: (order) => `Tables reference each other, so import in this order: ${order}.`,
     chooseFile: "Choose file",
     invalidJson: "The file could not be read as JSON",
@@ -1369,7 +1428,8 @@ export const en: SettingsMessages = {
     ignoredTables: (tables) => `Tables outside this kind are not read: ${tables}`,
     rows: (n) => `${n} ${plural(n, "row")}`,
     skipped: (n) => `${n} skipped`,
-    counts: (add, overwrite) => `→ add ${add} / overwrite ${overwrite}`,
+    counts: (add, changed, same) =>
+      `→ add ${add} / overwrite ${changed + same} (${changed} changed, ${same} unchanged)`,
     resultOk: (n) => `imported ${n}`,
     resultFailed: (written, failed, reason) =>
       `imported ${written}, ${failed} batch(es) failed (${reason})`,
@@ -1379,8 +1439,10 @@ export const en: SettingsMessages = {
     importNeedsCheck: "Press “Check counts” first",
     checkFailed: (table, reason) => `Checking ${table} failed: ${reason}`,
     confirmTitle: "Import this data?",
-    confirmDescription: (part, add, overwrite) =>
-      `Import “${part}”: add ${add} ${plural(add, "row")} and overwrite ${overwrite} ${plural(overwrite, "row")}. Overwritten rows cannot be restored (export the current data first to be safe).`,
+    confirmDescription: (part, add, changed, same) =>
+      add === 0 && changed === 0
+        ? `All ${same} ${plural(same, "row")} in the “${part}” file match the current data. Importing changes nothing but the update time.`
+        : `Import “${part}”: add ${add} ${plural(add, "row")} and overwrite ${changed + same} ${plural(changed + same, "row")} (${changed} will change, ${same} already match). Rows that change cannot be restored (export the current data first to be safe).`,
     confirmButton: "Overwrite and import",
     importDone: "Imported",
     importPartial: "Some batches failed to import (check the results)",

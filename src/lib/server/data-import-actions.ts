@@ -10,10 +10,11 @@ import {
 import { isSafeUrl } from "@/lib/url-safe";
 import {
   IMPORT_BATCH_MAX_ROWS,
-  IMPORT_KEY_BATCH,
+  classifyImportRows,
   countBadLogsUrls,
   importKeyColumns,
   keyString,
+  type ImportDiffCounts,
   type ImportRow,
 } from "@/lib/data-import";
 
@@ -37,6 +38,10 @@ import {
 const IMPORT_ROWS_MAX = IMPORT_BATCH_MAX_ROWS;
 /** `in()` は値を URL に載せるので、確認の照会は小さく分ける。 */
 const IN_CHUNK = 100;
+/** 確認で DB から 1 回に読む行の数 (PostgREST の既定の上限と同じ)。 */
+const DIFF_PAGE = 1000;
+/** 確認の 1 回の照会で送るページの上限 (読み切れなければ失敗として返す)。 */
+const DIFF_MAX_PAGES = 50;
 
 type Fail = { ok: false; reason: string };
 
@@ -83,36 +88,78 @@ function checkInput(
 }
 
 /**
- * 確認: 送られた主キーのうち、既に DB にある数を返す (= 上書きになる行)。
- * 書き込まない。
+ * 送られた行のうち、取り込みの対象になる行 (確認と取り込みで同じ絞り方をする)。
+ *
+ * - 手で作ったファイルに秘密になり得る設定キーが入っていても書かない
+ * - 動いている仕組みの印 (送信済みの印・同期の排他・cron の結果) も書かない
+ *   (2026-12-09。過去の値へ戻ると催促などがもう一度飛ぶ)
+ *
+ * 確認でも同じ行を外す (2026-12-14 監査 RG-9)。確認は中身を比べて件数を返すので、
+ * 外さないと「この値は今の秘密と同じか」を件数から読めてしまう。
  */
-export async function countExistingImportRowsAction(input: {
+function importableRows(table: string, rows: ImportRow[]): ImportRow[] {
+  if (table !== "app_settings") return rows;
+  return rows.filter((r) => {
+    const key = String(r.key ?? "");
+    return !isSensitiveSettingKey(key) && !isRuntimeStateSettingKey(key);
+  });
+}
+
+/**
+ * 確認: 送られた行を DB の今の行と突き合わせ、「追加 / 上書きで中身が変わる /
+ * 中身が同じ」の件数を返す (2026-12-14 監査 RG-9)。書き込まない。
+ *
+ * 以前は主キーだけを受け取り、既にある数 (= 上書き) しか返さなかった。上書きの
+ * うち何行の中身が実際に変わるのかが分からず、書き出した直後のファイル
+ * (何も変わらない) と、古いファイル (今の値を巻き戻す) の区別が付かなかった。
+ *
+ * 行は取り込みと同じ塊 (`chunkRowsBySize`) で受け取り、比べ方は
+ * `classifyImportRows` (`src/lib/data-import.ts`)。DB の行は返さない (件数だけ)。
+ *
+ * 主キーが複数の列の表は、先頭の列で絞って読むので、1 回の照会が PostgREST の
+ * 既定の上限 (1000 行) を超えることがある。ページを送って読み切る (以前の確認は
+ * 送っておらず、その分を「追加」に数えていた)。
+ */
+export async function compareImportRowsAction(input: {
   part: string;
   table: string;
-  keys: ImportRow[];
-}): Promise<{ ok: true; existing: number } | Fail> {
+  rows: ImportRow[];
+}): Promise<({ ok: true } & ImportDiffCounts) | Fail> {
   const auth = await assertAdminResult();
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
-  const v = checkInput(input?.part, input?.table, input?.keys, IMPORT_KEY_BATCH);
+  const v = checkInput(input?.part, input?.table, input?.rows, IMPORT_ROWS_MAX);
   if (!v.ok) return v;
-  if (v.rows.length === 0) return { ok: true, existing: 0 };
+  const rows = importableRows(input.table, v.rows);
+  if (rows.length === 0) return { ok: true, added: 0, changed: 0, same: 0 };
 
   const db = createSupabaseServiceRoleClient();
   const first = v.keyColumns[0]!;
-  const firstValues = [...new Set(v.rows.map((k) => k[first]))];
-  const found = new Set<string>();
+  const firstValues = [...new Set(rows.map((r) => r[first]))];
+  const wanted = new Set(rows.map((r) => keyString(r, v.keyColumns)));
+  const current: ImportRow[] = [];
   for (let i = 0; i < firstValues.length; i += IN_CHUNK) {
-    const { data, error } = await db
-      .from(input.table)
-      .select(v.keyColumns.join(","))
-      .in(first, firstValues.slice(i, i + IN_CHUNK) as never[]);
-    if (error) return { ok: false, reason: dbError("取り込みの確認", error) };
-    for (const row of (data ?? []) as unknown as ImportRow[]) {
-      found.add(keyString(row, v.keyColumns));
+    const slice = firstValues.slice(i, i + IN_CHUNK) as never[];
+    for (let page = 0; ; page += 1) {
+      if (page >= DIFF_MAX_PAGES) {
+        return { ok: false, reason: "取り込みの確認で読む行が多すぎます" };
+      }
+      let query = db.from(input.table).select("*").in(first, slice);
+      for (const column of v.keyColumns) {
+        query = query.order(column, { ascending: true });
+      }
+      const { data, error } = await query.range(
+        page * DIFF_PAGE,
+        page * DIFF_PAGE + DIFF_PAGE - 1,
+      );
+      if (error) return { ok: false, reason: dbError("取り込みの確認", error) };
+      const got = (data ?? []) as unknown as ImportRow[];
+      for (const row of got) {
+        if (wanted.has(keyString(row, v.keyColumns))) current.push(row);
+      }
+      if (got.length < DIFF_PAGE) break;
     }
   }
-  const existing = v.rows.filter((k) => found.has(keyString(k, v.keyColumns))).length;
-  return { ok: true, existing };
+  return { ok: true, ...classifyImportRows(rows, current, v.keyColumns) };
 }
 
 /**
@@ -129,19 +176,7 @@ export async function applyImportBatchAction(input: {
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
   const v = checkInput(input?.part, input?.table, input?.rows, IMPORT_ROWS_MAX);
   if (!v.ok) return v;
-  // 手で作ったファイルに秘密になり得る設定キーが入っていても書かない。
-  const withoutSecrets =
-    input.table === "app_settings"
-      ? v.rows.filter((r) => !isSensitiveSettingKey(String(r.key ?? "")))
-      : v.rows;
-  // 動いている仕組みの印 (送信済みの印・同期の排他・cron の結果) も書かない
-  // (2026-12-09。過去の値へ戻ると催促などがもう一度飛ぶ)。
-  const rows =
-    input.table === "app_settings"
-      ? withoutSecrets.filter(
-          (r) => !isRuntimeStateSettingKey(String(r.key ?? "")),
-        )
-      : withoutSecrets;
+  const rows = importableRows(input.table, v.rows);
   if (rows.length === 0) return { ok: true, written: 0 };
   // 2026-10-07 セキュリティ精査: リンクの URL は画面で href / src になるので、
   // 通常の登録 (Server Action の isSafeUrl) と同じく http(s) に限る。取り込みは

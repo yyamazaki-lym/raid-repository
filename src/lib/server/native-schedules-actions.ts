@@ -12,6 +12,15 @@ import {
   isNativeScheduleId,
 } from "@/lib/schedule/settings-keys";
 import { getActiveNativeScheduleId } from "@/lib/schedule/native-active";
+import {
+  chunkIds,
+  clearCountMatches,
+  clearRefusal,
+  summarizeScheduleSessions,
+  type NativeScheduleContents,
+  type ScheduleSessionBrief,
+} from "@/lib/schedule/native-schedule-clear";
+import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
 
 /**
  * 自前スケジュール (native) の一覧 CRUD と切替 (2026-09-18 段階 1)。
@@ -28,6 +37,11 @@ import { getActiveNativeScheduleId } from "@/lib/schedule/native-active";
  * CASCADE なので、行が残ったまま消すと**過去の予定と出欠がまとめて消える**。
  * 誤操作で履歴が飛ぶのを防ぐため、空でないスケジュールは server 側で拒否
  * する (UI にも同じ条件を出すが、最後の砦はここ)。
+ *
+ * 2026-12-14 監査 RG-3: 「空にする」入口が無かったので足した
+ * (`previewNativeScheduleContentsAction` で消える中身を見せ、
+ * `clearNativeScheduleSessionsAction` で消す)。削除とは別の操作のまま。
+ * 条件の理由は `src/lib/schedule/native-schedule-clear.ts`。
  */
 
 type ActionResult<T = unknown> =
@@ -201,4 +215,157 @@ export async function deleteNativeScheduleAction(
     .eq("id", id);
   if (error) return { ok: false, reason: dbError("スケジュール削除", error) };
   return { ok: true };
+}
+
+/** 予定を 1 回に読む行の数 (PostgREST の既定の上限と同じ)。 */
+const CLEAR_PAGE = 1000;
+/** 予定を読むページの上限 (1 つのスケジュールに 20,000 件を超える予定は扱わない)。 */
+const CLEAR_MAX_PAGES = 20;
+/** `in()` は値を URL に載せるので、予定の id は小さく分ける。 */
+const CLEAR_IN_CHUNK = 100;
+
+type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * 空にする対象として受けてよいスケジュールか (admin・id の形・既定でない・
+ * 表示中でない・実在する)。確認と実行の両方が同じ確かめを通る。
+ */
+async function resolveClearTarget(
+  rawId: unknown,
+): Promise<ActionResult<{ id: string; supabase: SupabaseServer }>> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
+  if (!isNativeScheduleId(rawId)) {
+    return { ok: false, reason: "対象が正しくありません" };
+  }
+  const id = rawId.trim();
+  const refusal = clearRefusal({
+    id,
+    activeId: await getActiveNativeScheduleId(),
+    defaultId: DEFAULT_NATIVE_SCHEDULE_ID,
+  });
+  if (refusal === "default") {
+    return { ok: false, reason: "既定のスケジュールの予定は空にできません" };
+  }
+  if (refusal === "active") {
+    return { ok: false, reason: "表示中のスケジュールの予定は空にできません" };
+  }
+  const supabase = await createClient();
+  const { data: found, error } = await supabase
+    .from("native_schedules")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) return { ok: false, reason: dbError("スケジュールの確認", error) };
+  if (!found) return { ok: false, reason: "対象が見つかりませんでした" };
+  return { ok: true, id, supabase };
+}
+
+/**
+ * 空にする前の確かめ: そのスケジュールの予定の数・確定の数・期間と、予定と
+ * 一緒に消える出欠の回答・紐づけたログの数を返す (2026-12-14 監査 RG-3)。
+ * 書き込まない。
+ */
+export async function previewNativeScheduleContentsAction(
+  rawId: string,
+): Promise<ActionResult<{ contents: NativeScheduleContents }>> {
+  const target = await resolveClearTarget(rawId);
+  if (!target.ok) return target;
+  const { id, supabase } = target;
+
+  const sessions: (ScheduleSessionBrief & { id: string })[] = [];
+  for (let page = 0; ; page += 1) {
+    if (page >= CLEAR_MAX_PAGES) {
+      return { ok: false, reason: "予定が多すぎて確かめられません" };
+    }
+    const { data, error } = await supabase
+      .from("native_schedule_sessions")
+      .select("id, raw_date, parsed_date, status")
+      .eq("schedule_id", id)
+      .order("id", { ascending: true })
+      .range(page * CLEAR_PAGE, page * CLEAR_PAGE + CLEAR_PAGE - 1);
+    if (error) return { ok: false, reason: dbError("予定の確認", error) };
+    const got = (data ?? []) as (ScheduleSessionBrief & { id: string })[];
+    sessions.push(...got);
+    if (got.length < CLEAR_PAGE) break;
+  }
+
+  let attendances = 0;
+  let logs = 0;
+  for (const ids of chunkIds(
+    sessions.map((s) => s.id),
+    CLEAR_IN_CHUNK,
+  )) {
+    const a = await supabase
+      .from("native_schedule_attendances")
+      .select("session_id", { count: "exact", head: true })
+      .in("session_id", ids);
+    if (a.error) return { ok: false, reason: dbError("出欠の確認", a.error) };
+    attendances += a.count ?? 0;
+    const l = await supabase
+      .from("native_schedule_session_logs")
+      .select("id", { count: "exact", head: true })
+      .in("native_session_id", ids);
+    if (l.error) return { ok: false, reason: dbError("ログの確認", l.error) };
+    logs += l.count ?? 0;
+  }
+  return {
+    ok: true,
+    contents: { ...summarizeScheduleSessions(sessions), attendances, logs },
+  };
+}
+
+/**
+ * スケジュールの予定をすべて消す (2026-12-14 監査 RG-3)。出欠の回答と、予定に
+ * 紐づけたログの URL は外部キーの ON DELETE CASCADE で一緒に消える。
+ * スケジュール自体は残る (削除は別の操作のまま)。
+ *
+ * `expectedSessions` は、確かめた時 (`previewNativeScheduleContentsAction`) の
+ * 予定の数。今の数と違えば消さない — 確認の小窓に出した中身と、実際に消える
+ * 中身が同じであることを保つ。既定・表示中のスケジュールは確かめの段で断る。
+ *
+ * ⚠ 過去の予定の出欠はブラウザからは消せない (schema の RB-1 のトリガー) が、
+ * 予定を消したときの CASCADE は表の所有者の権限で走るので通る (1 件ずつの
+ * `deleteNativeScheduleSessionAction` と同じ経路)。
+ */
+export async function clearNativeScheduleSessionsAction(
+  rawId: string,
+  expectedSessions: number,
+): Promise<ActionResult<{ removed: number }>> {
+  const target = await resolveClearTarget(rawId);
+  if (!target.ok) return target;
+  const { id, supabase } = target;
+
+  const { count, error: countErr } = await supabase
+    .from("native_schedule_sessions")
+    .select("id", { count: "exact", head: true })
+    .eq("schedule_id", id);
+  if (countErr) return { ok: false, reason: dbError("予定の確認", countErr) };
+  const current = count ?? 0;
+  if (!clearCountMatches(expectedSessions, current)) {
+    return {
+      ok: false,
+      reason: `予定の数が確かめた時と違います (今は ${current} 件)。もう一度確かめてください`,
+    };
+  }
+
+  const { data, error } = await supabase
+    .from("native_schedule_sessions")
+    .delete()
+    .eq("schedule_id", id)
+    .select("id");
+  if (error) return { ok: false, reason: dbError("予定の削除", error) };
+  const removed = data?.length ?? 0;
+  // 数えた時は 1 件以上あったのに 1 行も消えていない = RLS が黙って 0 行に
+  // した (セッションの admin の印が古い、など)。「消しました」とは言わない。
+  if (removed === 0) return { ok: false, reason: "予定を消せませんでした" };
+  try {
+    revalidatePath("/");
+  } catch {
+    // best-effort
+  }
+  // 確定の予定が減る (出席サマリーと「ログが欠けている日」は全スケジュールの
+  // 確定の予定を数える)。公開デモの欠けている日のキャッシュを捨てる。
+  await invalidateMissingPracticeDays();
+  return { ok: true, removed };
 }
