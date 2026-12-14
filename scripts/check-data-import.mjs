@@ -349,6 +349,18 @@ check("画面: 件数の確認が済むまで取り込めない", /disabled=\{bu
     true,
   );
   check("画面: 確認は書き込みの Action を呼ばない", checkBody.includes("applyImportBatchAction("), false);
+  // 2026-12-14 の見直し: 古い確認の件数を残さない (確認をやり直して失敗した後・
+  // 取り込んだ後に、前の件数のまま取り込みへ進めた)。
+  check(
+    "画面: 確認を始めるとき、前の件数を先に消す (途中で失敗したら、確認が済むまで取り込めない)",
+    checkBody.indexOf("setCounts(null);") > 0 && checkBody.indexOf("setCounts(null);") < checkBody.indexOf("compareImportRowsAction("),
+    true,
+  );
+  check(
+    "画面: 取り込んだ後は確認の件数を消す (同じファイルをもう一度取り込むなら確認から)",
+    /setResults\(out\);[\s\S]{0,400}?setCounts\(null\);/.test(importBody) && importBody.indexOf("applyImportBatchAction(") < importBody.indexOf("setCounts(null);"),
+    true,
+  );
   check("画面: 表ごとに 3 つの件数を出す", panel.includes("t.counts(c.added, c.changed, c.same)"), true);
   check(
     "画面: 確認ダイアログに 3 つの件数を渡す",

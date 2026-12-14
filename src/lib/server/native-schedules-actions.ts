@@ -11,7 +11,7 @@ import {
   NATIVE_SCHEDULE_NAME_MAX,
   isNativeScheduleId,
 } from "@/lib/schedule/settings-keys";
-import { getActiveNativeScheduleId } from "@/lib/schedule/native-active";
+import { readActiveNativeScheduleIdStrict } from "@/lib/schedule/native-active";
 import {
   chunkIds,
   clearCountMatches,
@@ -190,7 +190,12 @@ export async function deleteNativeScheduleAction(
   if (id === DEFAULT_NATIVE_SCHEDULE_ID) {
     return { ok: false, reason: "既定のスケジュールは削除できません" };
   }
-  if (id === (await getActiveNativeScheduleId())) {
+  // 読めなかったら断る (既定に倒して「表示中でない」ことにしない)。
+  const activeId = await readActiveNativeScheduleIdStrict();
+  if (activeId === null) {
+    return { ok: false, reason: "表示中のスケジュールを確かめられませんでした" };
+  }
+  if (id === activeId) {
     return { ok: false, reason: "表示中のスケジュールは削除できません" };
   }
 
@@ -239,9 +244,16 @@ async function resolveClearTarget(
     return { ok: false, reason: "対象が正しくありません" };
   }
   const id = rawId.trim();
+  // 表示中のスケジュールは、読めなかったら断る (2026-12-14 の見直し)。
+  // `getActiveNativeScheduleId()` は読み取りの失敗でも既定を返すので、
+  // それで判定すると、表示中のスケジュールが「表示中でない」ことになる。
+  const activeId = await readActiveNativeScheduleIdStrict();
+  if (activeId === null) {
+    return { ok: false, reason: "表示中のスケジュールを確かめられませんでした" };
+  }
   const refusal = clearRefusal({
     id,
-    activeId: await getActiveNativeScheduleId(),
+    activeId,
     defaultId: DEFAULT_NATIVE_SCHEDULE_ID,
   });
   if (refusal === "default") {

@@ -94,6 +94,10 @@ export function DataImportPanel() {
     if (!parsed) return;
     setBusy("checking");
     setResults(null);
+    // 前の確認の件数を先に消す (2026-12-14 の見直し)。確認をやり直して途中で
+    // 失敗したとき、前の件数が出たまま残り、その古い件数のまま取り込みへ
+    // 進めた。消しておけば、失敗した後は確認が済むまで取り込めない。
+    setCounts(null);
     const next: Counts = {};
     const batches = parsed.tables.flatMap((tb) =>
       chunkRowsBySize(tb.rows).map((rows) => ({ tb, rows })),
@@ -171,6 +175,10 @@ export function DataImportPanel() {
         setProgress({ done, total: batches.length });
       }
       setResults(out);
+      // 取り込んだ後の DB は、確認した時とは違う (追加だった行は、もう上書きに
+      // なる)。確認の件数は消し、同じファイルをもう一度取り込むなら確認から
+      // やり直してもらう (2026-12-14 の見直し)。
+      setCounts(null);
       const failed = Object.values(out).some((x) => x.failedBatches > 0);
       if (failed) toast.error(t.importPartial);
       else toast.success(t.importDone);

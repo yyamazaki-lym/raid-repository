@@ -353,6 +353,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "The sessions of the default schedule cannot be cleared",
     "表示中のスケジュールの予定は空にできません":
       "The sessions of the schedule being shown cannot be cleared",
+    "表示中のスケジュールを確かめられませんでした":
+      "Could not check which schedule is being shown",
     "予定が多すぎて確かめられません":
       "Too many sessions to check",
     "予定を消せませんでした":

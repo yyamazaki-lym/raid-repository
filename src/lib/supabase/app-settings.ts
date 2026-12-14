@@ -133,6 +133,39 @@ export async function getPortalSetting(key: string): Promise<string | null> {
 }
 
 /**
+ * 設定の 1 キーを、**読み取りの失敗** と **値が無い** を分けて読む
+ * (2026-12-14 の見直し)。
+ *
+ * `fetchAppSetting` / `getPortalSetting` は、読み取りが失敗しても null を返す
+ * (描画を止めないため)。null を既定値に読み替える呼び出し元は、失敗のときも
+ * 既定値で動く。描画ではそれで良いが、**消す操作を断るかどうかの判定** に
+ * 使うと、失敗したときに判定が既定値の側へ倒れて通してしまう。そういう所は
+ * こちらで読み、失敗なら操作を断る。
+ *
+ * キャッシュしない (呼ぶたびに今の値を読む)。
+ */
+export async function readAppSettingStrict(
+  key: string,
+): Promise<{ ok: true; value: string | null } | { ok: false }> {
+  try {
+    const supabase = await settingsReadClient();
+    const { data, error } = await supabase
+      .from("app_settings")
+      .select("value")
+      .eq("key", key)
+      .maybeSingle();
+    if (error) {
+      console.warn("[app-settings] strict read error:", key, error.message);
+      return { ok: false };
+    }
+    return { ok: true, value: (data?.value as string | null | undefined) ?? null };
+  } catch (err) {
+    console.warn("[app-settings] strict read unexpected error:", key, err);
+    return { ok: false };
+  }
+}
+
+/**
  * Server-side reader for the shared `app_settings` table.
  *
  * This replaces the previous per-browser cookie approach for the schedule

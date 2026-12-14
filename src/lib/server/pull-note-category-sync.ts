@@ -40,6 +40,8 @@ const ID_CHUNK = 100;
 const PAGE = 1000;
 /** pull を読むページ数の上限 (1 つのかたまりにつき)。 */
 const MAX_PAGES = 10;
+/** 貼ったレポートの注釈を読む行数の上限 (1 つのかたまりにつき)。 */
+const NOTES_PER_CHUNK_LIMIT = PAGE * MAX_PAGES;
 
 const NOTE_COLUMNS = "id, report_code, fight_id, category_id";
 
@@ -49,6 +51,38 @@ export type RealignPullNotesResult = {
   /** コンテンツを動かした注釈の数。 */
   moved: number;
 };
+
+type NotePage = { data: unknown; error: { message: string } | null };
+
+/**
+ * 注釈を `maxRows` 行まで、ページを送って読む (2026-12-14 の見直し)。
+ *
+ * PostgREST は 1 回に `PAGE` 行までしか返さない。以前は `.limit(2000)` の 1 回
+ * だけで読んでいて、1000 行を超えた分の注釈は黙って落ち、付け替えに追従
+ * しなかった (pull の側は初めからページを送っていた)。
+ *
+ * 読み取りが失敗したら null (呼ぶ側は、途中までの注釈で先へ進まない)。
+ * ページの間に注釈が足されて同じ行を 2 回読んでも困らないよう、id で 1 つに
+ * まとめて返す。
+ */
+async function readNotePages(
+  fetchPage: (from: number, to: number) => PromiseLike<NotePage>,
+  maxRows: number,
+): Promise<PullNoteCategoryRow[] | null> {
+  const byId = new Map<string, PullNoteCategoryRow>();
+  for (let from = 0; from < maxRows; from += PAGE) {
+    const to = Math.min(from + PAGE, maxRows) - 1;
+    const { data, error } = await fetchPage(from, to);
+    if (error) {
+      console.warn("[pull-notes] realign: note read failed:", error.message);
+      return null;
+    }
+    const rows = (data ?? []) as PullNoteCategoryRow[];
+    for (const row of rows) byId.set(row.id, row);
+    if (rows.length < to - from + 1) break;
+  }
+  return [...byId.values()];
+}
 
 export async function realignPullNoteCategories(
   reportCodes?: readonly string[],
@@ -63,28 +97,40 @@ export async function realignPullNoteCategories(
       const codes = [...new Set(reportCodes.filter((c) => typeof c === "string" && c))];
       if (codes.length === 0) return { ok: true, moved: 0 };
       for (const chunk of chunkOf(codes, CODE_CHUNK)) {
-        const { data, error } = await db
-          .from("fflogs_pull_notes")
-          .select(NOTE_COLUMNS)
-          .in("report_code", chunk)
-          .limit(NOTES_SCAN_LIMIT);
-        if (error) {
-          console.warn("[pull-notes] realign: note read failed:", error.message);
-          return { ok: false, moved };
+        // id で並べる (ページの境目がずれない)。
+        const got = await readNotePages(
+          (from, to) =>
+            db
+              .from("fflogs_pull_notes")
+              .select(NOTE_COLUMNS)
+              .in("report_code", chunk)
+              .order("id", { ascending: true })
+              .range(from, to),
+          NOTES_PER_CHUNK_LIMIT,
+        );
+        if (!got) return { ok: false, moved };
+        if (got.length >= NOTES_PER_CHUNK_LIMIT) {
+          // 残りは、同期の後処理 (レポートを指定しない回) で新しい順に合う。
+          console.warn(
+            `[pull-notes] realign: more than ${NOTES_PER_CHUNK_LIMIT} notes in one chunk; the rest is left for the next sync`,
+          );
         }
-        notes.push(...((data ?? []) as PullNoteCategoryRow[]));
+        notes.push(...got);
       }
     } else {
-      const { data, error } = await db
-        .from("fflogs_pull_notes")
-        .select(NOTE_COLUMNS)
-        .order("created_at", { ascending: false })
-        .limit(NOTES_SCAN_LIMIT);
-      if (error) {
-        console.warn("[pull-notes] realign: note read failed:", error.message);
-        return { ok: false, moved };
-      }
-      notes.push(...((data ?? []) as PullNoteCategoryRow[]));
+      // 新しい順。同じ時刻の注釈でページの境目がずれないよう、id でも並べる。
+      const got = await readNotePages(
+        (from, to) =>
+          db
+            .from("fflogs_pull_notes")
+            .select(NOTE_COLUMNS)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to),
+        NOTES_SCAN_LIMIT,
+      );
+      if (!got) return { ok: false, moved };
+      notes.push(...got);
     }
     if (notes.length === 0) return { ok: true, moved: 0 };
 
