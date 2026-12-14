@@ -30,8 +30,9 @@ import {
 } from "@/lib/server/categories-actions";
 import { getDiscordScheduleChannelId } from "@/lib/schedule-url-store";
 import { isSubmitEnter } from "@/lib/enter-key";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { CollapsibleSection } from "./collapsible-section";
 
 // Inline copy of the Server Action result type — we can't re-export the
@@ -65,6 +66,10 @@ export function PastSessionsSection({ open }: { open: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
   const m = useMessages();
+  const locale = useLocale();
+  // 2026-12-14: 日付の行 (`raw_date`) を画面に出すときだけ、曜日を表示言語に
+  // 合わせる。Server Action に渡す値 (照合のキー) は元のまま。
+  const shown = (rawDate: string): string => localizeDateLabel(rawDate, locale);
   // 画面の中に出す失敗理由 (結果の枠) を表示言語に訳す (2026-12-08 監査 RC-5)。
   const sr = useServerText();
   // 保存済みのチャンネル ID と、入力中の値。
@@ -185,7 +190,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
     if (
       !(await confirm({
         title: m.pastSessions.confirmDeleteTitle,
-        description: m.pastSessions.confirmDeleteDescription(rawDate),
+        description: m.pastSessions.confirmDeleteDescription(shown(rawDate)),
         confirmText: m.common.delete,
         destructive: true,
       }))
@@ -202,7 +207,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
         );
         return;
       }
-      toast.success(m.pastSessions.toastDeleted(rawDate));
+      toast.success(m.pastSessions.toastDeleted(shown(rawDate)));
       const refreshed = await countStoredPastSessions();
       setStoredInfo(refreshed);
       router.refresh();
@@ -229,7 +234,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
     if (
       !(await confirm({
         title: m.pastSessions.confirmRestoreTitle,
-        description: m.pastSessions.confirmRestoreDescription(rawDate),
+        description: m.pastSessions.confirmRestoreDescription(shown(rawDate)),
         confirmText: m.pastSessions.confirmRestoreButton,
       }))
     ) {
@@ -245,7 +250,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
         );
         return;
       }
-      toast.success(m.pastSessions.toastRestored(rawDate));
+      toast.success(m.pastSessions.toastRestored(shown(rawDate)));
       const refreshed = await listExcludedPastSessions();
       setExcludedInfo(refreshed);
       router.refresh();
@@ -519,7 +524,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
                         type="button"
                         onClick={() => onRestoreExcluded(row.rawDate)}
                         disabled={restoring}
-                        aria-label={m.pastSessions.restoreAria(row.rawDate)}
+                        aria-label={m.pastSessions.restoreAria(shown(row.rawDate))}
                         title={m.pastSessions.restoreTitle}
                         className="tap-target relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[var(--neon-cyan)]/20 hover:text-[var(--neon-cyan)] disabled:opacity-40"
                       >
@@ -528,7 +533,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
                       <span className="text-muted-foreground/70">
                         [{row.source ?? "?"}]
                       </span>
-                      <span>{row.rawDate}</span>
+                      <span>{shown(row.rawDate)}</span>
                     </li>
                   ))}
                 </ul>
@@ -576,7 +581,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
                         type="button"
                         onClick={() => onDeleteStoredRow(row.rawDate)}
                         disabled={deletingRow}
-                        aria-label={m.pastSessions.deleteRowAria(row.rawDate)}
+                        aria-label={m.pastSessions.deleteRowAria(shown(row.rawDate))}
                         title={m.pastSessions.deleteRowTitle}
                         className="tap-target relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-40"
                       >
@@ -585,7 +590,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
                       <span className="text-muted-foreground/70">
                         [{row.source ?? "?"}]
                       </span>
-                      <span>{row.rawDate}</span>
+                      <span>{shown(row.rawDate)}</span>
                       {row.excludedAt && (
                         <span className="text-amber-300/80">
                           {m.pastSessions.excludedBadge}

@@ -8,6 +8,7 @@ import { noPermissionError } from "@/lib/text-length-error";
 import { syncFflogsFights } from "./fflogs-fights";
 import { deleteAttendanceActualsForReport } from "./attendance-actuals";
 import { invalidateMissingPracticeDays } from "./practice-log-missing-days";
+import { realignPullNoteCategories } from "./pull-note-category-sync";
 import { httpUrlError } from "@/lib/url-validation";
 import { jstYmdString } from "@/lib/jst-date";
 import { parseYouTubeId } from "@/lib/youtube";
@@ -775,6 +776,10 @@ export async function assignFflogsReportsToCategoryAction(
     .update({ category_id: categoryId })
     .in("report_code", codes);
   if (ledgerErr) console.warn("[fflogs-fights] ledger assign failed:", ledgerErr.message);
+  // 2026-12-14 監査 RH-1: この pull に付いているミス注釈も、同じコンテンツへ
+  // 動かす (以前は注釈だけ元のコンテンツに残り、付け替え先の傾向に出なかった)。
+  // 付随処理なので、失敗しても割り当ては成功のまま (次の同期でもう一度合わせる)。
+  await realignPullNoteCategories(codes);
   revalidateQuietly();
   // 2026-12-08 監査 RA-5: コンテンツの付け替えで判定の範囲が変わる。公開デモの
   // キャッシュを捨てる。
@@ -888,6 +893,9 @@ export async function recategorizeFflogsReportsAction(text: string): Promise<
         .eq("report_code", code);
     }
   }
+  // 2026-12-14 監査 RH-1: assign と同じ。貼ったレポートのミス注釈を追従させる
+  // (今回 1 本も動かなくても呼ぶ — 前にずれた注釈があれば、ここで合う)。
+  await realignPullNoteCategories(codes);
   revalidateQuietly();
   // 2026-12-08 監査 RA-5: assign と同じ。
   await invalidateMissingPracticeDays();

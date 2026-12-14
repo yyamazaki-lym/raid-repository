@@ -31,7 +31,8 @@ import {
   REMINDER_TEMPLATE_PLACEHOLDERS,
   type ReminderCadence,
 } from "@/lib/schedule/attendance-reminder-keys";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import {
   CollapsibleSection,
   SectionBadge,
@@ -60,6 +61,7 @@ export function AttendanceReminderSection({
 }) {
   const router = useRouter();
   const m = useMessages();
+  const locale = useLocale();
   const [pending, startTransition] = useTransition();
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState<AttendanceReminderSettings | null>(
@@ -627,7 +629,9 @@ export function AttendanceReminderSection({
                 </p>
               )}
               <p>
-                <strong>{preview.rawDate}</strong> ({preview.dayOfWeek}){" "}
+                {/* 2026-12-14: 英語表示では曜日を英語にする (表示だけ)。 */}
+                <strong>{localizeDateLabel(preview.rawDate, locale)}</strong>{" "}
+                {localizeDateLabel(`(${preview.dayOfWeek})`, locale)}{" "}
                 {m.attendanceReminder.previewAnswered(
                   preview.answered,
                   preview.total,

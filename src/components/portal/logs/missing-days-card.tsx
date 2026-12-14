@@ -14,8 +14,9 @@
 
 import { useState } from "react";
 import { CalendarOff, CalendarX2, PencilLine } from "lucide-react";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import type { MissingDaysResult } from "@/lib/practice-log-manual";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 
 /** 最初に見せる日数。 */
 const INITIAL = 5;
@@ -38,6 +39,7 @@ export function MissingDaysCard({
   busyDate?: string | null;
 }) {
   const m = useMessages();
+  const locale = useLocale();
   const [showAll, setShowAll] = useState(false);
   const days = missing.days;
   if (days.length === 0) return null;
@@ -57,7 +59,9 @@ export function MissingDaysCard({
           <li key={d.date} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="font-mono text-[12px] text-foreground/85 tabular-nums">{d.date}</span>
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-              {d.label}
+              {/* 2026-12-14: 日付の行 (`raw_date`) の曜日を表示言語に合わせる。
+                  公開デモの英語表示で、ここだけ「(木)」のまま出ていた。 */}
+              {localizeDateLabel(d.label, locale)}
             </span>
             {onRecord && (
               <button

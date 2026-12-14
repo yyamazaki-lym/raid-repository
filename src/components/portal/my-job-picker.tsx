@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
-import { Swords, X } from "lucide-react";
+import { useId, useMemo, useRef, useState, useTransition } from "react";
+import { Plus, Swords, X } from "lucide-react";
 import { JOBS, jobLabel, rolesOfJobs } from "@/lib/jobs";
 import { setMyJobsAction } from "@/lib/server/my-profile-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
@@ -31,6 +31,19 @@ import { cn } from "@/lib/utils";
  *
  * ⚠ この部品が編集するのは **1 つの範囲だけ** (既定、または 1 コンテンツ)。
  * 範囲の切り替えと一覧は `MyJobScopes` (/me 用) と軽減表タブ側が持つ。
+ *
+ * ## キーボードでは「選ぶ」と「追加」を分ける (2026-12-14、監査 RI-11)
+ *
+ * 閉じたままの `<select>` は、矢印キーや頭文字を打つだけで値が変わり
+ * `change` が出る (Windows の Chrome など)。以前は `change` = 追加 = 保存
+ * だったので、**選択肢を動かしただけで、通りすがりのジョブが保存された**。
+ *
+ * - **マウス・タッチで選んだとき**: 今までどおり、選んだ瞬間に追加する
+ *   (一覧を開いて 1 つ選ぶ操作なので、選ぶ = 決める)
+ * - **キーボードで値が変わったとき**: 追加せず、選んだ値を select に残す。
+ *   Enter か、隣に出る「追加」ボタンで追加する。Esc で選び直しに戻す
+ *
+ * どちらで変わったかは、直前の入力 (keydown / pointerdown) で見分ける。
  */
 export function MyJobPicker({
   jobs,
@@ -52,6 +65,7 @@ export function MyJobPicker({
   const sr = useServerText();
   const m = useMessages();
   const locale = useLocale();
+  const hintId = useId();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -78,7 +92,16 @@ export function MyJobPicker({
     });
   };
 
+  // キーボードで選んだだけで、まだ追加していないジョブ (RI-11)。
+  const [choice, setChoice] = useState("");
+  // 直前の入力がキーボードだったか。`change` がどちらで起きたかを見分ける。
+  const viaKeyboard = useRef(false);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  // 既に入っているジョブは選択肢に無いので、choice が残っていても出さない。
+  const pendingChoice = choice && !current.includes(choice) ? choice : "";
+
   const add = (key: string) => {
+    setChoice("");
     if (!key || current.includes(key)) return;
     save([...current, key]);
   };
@@ -122,13 +145,45 @@ export function MyJobPicker({
           </ul>
         )}
 
-        {/* 追加専用の select。value を空に戻すので「選ぶ = 追加」になる。 */}
+        {/* 追加専用の select。マウス・タッチでは「選ぶ = 追加」(value は空に
+            戻る)。キーボードでは選んだ値を残し、Enter か隣のボタンで追加する
+            (RI-11。理由は上の docstring)。
+            保存中も `disabled` にはしない — 無効にするとフォーカスが外れ、
+            キーボードで続けて追加できない。保存中の操作は handler で無視する
+            (値は React が元に戻す)。 */}
         <select
-          value=""
-          disabled={pending}
-          onChange={(e) => add(e.target.value)}
+          ref={selectRef}
+          value={pendingChoice}
+          aria-disabled={pending || undefined}
+          onPointerDown={() => {
+            viaKeyboard.current = false;
+          }}
+          onKeyDown={(e) => {
+            viaKeyboard.current = true;
+            if (pending || !pendingChoice) return;
+            if (e.key === "Enter") {
+              // 選んだ値があるときの Enter は「追加」。一覧を開かせない。
+              e.preventDefault();
+              add(pendingChoice);
+            } else if (e.key === "Escape") {
+              // 親のダイアログを閉じる前に、まず選びかけを取り消す。
+              e.preventDefault();
+              e.stopPropagation();
+              setChoice("");
+            }
+          }}
+          onChange={(e) => {
+            if (pending) return;
+            const key = e.target.value;
+            if (viaKeyboard.current) setChoice(key);
+            else add(key);
+          }}
           aria-label={m.myJob.add}
-          className="h-8 rounded-md border border-border/60 bg-background/60 px-2 text-[12px] text-foreground"
+          aria-describedby={pendingChoice ? hintId : undefined}
+          className={cn(
+            "h-8 rounded-md border border-border/60 bg-background/60 px-2 text-[12px] text-foreground",
+            pending && "opacity-70",
+          )}
         >
           <option value="">{m.myJob.add}</option>
           {(["tank", "healer", "dps"] as const).map((r) => (
@@ -143,6 +198,27 @@ export function MyJobPicker({
             </optgroup>
           ))}
         </select>
+        {pendingChoice && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                add(pendingChoice);
+                // このボタンは追加すると消える。フォーカスを select に戻す
+                // (消えた要素に残すと、続けて選べない)。
+                selectRef.current?.focus();
+              }}
+              disabled={pending}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--neon-cyan)]/50 bg-[var(--neon-cyan)]/10 px-2 text-[12px] text-foreground transition-colors hover:bg-[var(--neon-cyan)]/20 disabled:opacity-50"
+            >
+              <Plus className="h-3 w-3 shrink-0" aria-hidden />
+              {m.myJob.addChosen(jobLabel(pendingChoice, locale) ?? pendingChoice)}
+            </button>
+            <span id={hintId} className="sr-only">
+              {m.myJob.addChosenHint}
+            </span>
+          </>
+        )}
 
         {roles.length > 0 && (
           <span className="font-mono text-[11px] tracking-[0.08em] text-muted-foreground">
