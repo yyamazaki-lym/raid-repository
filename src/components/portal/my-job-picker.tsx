@@ -105,7 +105,23 @@ export function MyJobPicker({
     if (!key || current.includes(key)) return;
     save([...current, key]);
   };
-  const remove = (key: string) => save(current.filter((j) => j !== key));
+  // チップの × のボタン (ジョブの key → 要素)。外した後のフォーカスの行き先に使う。
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
+  const remove = (key: string) => {
+    if (pending) return;
+    const rest = current.filter((j) => j !== key);
+    // 押した × は、外すとチップごと消える。そのままだとフォーカスがページの
+    // 先頭へ落ちて、続けて外す・足す操作を Tab でやり直すことになる。
+    // 同じ位置に来るチップ (無ければ 1 つ前) の × へ移し、チップが 1 つも
+    // 残らないときは追加の select へ移す (2026-12-14)。
+    const i = current.indexOf(key);
+    const neighbor = rest[i] ?? rest[i - 1];
+    const target = neighbor
+      ? removeButtons.current.get(neighbor)
+      : selectRef.current;
+    target?.focus();
+    save(rest);
+  };
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -130,10 +146,17 @@ export function MyJobPicker({
                   )}
                 >
                   {jobLabel(key, locale) ?? key}
+                  {/* 保存中も `disabled` にはしない (下の select と同じ理由) —
+                      無効にすると、外した後に移したフォーカスがすぐ外れる。
+                      保存中の操作は `remove` の先頭で無視する。 */}
                   <button
                     type="button"
+                    ref={(el) => {
+                      if (el) removeButtons.current.set(key, el);
+                      else removeButtons.current.delete(key);
+                    }}
                     onClick={() => remove(key)}
-                    disabled={pending}
+                    aria-disabled={pending || undefined}
                     aria-label={m.myJob.remove(jobLabel(key, locale) ?? key)}
                     className="rounded-full p-0.5 text-muted-foreground transition-colors hover:text-rose-300"
                   >

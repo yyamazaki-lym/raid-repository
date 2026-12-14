@@ -1,0 +1,357 @@
+/**
+ * 取り込みの確認 (`compareImportRowsAction`、2026-12-14 監査 RG-9) を、偽の DB に
+ * つないで実際に動かす検証。
+ * 実行: `node scripts/check-data-import-compare.mjs`
+ *
+ * `scripts/check-data-import.mjs` は、比べ方の純関数 (`classifyImportRows`) と、
+ * ページ送りの **書き方** (正規表現) を固定している。ここでは Server Action の
+ * 実物を動かして、**数えた結果** を固定する。デモのデータには 1 回の照会が
+ * 1000 行を超える形も数万行の明細も無く、画面からは確かめられなかった。
+ *
+ *   1. 主キーが複数の列の表: 先頭の列で絞ると 1000 行を超える照会を、ページを
+ *      送って読み切る (ちょうど 1000 行・1001 行の境目も)
+ *   2. ページの上限 (50 ページ) を超えたら、件数を返さず失敗で返す
+ *   3. 途中の読み取りが失敗したら、途中までの件数を返さず失敗で返す
+ *   4. 数万行の明細 (主キーが 1 列) を、取り込みと同じ塊で比べた件数と照会の数
+ *   5. admin でない・行が多すぎる呼び出しは DB に触らない / 秘密になり得る設定
+ *      キーは照会にも件数にも入らない
+ *   6. 対照: ページ送りを止めた写しでは、1・2 ページ目より後の行を「追加」に
+ *      数え違える (この検査が、ページ送りが壊れたら赤くなることの確かめ)
+ *
+ * 偽の DB は PostgREST と同じく、`in()` で絞り、`order()` の列で並べ、`range()`
+ * の範囲を **1 回 1000 行まで** 返す。
+ *
+ * .ts は typescript の transpileModule で一時ディレクトリへ JS にして import する
+ * (依存追加なし)。`./auth` と `@/lib/supabase/server` だけを偽物に差し替える。
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
+
+let failures = 0;
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) {
+    console.log(`  ok   ${name}`);
+  } else {
+    failures += 1;
+    console.log(`  FAIL ${name}\n       expected: ${e}\n       actual:   ${a}`);
+  }
+}
+const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+
+/** PostgREST の既定の 1 回の行数 (Supabase の Max rows の既定)。 */
+const DB_MAX_ROWS = 1000;
+
+const ACTIONS = "src/lib/server/data-import-actions.ts";
+/** Action が import してよいもの。増えたら、ここで差し替えるか実物を足す。 */
+const EXPECTED_IMPORTS = [
+  "./auth",
+  "./db-error",
+  "@/lib/supabase/server",
+  "@/lib/data-export",
+  "@/lib/url-safe",
+  "@/lib/data-import",
+];
+
+function transpile(source, fileName) {
+  return ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: false },
+    fileName,
+  }).outputText;
+}
+function emit(outDir, rel, js) {
+  const fp = join(outDir, rel);
+  mkdirSync(dirname(fp), { recursive: true });
+  writeFileSync(fp, js);
+  return fp;
+}
+/** `@/lib/x` → `../x.js`、`./x` → `./x.js` (server/ の下から見た相対)。 */
+const rewriteActionImports = (js) =>
+  js
+    .replace(/(from\s+["'])@\/lib\/([^"']+)(["'])/g, "$1../$2.js$3")
+    .replace(/(from\s+["'])(\.\/[^"']+?)(?<!\.js)(["'])/g, "$1$2.js$3");
+const rewriteLibImports = (js) => js.replace(/(from\s+["'])(\.\/[^"']+?)(?<!\.js)(["'])/g, "$1$2.js$3");
+
+/** 偽の DB。`state.tables[表]` の行を PostgREST と同じ形で返し、照会を記録する。 */
+function makeDb(tables) {
+  const state = { tables, requests: [], rowsRead: 0, failAt: 0, cache: new Map() };
+  const client = () => ({
+    from(table) {
+      const q = { column: null, values: [], orders: [] };
+      const api = {
+        select: () => api,
+        in(column, values) {
+          q.column = column;
+          q.values = [...values];
+          return api;
+        },
+        order(column, opts) {
+          q.orders.push(opts?.ascending === false ? `${column} desc` : column);
+          return api;
+        },
+        async range(from, to) {
+          state.requests.push({ table, column: q.column, values: q.values, orders: [...q.orders], from, to });
+          if (state.failAt && state.requests.length === state.failAt) {
+            return { data: null, error: { message: "boom (偽の DB の失敗)" } };
+          }
+          const cacheKey = JSON.stringify([table, q.column, q.values, q.orders]);
+          let sorted = state.cache.get(cacheKey);
+          if (!sorted) {
+            const wanted = new Set(q.values);
+            sorted = (state.tables[table] ?? []).filter((r) => wanted.has(r[q.column]));
+            sorted.sort((a, b) => {
+              for (const c of q.orders) {
+                if (a[c] < b[c]) return -1;
+                if (a[c] > b[c]) return 1;
+              }
+              return 0;
+            });
+            state.cache.set(cacheKey, sorted);
+          }
+          const data = sorted.slice(from, Math.min(to + 1, from + DB_MAX_ROWS));
+          state.rowsRead += data.length;
+          return { data, error: null };
+        },
+      };
+      return api;
+    },
+  });
+  return { state, client };
+}
+
+const pad = (n, w = 4) => String(n).padStart(w, "0");
+const range = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i);
+
+const outDir = mkdtempSync(join(tmpdir(), "data-import-compare-check-"));
+try {
+  // --- 組み立て ---
+  for (const name of ["data-import", "data-export", "text-limits", "url-safe"]) {
+    emit(outDir, `lib/${name}.js`, rewriteLibImports(transpile(read(`src/lib/${name}.ts`), `${name}.ts`)));
+  }
+  emit(outDir, "lib/server/db-error.js", transpile(read("src/lib/server/db-error.ts"), "db-error.ts"));
+  emit(outDir, "lib/server/auth.js", "export async function assertAdminResult() { return { ok: globalThis.__importCompareCheck.admin === true }; }\n");
+  emit(outDir, "lib/supabase/server.js", "export function createSupabaseServiceRoleClient() { return globalThis.__importCompareCheck.client(); }\n");
+
+  const actionsSource = read(ACTIONS);
+  console.log("0. 組み立て (Action の実物を、偽の admin の確かめと偽の DB につなぐ)");
+  check(
+    "Action の import は、差し替えるものと実物を用意したものだけ",
+    [...actionsSource.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]),
+    EXPECTED_IMPORTS,
+  );
+  const real = emit(outDir, "lib/server/data-import-actions.js", rewriteActionImports(transpile(actionsSource, "data-import-actions.ts")));
+  // 対照: ページを送らない写し (1 ページ目だけ読んで抜ける)。
+  const PAGING_LINE = "if (got.length < DIFF_PAGE) break;";
+  check("対照を作る行が、Action に 1 か所だけある", actionsSource.split(PAGING_LINE).length - 1, 1);
+  const broken = emit(
+    outDir,
+    "lib/server/data-import-actions.nopaging.js",
+    rewriteActionImports(transpile(actionsSource.replace(PAGING_LINE, "break;"), "data-import-actions.ts")),
+  );
+
+  const { compareImportRowsAction } = await import(pathToFileURL(real).href);
+  const { compareImportRowsAction: compareWithoutPaging } = await import(pathToFileURL(broken).href);
+  const { chunkRowsBySize, importKeyColumns, IMPORT_BATCH_MAX_ROWS } = await import(pathToFileURL(join(outDir, "lib/data-import.js")).href);
+
+  /** 偽の DB を付け替えて 1 回呼ぶ。返り値と、その呼び出しの照会の記録を返す。 */
+  async function run(db, input, { admin = true, action = compareImportRowsAction } = {}) {
+    const before = db.state.requests.length;
+    globalThis.__importCompareCheck = { admin, client: db.client };
+    const result = await action(input);
+    return { result, requests: db.state.requests.slice(before) };
+  }
+
+  // --- 1. 主キーが複数の列の表 ---
+  console.log("\n1. 主キーが複数の列の表: 1000 行を超える照会を読み切る");
+  const READ_AT = "2026-12-01T00:00:00+00:00";
+  const readRow = (link, n) => ({ link_id: link, discord_user_id: `u${pad(n)}`, read_at: READ_AT });
+  const reads = makeDb({
+    category_link_reads: [
+      ...range(2500).map((n) => readRow("L1", n)),
+      ...range(1000).map((n) => readRow("L2", n)),
+      ...range(1001).map((n) => readRow("L3", n)),
+    ],
+  });
+  check("この表の主キーは 2 列 (この検査が効く前提)", importKeyColumns("content", "category_link_reads"), ["link_id", "discord_user_id"]);
+
+  // L1: DB に 2,500 行。ファイルは 1・2・3 ページ目に 100 行ずつ + DB に無い 10 行。
+  const fileL1 = [
+    ...[...range(100), ...range(100, 1200), ...range(100, 2400)].map((n, i) =>
+      i % 15 === 0 ? { ...readRow("L1", n), read_at: "2026-12-14T09:00:00+00:00" } : readRow("L1", n),
+    ),
+    ...range(10, 9000).map((n) => readRow("L1", n)),
+  ];
+  {
+    const { result, requests } = await run(reads, { part: "content", table: "category_link_reads", rows: fileL1 });
+    check("2,500 行の照会: 追加 10・中身が変わる 20・今と同じ 280", result, { ok: true, added: 10, changed: 20, same: 280 });
+    check("  3 ページ読む (1000・1000・500)", requests.map((r) => [r.from, r.to]), [[0, 999], [1000, 1999], [2000, 2999]]);
+    check("  先頭の列だけで絞る", [...new Set(requests.map((r) => `${r.column}=${r.values.join(",")}`))], ["link_id=L1"]);
+    check("  主キーの全部の列で並べる (ページの境目がずれない)", [...new Set(requests.map((r) => r.orders.join(",")))], ["link_id,discord_user_id"]);
+  }
+  {
+    const all = range(1000).map((n) => readRow("L2", n));
+    const { result, requests } = await run(reads, { part: "content", table: "category_link_reads", rows: all });
+    check("ちょうど 1,000 行: 全部「今と同じ」", result, { ok: true, added: 0, changed: 0, same: 1000 });
+    check("  次のページを読んで 0 行で抜ける (2 回)", requests.length, 2);
+  }
+  {
+    const { result, requests } = await run(reads, { part: "content", table: "category_link_reads", rows: [readRow("L3", 1000)] });
+    check("1,001 行: 1,001 行目だけのファイルは「今と同じ 1」", result, { ok: true, added: 0, changed: 0, same: 1 });
+    check("  2 ページ読む", requests.length, 2);
+  }
+  {
+    // 先頭の列の値が 3 つ混ざった塊 (1 回の in() に 3 つ)。DB の該当は 4,501 行。
+    const mixed = [...fileL1, readRow("L2", 999), readRow("L3", 1000), { ...readRow("L3", 500), read_at: null }];
+    const { result, requests } = await run(reads, { part: "content", table: "category_link_reads", rows: mixed });
+    check("3 つの値が混ざった塊 (該当 4,501 行): 追加 10・変わる 21・同じ 282", result, { ok: true, added: 10, changed: 21, same: 282 });
+    check("  5 ページ読む", requests.length, 5);
+  }
+  {
+    // 主キーが 3 列の表。先頭の列 (コンテンツ) で絞ると 1,200 行。
+    const stepRow = (u, step) => ({ category_id: "C1", discord_user_id: `u${pad(u)}`, step, done_at: READ_AT });
+    const steps = makeDb({ category_onboarding_steps: range(400).flatMap((u) => ["a", "b", "c"].map((s) => stepRow(u, s))) });
+    const { result, requests } = await run(steps, {
+      part: "content",
+      table: "category_onboarding_steps",
+      rows: [stepRow(399, "a"), stepRow(399, "b"), { ...stepRow(399, "c"), done_at: null }, stepRow(400, "a")],
+    });
+    check("主キーが 3 列の表 (該当 1,200 行): 追加 1・変わる 1・同じ 2", result, { ok: true, added: 1, changed: 1, same: 2 });
+    check("  3 列とも並べる", [...new Set(requests.map((r) => r.orders.join(",")))], ["category_id,discord_user_id,step"]);
+  }
+
+  // --- 2. ページの上限 ---
+  console.log("\n2. ページの上限 (50 ページ = 50,000 行) を超えたら、件数を返さず失敗で返す");
+  {
+    const actual = (code, n) => ({ report_code: code, discord_user_id: `u${pad(n, 6)}`, present: true });
+    const big = makeDb({
+      fflogs_attendance_actuals: [...range(49_999).map((n) => actual("R1", n)), ...range(50_001).map((n) => actual("R2", n))],
+    });
+    const under = await run(big, { part: "logs", table: "fflogs_attendance_actuals", rows: [actual("R1", 49_998)] });
+    check("49,999 行: 最後の 1 行まで読める", under.result, { ok: true, added: 0, changed: 0, same: 1 });
+    check("  50 ページ読む", under.requests.length, 50);
+    const over = await run(big, { part: "logs", table: "fflogs_attendance_actuals", rows: [actual("R2", 0)] });
+    check("50,001 行: 失敗で返す (1 ページ目にある行でも「同じ」と言わない)", over.result, { ok: false, reason: "取り込みの確認で読む行が多すぎます" });
+    check("  50 ページで止まる", over.requests.length, 50);
+  }
+
+  // --- 3. 途中の失敗 ---
+  console.log("\n3. 途中の読み取りが失敗したら、途中までの件数を返さない");
+  {
+    const failing = makeDb({ category_link_reads: range(2500).map((n) => readRow("L1", n)) });
+    failing.state.failAt = 2;
+    const warn = console.warn;
+    console.warn = () => {};
+    let r;
+    try {
+      r = await run(failing, { part: "content", table: "category_link_reads", rows: fileL1 });
+    } finally {
+      console.warn = warn;
+    }
+    check("2 ページ目で失敗: 失敗で返す", r.result, { ok: false, reason: "取り込みの確認に失敗しました" });
+    check("  そこで止まる (3 ページ目を読まない)", r.requests.length, 2);
+  }
+
+  // --- 4. 数万行の明細 ---
+  console.log("\n4. 数万行の明細 (主キーが 1 列) を、取り込みと同じ塊で比べる");
+  {
+    const fight = (n) => ({
+      id: `00000000-0000-4000-8000-${pad(n, 12)}`,
+      report_code: `rep${pad(Math.floor(n / 40), 5)}`,
+      fight_id: (n % 40) + 1,
+      category_id: "11111111-1111-4111-8111-111111111111",
+      encounter_name: "検証用のボス",
+      kill: n % 37 === 0,
+      boss_percentage: (n * 7) % 100,
+      duration_ms: 300_000 + n,
+      start_time: "2026-11-01T12:00:00+00:00",
+      composition: { tank: 2, healer: 2, dps: 4 },
+      updated_at: "2026-11-01T13:00:00+00:00",
+    });
+    const TOTAL = 40_000;
+    const fights = makeDb({ fflogs_fights: range(TOTAL).map(fight) });
+    // ファイル: DB の 40,000 行のうち 300 行は中身が違い、DB に無い 40 行を足す。
+    // jsonb の列はキーの並びを変え、updated_at は全部違う値にする (どちらも「同じ」のまま)。
+    const file = [
+      ...range(TOTAL).map((n) => {
+        const r = { ...fight(n), composition: { dps: 4, healer: 2, tank: 2 }, updated_at: "2026-12-14T00:00:00+00:00" };
+        return n % 133 === 7 && n < 133 * 300 ? { ...r, boss_percentage: 100 } : r;
+      }),
+      ...range(40, TOTAL).map(fight),
+    ];
+    const batches = chunkRowsBySize(file);
+    const t0 = performance.now();
+    const sum = { added: 0, changed: 0, same: 0 };
+    let ok = true;
+    for (const rows of batches) {
+      const { result } = await run(fights, { part: "fights", table: "fflogs_fights", rows });
+      if (!result.ok) {
+        ok = false;
+        break;
+      }
+      sum.added += result.added;
+      sum.changed += result.changed;
+      sum.same += result.same;
+    }
+    const ms = Math.round(performance.now() - t0);
+    check("40,040 行: 全部の塊が通る", ok, true);
+    check("  追加 40・中身が変わる 300・今と同じ 39,700", sum, { added: 40, changed: 300, same: 39_700 });
+    check("  塊は行の数の上限を超えない", batches.every((b) => b.length <= IMPORT_BATCH_MAX_ROWS), true);
+    check("  照会は 100 行ごとに 1 回 (ページは送らない)", fights.state.requests.length, batches.reduce((n, b) => n + Math.ceil(b.length / 100), 0));
+    check("  DB から読んだ行は、該当の 40,000 行ちょうど", fights.state.rowsRead, TOTAL);
+    console.log(`       (参考) 塊 ${batches.length} 個・照会 ${fights.state.requests.length} 回・偽の DB で ${ms} ms`);
+  }
+
+  // --- 5. DB に触らない呼び出し・秘密になり得る設定キー ---
+  console.log("\n5. 断る呼び出しは DB に触らない / 秘密になり得る設定キーは照会にも件数にも入らない");
+  {
+    const guarded = makeDb({ category_link_reads: [readRow("L1", 0)] });
+    const notAdmin = await run(guarded, { part: "content", table: "category_link_reads", rows: [readRow("L1", 0)] }, { admin: false });
+    check("admin でない: 断る", notAdmin.result, { ok: false, reason: "ADMIN ロールが必要です" });
+    const tooMany = await run(guarded, { part: "content", table: "category_link_reads", rows: range(IMPORT_BATCH_MAX_ROWS + 1).map((n) => readRow("L1", n)) });
+    check("行が上限を 1 つ超える: 断る", tooMany.result, { ok: false, reason: "取り込みの指定が不正です" });
+    const wrongTable = await run(guarded, { part: "content", table: "secrets", rows: [{ key: "k" }] });
+    check("その種類に無い表: 断る", wrongTable.result, { ok: false, reason: "取り込めない表です" });
+    check("  3 つとも、DB を 1 回も読まない", guarded.state.requests.length, 0);
+
+    const settings = makeDb({
+      app_settings: [
+        { key: "schedule_source_mode", value: "native" },
+        { key: "fflogs_oauth_token", value: "今の値" },
+        { key: "cron_status:fflogs-sync", value: "今の値" },
+      ],
+    });
+    const { result, requests } = await run(settings, {
+      part: "settings",
+      table: "app_settings",
+      rows: [
+        { key: "schedule_source_mode", value: "sheet" },
+        { key: "fflogs_oauth_token", value: "今の値" },
+        { key: "cron_status:fflogs-sync", value: "別の値" },
+      ],
+    });
+    check("設定: 数えるのは人が決めた設定の 1 行だけ", result, { ok: true, added: 0, changed: 1, same: 0 });
+    check("  照会に、秘密になり得るキーと仕組みの印を載せない", requests.map((r) => r.values), [["schedule_source_mode"]]);
+  }
+
+  // --- 6. 対照 ---
+  console.log("\n6. 対照: ページ送りを止めた写しでは数え違える (この検査が赤くなることの確かめ)");
+  {
+    const a = await run(reads, { part: "content", table: "category_link_reads", rows: fileL1 }, { action: compareWithoutPaging });
+    check("2,500 行の照会: 2・3 ページ目の 200 行を「追加」に数える (追加 210)", a.result, { ok: true, added: 210, changed: 7, same: 93 });
+    const b = await run(reads, { part: "content", table: "category_link_reads", rows: [readRow("L3", 1000)] }, { action: compareWithoutPaging });
+    check("1,001 行目だけのファイル: 「追加 1」と数える", b.result, { ok: true, added: 1, changed: 0, same: 0 });
+  }
+} finally {
+  delete globalThis.__importCompareCheck;
+  rmSync(outDir, { recursive: true, force: true });
+}
+
+if (failures > 0) {
+  console.log(`\n${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("\nall checks passed");
