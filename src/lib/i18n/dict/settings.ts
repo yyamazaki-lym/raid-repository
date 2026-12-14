@@ -929,8 +929,39 @@ export const ja = {
       "設定で止まっています (FFLogs Sync の「日次自動連動 (cron)」が OFF)。FFLogs の紐づけ・pull の取り込み・解析・通知・週のまとめが動きません。",
     badgeOk: "正常",
     badgeEmpty: "記録なし",
+    // 2026-12-14 (監査 RJ-5): 認証で弾いた呼び出し。
+    authRefused: (at: string, kind: string): string =>
+      kind === "not-configured"
+        ? `${at} の呼び出しを受け付けませんでした。サーバーに CRON_SECRET が設定されていません。`
+        : `${at} に、合言葉 (CRON_SECRET) の合わない呼び出しを断りました。呼び出し側 (Vercel の環境変数 / Supabase の vault) の値がサーバーと同じか確かめてください。外部からの試行でも出ます。次に通った実行で消えます。`,
     loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
     reload: "読み直す",
+  },
+  /** 2026-12-14: 画面のエラーの記録 (エラー画面が出たときにブラウザが送ったもの)。 */
+  clientErrors: {
+    title: "画面のエラー",
+    description:
+      "エラー画面が出たときに、そのページ・エラーの内容・直前に開いたページの順を残します。新しい順に最大 30 件で、30 日たつと消えます。誰の画面で起きたかは記録しません。",
+    badgeCount: (n: number): string => `${n} 件`,
+    badgeEmpty: "記録なし",
+    empty: "記録はありません。",
+    trail: (steps: string): string => `直前の移動: ${steps}`,
+    build: (client: string, server: string): string =>
+      `画面の版 ${client} / サーバーの版 ${server}`,
+    skewed:
+      "画面とサーバーの版が違います (更新の前から開いたままの画面で起きた可能性があります)。",
+    stack: "スタックを見る",
+    loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
+    reload: "読み直す",
+    copy: "全部コピー",
+    clear: "記録を消す",
+    toastCopied: "コピーしました",
+    toastCopyFailed: "コピーできませんでした",
+    toastCleared: "記録を消しました",
+    clearConfirmTitle: "画面のエラーの記録を消しますか？",
+    clearConfirmDescription: (n: number): string =>
+      `${n} 件の記録を消します。元には戻せません。`,
+    clearConfirmButton: "消す",
   },
   // ---- maintenance-menu.tsx ----
   // ---- confirm-dialog.tsx (既定ラベル) ----
@@ -1797,7 +1828,35 @@ export const en: SettingsMessages = {
       "Turned off in settings (“Daily auto-sync (cron)” under FFLogs Sync is OFF). FFLogs linking, pull import, analysis, notifications and the weekly summary do not run.",
     badgeOk: "OK",
     badgeEmpty: "No records",
+    authRefused: (at, kind) =>
+      kind === "not-configured"
+        ? `A call at ${at} was not accepted. CRON_SECRET is not set on the server.`
+        : `A call at ${at} was refused because its secret (CRON_SECRET) did not match. Check that the caller (Vercel environment variable / Supabase vault) holds the same value as the server. An outside attempt also shows up here. This line goes away after the next accepted run.`,
     loadFailed: "Could not load. Press Reload to try again.",
     reload: "Reload",
+  },
+  clientErrors: {
+    title: "Screen errors",
+    description:
+      "When the error screen appears, the page, the error and the pages opened just before it are kept here. Newest first, up to 30 entries, removed after 30 days. Who saw the error is not recorded.",
+    badgeCount: (n) => `${n} ${plural(n, "entry", "entries")}`,
+    badgeEmpty: "No records",
+    empty: "Nothing recorded.",
+    trail: (steps) => `Navigation before it: ${steps}`,
+    build: (client, server) => `Page build ${client} / server build ${server}`,
+    skewed:
+      "The page and the server were on different builds (the page may have been left open since before an update).",
+    stack: "Show stack",
+    loadFailed: "Could not load. Press Reload to try again.",
+    reload: "Reload",
+    copy: "Copy all",
+    clear: "Clear records",
+    toastCopied: "Copied",
+    toastCopyFailed: "Could not copy",
+    toastCleared: "Records cleared",
+    clearConfirmTitle: "Clear the screen error records?",
+    clearConfirmDescription: (n) =>
+      `This removes ${n} ${plural(n, "record")}. It cannot be undone.`,
+    clearConfirmButton: "Clear",
   },
 };

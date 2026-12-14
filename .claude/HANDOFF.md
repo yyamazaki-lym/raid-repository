@@ -1,6 +1,6 @@
 # Raid Repository — 引き継ぎノート
 
-> 2.19 (2026-12-09) 時点。完了済 TODO の見出しは `src/lib/changelog.ts` (最新) / `src/lib/changelog-archive.ts` (過去)、本文は `docs/release-notes/`、古い完了記録と過去版番号は `.claude/done.md`。
+> 2.19 (2026-12-14) 時点。完了済 TODO の見出しは `src/lib/changelog.ts` (最新) / `src/lib/changelog-archive.ts` (過去)、本文は `docs/release-notes/`、古い完了記録と過去版番号は `.claude/done.md`。
 >
 > **残タスクの正本は `docs/backlog.md`。** このファイルは番号体系の索引とコード外の判断待ちを持つ (下記「TODO 番号の体系」)。
 >
@@ -14,7 +14,7 @@
 - **Path**: `D:\workd\raid-repository`
 - **Stack**: Next.js 16.4 (Turbopack) / React 19.2 / Supabase / Tailwind v4 / @base-ui/react / Upstash Redis (レート制限・キャッシュ)
 - **Deploy**: Vercel auto-deploy from `main`
-- **Version**: `2.19 (2026-12-09)`。`package.json#version` は `1.9.38` のまま (履歴マーカー)、UI は `RELEASES[0].version + .date` を表示 (値は `src/lib/changelog-meta.ts`)
+- **Version**: `2.19 (2026-12-14)`。`package.json#version` は `1.9.38` のまま (履歴マーカー)、UI は `RELEASES[0].version + .date` を表示 (値は `src/lib/changelog-meta.ts`)
 - **Next.js 16 注意**: 破壊的変更含む。`node_modules/next/dist/docs/` を参照すること (詳細は `AGENTS.md`)
 
 ## 🔄 保留オペレーション
@@ -118,15 +118,16 @@
 
 | 対象 | 何を見るか | 外れていたら疑う場所 |
 |---|---|---|
-| 動画のカードの押し分け (#549) | スマホで、サムネイルを押すと再生・右上の「YouTube で開く」を押すと YouTube が開くか (dev の PC の幅では、マウス・Tab・Enter を実測。スマホの指では未実測)。**配った直後の公開デモで、TOP → コンテンツ一覧 → ヘビー級の動画のページと続けて開いたとき、エラー画面 (React #185 = 更新の繰り返しが上限超え) が 1 回出た。** 同じ順を 4 回・全コンテンツの動画のページを 1 回ずつ開き直しても再現せず、原因は分かっていない (配信の切り替わりの直後だったことと、#549 の変更のどちらが関係するかも不明)。**2026-12-10 の追加の調査 (#551)**: 初めて開く状態 (cookie・保存領域・キャッシュなし) で同じ順を 4 回、動画のページの本体だけ 6 秒遅れて届く形を手元の開発版で 2 回・本番ビルドで 4 回試しても出なかった。動画の一覧 (`VideosList`)・購読 (`useRealtimeTable`)・並べ替え (`useSortableReorder`)・上のタブ (`SubTabs` / `ActionSlot`) の更新の経路と、`useSyncExternalStore` の 8 か所の値が安定しているかは読んで確かめ、繰り返しになる箇所は見つからなかった。残る候補は、配信の切り替わりの瞬間の取り合わせと、読んでいない外の部品 (タブの下線の motion・遅れて読むダイアログとメニュー) の描画直後の更新。エラーの記録はブラウザのコンソールにしか出ないので、次に出たときに場所まで分かるかは「画面のエラーをサーバーに記録するか」(判断待ち) による。動画のページでエラー画面を見たら、そのときの操作の順を控える | `videos-list.tsx` の `YouTubePreview`・`(portal)/error.tsx` |
+| 動画のカードの押し分け (#549) | スマホで、サムネイルを押すと再生・右上の「YouTube で開く」を押すと YouTube が開くか (dev の PC の幅では、マウス・Tab・Enter を実測。スマホの指では未実測)。**配った直後の公開デモで、TOP → コンテンツ一覧 → ヘビー級の動画のページと続けて開いたとき、エラー画面 (React #185 = 更新の繰り返しが上限超え) が 1 回出た。** 同じ順を 4 回・全コンテンツの動画のページを 1 回ずつ開き直しても再現せず、原因は分かっていない (配信の切り替わりの直後だったことと、#549 の変更のどちらが関係するかも不明)。**2026-12-10 の追加の調査 (#551)**: 初めて開く状態 (cookie・保存領域・キャッシュなし) で同じ順を 4 回、動画のページの本体だけ 6 秒遅れて届く形を手元の開発版で 2 回・本番ビルドで 4 回試しても出なかった。動画の一覧 (`VideosList`)・購読 (`useRealtimeTable`)・並べ替え (`useSortableReorder`)・上のタブ (`SubTabs` / `ActionSlot`) の更新の経路と、`useSyncExternalStore` の 8 か所の値が安定しているかは読んで確かめ、繰り返しになる箇所は見つからなかった。残る候補は、配信の切り替わりの瞬間の取り合わせと、読んでいない外の部品 (タブの下線の motion・遅れて読むダイアログとメニュー) の描画直後の更新。**2026-12-14 (#554) から、エラー画面の内容 (ページ・エラーの文・スタック・直前に開いたページの順) はサーバーに残る。次に出たら、設定 → 「画面のエラー」(admin) を見る** (「全部コピー」でそのまま貼れる。30 件・30 日で消える)。操作の順のうちページの移動は記録に入るが、押したボタンまでは入らないので、覚えていれば控える | `videos-list.tsx` の `YouTubePreview`・`(portal)/error.tsx`・`client-error-reporter.ts` |
 | 通知の mention のロールの表示 (#548、RG-12) | 設定 → Native Schedule Discord Notify を開き、「mention 対象 Role ID」の下に「現在のロール: @名前」が出るか (本物の Discord のロールの一覧では未実測。dev では一覧を差し替えて、ある・無い・一覧が空の 3 通りを測った)。出ないときは bot の設定か Discord の応答を疑う (空の一覧では何も出さない作り) | `native-discord-notify-section.tsx` の `savedRole`・`fetchAvailableGuildRoles` |
 | 英語表示のサーバーの文 (#547、RI-8) | 英語に切り替えて、軽減表の列名のダイアログの判定の経過・取り込みの結果に日本語が残っていないか (辞書の検査は通っている。実際の画面では未確認) | `server-text-en.ts`・`sr()` を通していない表示 |
-| 英語表示 (#542、RI-3 / RI-4 / RI-12) | 英語に切り替えて、日付の曜日・FFLogs の取り込み失敗の理由・数え方 (1 pull / 2 pulls) が英語か (dev では 15 画面で日本語の曜日 0 件) | `localizeDateLabel`・`i18n/plural.ts` |
-| コメントの小窓がフォーカスを奪わない (#547) | スケジュール表で、メモなどを打っている途中にコメントの小窓のボタンへマウスが載っても、続きが打てるか (dev の検証用のページで実測。実際の表の中では未実測) | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `openedByHover` |
+| 英語表示 (#542、RI-3 / RI-4 / RI-12) | 英語に切り替えて、日付の曜日・FFLogs の取り込み失敗の理由・数え方 (1 pull / 2 pulls) が英語か (dev では 15 画面で日本語の曜日 0 件)。**2026-12-14 に公開デモをゲストで 31 ページ巡回** (TOP・コンテンツ一覧・自分のページ・4 コンテンツ × 7 タブ): 例外・コンソールのエラー・エラー画面は 0、数え方の誤りは 0 (1 day / 25 sessions / 208 pulls / 1 item / 0 items)。**日本語の曜日が 1 か所だけ残っていた** — 練習ログの「記録の無い日」のカードの日付 (`missing-days-card.tsx` が `localizeDateLabel` を通していない)。次の PR で直す。admin だけの画面 (設定・取り込みの結果) はゲストでは見られていない | `localizeDateLabel`・`i18n/plural.ts` |
+| コメントの小窓がフォーカスを奪わない (#547) | スケジュール表で、メモなどを打っている途中にコメントの小窓のボタンへマウスが載っても、続きが打てるか (dev の検証用のページで実測)。**2026-12-14 に公開デモの実際の表で実測**: 入力欄で打っている途中にコメントのボタンへマウスを載せる → 小窓は開くがフォーカスは入力欄のまま → 続きが打てる → マウスを外すと閉じる → まだ打てる。⚠ ゲストの画面には本物の入力欄が無いので、測るための入力欄をページに差し込んだ。ログインした人の本物の入力欄 (メモ・自分のコメント) では未実測 | `comment-popover.tsx`・`native-member-comment-popover.tsx` の `openedByHover` |
 | 通知の閉じるボタン (#542、RI-9) | スマホの幅で、通知の閉じるボタンが押せる位置・大きさで出るか (dev のスマホ幅では通知そのものを撮れなかった)。エラーが 8 秒残るか | `ui/sonner.tsx` |
 | 軽減表の列名を層ごとに (#539、2026-12-09 精査 RE-1) | 本番の軽減表で「層 A の列名のダイアログで名前を打つ → 保存せず閉じる → 層 B で開く」と、A で打った内容が出ないか (デモには軽減表の URL が無く、画面で測れていない) | `mitigation/page.tsx` の `key={activeGid}` |
 | URL 識別子の重複の案内 (#540、RH-5) | コンテンツの追加で既にある URL 識別子を入れると「このURL識別子は既に使用されています」と出るか | `categories-actions.ts` の 23505 の扱い |
 | W-8 死亡の直前 | 実 pull を 1 つ開いて直前の被弾が並ぶか | `parseDeathLeadUp` の入力側 (レスポンスの形) |
+| 画面のエラーの記録 (#554) | admin で 設定 → 「画面のエラー」を開き、読めるか (記録が無ければ「記録なし」)。**dev は Upstash の env が無く、保存先はプロセス内の配列で測った。本物の Upstash への書き込みと読み戻しは未実測**。エラー画面は狙って出せないので、出たあとに記録が付いているかを見る。「読めませんでした」と出たら Upstash の接続を疑う | `client-error-log.ts`・`/api/client-error`・`client-errors-section.tsx` |
 
 ### 2. 保存を伴うもの (admin が書き込む)
 
@@ -154,6 +155,8 @@
 | 対象 | 何を見るか | 外れていたら疑う場所 |
 |---|---|---|
 | 依存の見張りの次の回 (#546、RJ-9) | 次の月曜 9:00 JST の Advisory Watch が走り、Summary に「前回の定期の実行」を引けなかったというメモが出ていないか (出ていたら `actions: read` が効いていない)。2026-12-09 の手元の実行では Node v24.24.0 (12-07 付の security release) が出たので、次の回は赤くなる見込み → runtime logs の `[runtime] node` を見る | `scripts/advisory-watch.mjs` の `nodeNoticeWindow`・`.github/workflows/advisory-watch.yml` |
+| 公開デモの FFLogs 同期の記録 (#554、RJ-8) | 配った後の最初の 04:00 JST の回のあと、公開デモの 設定 → 自動処理 で FFLogs 同期が「何もせず終了」になり、失敗の表示 (配る前は 74 回続けて失敗) が消えているか。本番では今までどおり成功・失敗が出るか | `/api/cron/fflogs-sync` の `PUBLIC_DEMO_MODE` の分岐 |
+| cron の認証で断った呼び出しの表示 (#554、RJ-5) | 合言葉 (CRON_SECRET) を次に入れ替えるとき、呼び出し側を直す前の回のあとに、設定 → 自動処理 のそのジョブへ「合言葉の合わない呼び出しを断りました」の 1 行が出て、直した後の回で消えるか (dev では、DB への書き込みを差し替えて中身を・読み取りに仮の値を差し込んで表示を測った。**実際の DB への書き込みは未実測**。わざと違う合言葉で呼べば確かめられるが、共有の DB に 1 行書くので、していない) | `cron-auth.ts` の `noteRefusedCall`・`recordCronAuthFailure`・`cron-status-section.tsx` |
 | 時刻を変えた予定の通知 (#547) | 作ったあとに時刻を変えた予定の開催通知・催促で、日付の行がいまの時刻か (実際の投稿では未確認) | `rawDateWithTimes` (`attendance-times.ts`) |
 | 催促の時刻 (#540、RG-2) | 時刻を入れていない予定の催促に、既定の時刻が出るか | `attendance-reminder.ts` の時刻の補い |
 | 2000 字を超える通知 (#540、RF-2) | 長い開催通知・週のまとめが、送信の失敗でなく 2000 字に収めて届くか | `postToDiscord` の手前の `clampDiscordContent` |

@@ -8,8 +8,10 @@ import {
   setCronAlertEnabledAction,
 } from "@/lib/server/cron-status-actions";
 import {
+  isCronAuthFailureCurrent,
   isCronDisabledBySetting,
   isCronStale,
+  type CronAuthFailure,
   type CronJob,
   type CronStatus,
 } from "@/lib/cron-status";
@@ -45,7 +47,9 @@ export function CronStatusSection({
   // 読めなかったことだけを画面に出し、理由はトーストで出す (トーストは
   // 表示言語に訳される — 2026-10-01 監査 U-6)。
   const [loadFailed, setLoadFailed] = useState(false);
-  const [jobs, setJobs] = useState<Array<{ job: CronJob; status: CronStatus | null }>>([]);
+  const [jobs, setJobs] = useState<
+    Array<{ job: CronJob; status: CronStatus | null; authFailure: CronAuthFailure | null }>
+  >([]);
   const [alertEnabled, setAlertEnabled] = useState(false);
   const [alertChannelSet, setAlertChannelSet] = useState(true);
   const [nowMs, setNowMs] = useState(0);
@@ -150,13 +154,14 @@ export function CronStatusSection({
       ) : null}
 
       <ul className="flex flex-col gap-1.5">
-        {jobs.map(({ job, status }) => {
+        {jobs.map(({ job, status, authFailure }) => {
           const isStale = isCronStale(job, status, nowMs);
           const isDisabled = isCronDisabledBySetting(job, status);
+          const refused = isCronAuthFailureCurrent(authFailure, status);
           const tone =
             status?.outcome === "error"
               ? "border-rose-400/40 bg-rose-400/5"
-              : isStale || isDisabled
+              : isStale || isDisabled || refused
                 ? "border-amber-400/40 bg-amber-400/5"
                 : "border-border/40 bg-secondary/15";
           return (
@@ -206,6 +211,13 @@ export function CronStatusSection({
                   ) : null}
                 </>
               )}
+              {/* 2026-12-14 (監査 RJ-5): 最後に通った実行より後に、認証で弾いた
+                  呼び出しがある。成否とバッジには数えない (外からも起こせるため)。 */}
+              {authFailure && refused ? (
+                <span className="text-[12px] leading-relaxed text-amber-300 tabular-nums">
+                  {m.cronStatus.authRefused(fmt(authFailure.at), authFailure.kind)}
+                </span>
+              ) : null}
             </li>
           );
         })}

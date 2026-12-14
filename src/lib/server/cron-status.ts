@@ -1,11 +1,16 @@
 import "server-only";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { checkRateLimit } from "@/lib/rate-limit";
 import {
   CRON_ALERT_ENABLED_KEY,
+  CRON_AUTH_FAILURE_RECORD_INTERVAL_MS,
+  cronAuthFailureKey,
   cronStatusKey,
   nextCronStatus,
   parseCronStatus,
   shouldAlertCron,
+  type CronAuthFailure,
+  type CronAuthFailureKind,
   type CronJob,
   type CronOutcome,
 } from "@/lib/cron-status";
@@ -85,5 +90,45 @@ export async function recordCronRun(
     }
   } catch (err) {
     console.warn("[cron-status] record failed", job, String(err));
+  }
+}
+
+/**
+ * 認証で弾いた呼び出しを記録する (2026-12-14、監査 RJ-5)。`assertCronAuth` が
+ * 応答の後 (`after()`) に呼ぶ。
+ *
+ * ジョブの成否と Discord への通知には触れない (理由は `src/lib/cron-status.ts`)。
+ * 同じジョブは `CRON_AUTH_FAILURE_RECORD_INTERVAL_MS` に 1 回だけ書く。
+ * 届いたヘッダの中身は受け取らないし、残さない。
+ */
+export async function recordCronAuthFailure(
+  job: CronJob,
+  call: { kind: CronAuthFailureKind; bearer: boolean },
+): Promise<void> {
+  try {
+    const gate = await checkRateLimit(
+      "cron-auth-fail-record",
+      job,
+      1,
+      CRON_AUTH_FAILURE_RECORD_INTERVAL_MS,
+    );
+    if (!gate.allowed) return;
+    const value: CronAuthFailure = {
+      at: new Date().toISOString(),
+      kind: call.kind,
+      bearer: call.bearer,
+    };
+    const supabase = createSupabaseServiceRoleClient();
+    const { error } = await supabase
+      .from("app_settings")
+      .upsert(
+        { key: cronAuthFailureKey(job), value: JSON.stringify(value) },
+        { onConflict: "key" },
+      );
+    if (error) {
+      console.warn("[cron-status] auth failure write failed", job, error.message);
+    }
+  } catch (err) {
+    console.warn("[cron-status] auth failure record failed", job, String(err));
   }
 }

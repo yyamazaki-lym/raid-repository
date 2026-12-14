@@ -416,6 +416,25 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
     .join("\n");
   check("ci.yml: 時間切れ", /\n\s+timeout-minutes: \d+\n/.test(ci));
 
+  // 2026-12-14: 本番と同じ next build を CI で走らせる (判断待ちだったのを実装)。
+  console.log("RJ-2 CI で next build を走らせる");
+  {
+    const build = ci.slice(ci.indexOf("\n  build:\n"));
+    check("build のジョブがある", ci.includes("\n  build:\n") && ci.indexOf("\n  lint:\n") < ci.indexOf("\n  build:\n"));
+    check("build: 時間切れ", /\n\s+timeout-minutes: \d+\n/.test(build));
+    check("build: next build の後に出力を確かめる", has(build, "run: npx next build - name: Build output checks run: node scripts/assert-build-output.mjs"));
+    check(
+      "build: env は置き場の値だけ (secrets を渡さない)",
+      has(build, "NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key") &&
+        !/secrets\./.test(build),
+    );
+    check("build: 前のビルドの出力を持ち越さない", !/\.next\/cache|actions\/cache/.test(build));
+    // 出力の確かめは、lint の「check-*.mjs を全部回す」に入らない名前にしてある。
+    const assert = read("scripts/assert-build-output.mjs");
+    check("出力の確かめ: proxy と Edge の関数を見る", assert.includes('configured.includes("/_middleware")') && assert.includes('["/api/fflogs/scrape-proxy/route"]'));
+    check("ci.yml の権限は読み取りだけ", has(ci, "permissions: contents: read") && !/contents: write|pull-requests: write/.test(ci));
+  }
+
   console.log("RJ-3 本番の DB への適用の後に、HTTP の cron のジョブがあることを確かめる");
   {
     // schema.sql 13-0 は、叩く先が決まらないと NOTICE を出すだけで登録しない

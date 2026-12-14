@@ -96,6 +96,39 @@ try {
   check("キーの形", cs.cronStatusKey("fflogs-sync"), "cron_status:fflogs-sync");
   check("全ジョブに間隔がある", cs.CRON_JOBS.every((j) => typeof cs.CRON_STALE_AFTER_MS[j] === "number"), true);
 
+  // 2026-12-14 (監査 RJ-5): 認証で弾いた呼び出しの記録。
+  console.log("   認証で弾いた呼び出し");
+  check("キーは実行時の状態の接頭辞で始まる", cs.cronAuthFailureKey("fflogs-sync"), "cron_status:auth-failed:fflogs-sync");
+  check(
+    "ジョブの成否のキーと重ならない",
+    cs.CRON_JOBS.map(cs.cronStatusKey).some((k) => cs.CRON_JOBS.map(cs.cronAuthFailureKey).includes(k)),
+    false,
+  );
+  const refusedAt = { at: t2, kind: "unauthorized", bearer: true };
+  check("保存値の往復", cs.parseCronAuthFailure(JSON.stringify(refusedAt)), refusedAt);
+  check("余計な欄は捨てる", cs.parseCronAuthFailure(JSON.stringify({ ...refusedAt, header: "Bearer xxx" })), refusedAt);
+  check("壊れた JSON は null", cs.parseCronAuthFailure("{"), null);
+  check("知らない種類は null", cs.parseCronAuthFailure(JSON.stringify({ ...refusedAt, kind: "weird" })), null);
+  check("時刻でなければ null", cs.parseCronAuthFailure(JSON.stringify({ ...refusedAt, at: "x" })), null);
+  check("bearer は true だけを true に", cs.parseCronAuthFailure(JSON.stringify({ ...refusedAt, bearer: "yes" })).bearer, false);
+  check("未保存は null", cs.parseCronAuthFailure(null), null);
+  check(
+    "ログ用の名前からジョブを引く (5 本)",
+    ["cron/discord", "cron/fflogs-sync", "cron/snapshot-schedule", "cron/attendance-reminder", "cron/notify-native-schedule"].map(cs.cronJobFromRouteLabel),
+    ["import-discord", "fflogs-sync", "snapshot-schedule", "attendance-reminder", "notify-native-schedule"],
+  );
+  check("知らない名前は null", [cs.cronJobFromRouteLabel("cron/unknown"), cs.cronJobFromRouteLabel("")], [null, null]);
+  check("残す: 合言葉つきで合わない", cs.shouldRecordCronAuthFailure({ kind: "unauthorized", bearer: true, vercelCron: false }), true);
+  check("残す: Vercel の cron の印つきで合わない", cs.shouldRecordCronAuthFailure({ kind: "unauthorized", bearer: false, vercelCron: true }), true);
+  check("残さない: 何も付けずに開いただけ", cs.shouldRecordCronAuthFailure({ kind: "unauthorized", bearer: false, vercelCron: false }), false);
+  check("残す: サーバーに合言葉が無い (誰が呼んでも)", cs.shouldRecordCronAuthFailure({ kind: "not-configured", bearer: false, vercelCron: false }), true);
+  check("出す: 最後に通った実行より後", cs.isCronAuthFailureCurrent(refusedAt, okRun), true);
+  check("出さない: その後に通った", cs.isCronAuthFailureCurrent(refusedAt, cs.nextCronStatus(okRun, { outcome: "ok" }, t3)), false);
+  check("出さない: 同じ時刻 (後ではない)", cs.isCronAuthFailureCurrent({ ...refusedAt, at: t1 }, okRun), false);
+  check("出す: 一度も通っていない", cs.isCronAuthFailureCurrent(refusedAt, null), true);
+  check("出さない: 記録が無い", cs.isCronAuthFailureCurrent(null, okRun), false);
+  check("記録は 10 分に 1 回まで", cs.CRON_AUTH_FAILURE_RECORD_INTERVAL_MS, 600_000);
+
   console.log("2. 配線 (cron の route すべて)");
   const routeDirs = readdirSync("src/app/api/cron").filter((d) =>
     statSync(join("src/app/api/cron", d)).isDirectory(),
@@ -122,6 +155,53 @@ try {
     });
     check(`${dir}: 応答の直前で記録する`, missing, []);
     check(`${dir}: 認証で弾いた応答は記録しない`, /if \(denied\) return denied;/.test(src) && !/recordCronRun[\s\S]{0,80}if \(denied\)/.test(src), true);
+    // 2026-12-14 (監査 RJ-5): 認証に渡す名前から、自分のジョブが引けること
+    // (引けないと、弾いた呼び出しがどのジョブにも記録されない)。
+    const label = /assertCronAuth\(req, "([^"]+)"\)/.exec(src)?.[1] ?? "";
+    check(`${dir}: 認証に渡す名前が自分のジョブに当たる`, cs.cronJobFromRouteLabel(label), dir);
+  }
+
+  // 2026-12-14 (監査 RJ-5): 弾いた呼び出しの記録は、成否と通知に触れない。
+  console.log("   認証で弾いた呼び出しの記録");
+  {
+    const auth = readFileSync("src/lib/server/cron-auth.ts", "utf8").replace(/\r\n/g, "\n");
+    check(
+      "401 と 503 の両方で予約する",
+      [/noteRefusedCall\(routeLabel, "not-configured", hasBearerScheme, isVercelCron\);\n\s*return NextResponse\.json\(\{ error: "not configured" \}, \{ status: 503 \}\);/.test(auth), /noteRefusedCall\(routeLabel, "unauthorized", hasBearerScheme, isVercelCron\);\n\s*return NextResponse\.json\(\{ error: "unauthorized" \}, \{ status: 401 \}\);/.test(auth)],
+      [true, true],
+    );
+    const note = auth.slice(auth.indexOf("function noteRefusedCall("), auth.indexOf("export function assertCronAuth("));
+    check("応答の後に回す (401 / 503 を待たせない)", /after\(\(\) => recordCronAuthFailure\(job, \{ kind, bearer \}\)\);/.test(note), true);
+    check("残す条件を通す", /if \(!job \|\| !shouldRecordCronAuthFailure\(\{ kind, bearer, vercelCron \}\)\) return;/.test(note), true);
+    check("届いたヘッダの中身を渡さない", /authHeader|secret/.test(note.replace(/\/\*[\s\S]*?\*\//g, "")), false);
+    const serverSrc = readFileSync("src/lib/server/cron-status.ts", "utf8").replace(/\r\n/g, "\n");
+    const rec = serverSrc.slice(serverSrc.indexOf("export async function recordCronAuthFailure("));
+    check("書く前に回数を絞る (ジョブごと)", /const gate = await checkRateLimit\(\s*"cron-auth-fail-record",\s*job,\s*1,\s*CRON_AUTH_FAILURE_RECORD_INTERVAL_MS,\s*\);\s*if \(!gate\.allowed\) return;/.test(rec), true);
+    check("書くのは弾いた記録のキーだけ", /key: cronAuthFailureKey\(job\)/.test(rec) && !/cronStatusKey\(/.test(rec), true);
+    check("成否と通知に触れない", /nextCronStatus|shouldAlertCron|discord\.com/.test(rec), false);
+    check("全体を try/catch で包む", /\): Promise<void> \{\s*try \{/.test(rec) && /\} catch \(err\) \{\s*console\.warn\("\[cron-status\] auth failure record failed"/.test(rec), true);
+    const sectionSrc = readFileSync("src/components/portal/settings/cron-status-section.tsx", "utf8");
+    check("画面: 最後に通った実行より後のものだけ出す", /const refused = isCronAuthFailureCurrent\(authFailure, status\);/.test(sectionSrc) && /\{authFailure && refused \? \(/.test(sectionSrc), true);
+    check("画面: 節のバッジには数えない", /const failing = [^\n]*\n\s*const stale = [^\n]*\n[\s\S]{0,200}const disabled = [^\n]*\n\s*const recorded = /.test(sectionSrc.replace(/\r\n/g, "\n")) && !/refused[\s\S]{0,40}\.length/.test(sectionSrc), true);
+  }
+
+  // 2026-12-14 (監査 RJ-8): 公開デモの FFLogs 同期は、失敗ではなく
+  // 「何もせず終了」として記録する。
+  {
+    const sync = readFileSync("src/app/api/cron/fflogs-sync/route.ts", "utf8").replace(/\r\n/g, "\n");
+    check(
+      "fflogs-sync: 公開デモは同期の前に、何もせず終わった回として記録する",
+      /if \(process\.env\.PUBLIC_DEMO_MODE === "true"\) \{\n(?:\s*\/\/.*\n)*\s*await recordCronRun\("fflogs-sync", "skipped", "public-demo"\);\n\s*return NextResponse\.json\(\{ ok: true, skipped: "demo" \}\);\n\s*\}/.test(sync) &&
+        sync.indexOf('PUBLIC_DEMO_MODE === "true"') < sync.indexOf("await linkFflogsReportsToVideos(") &&
+        sync.indexOf('PUBLIC_DEMO_MODE === "true"') > sync.indexOf('const denied = assertCronAuth(req, "cron/fflogs-sync");'),
+      true,
+    );
+    check(
+      "ほかの cron は公開デモでも止めない",
+      routeDirs.filter((d) => d !== "fflogs-sync" && /PUBLIC_DEMO_MODE/.test(readFileSync(join("src/app/api/cron", d, "route.ts"), "utf8"))),
+      [],
+    );
+    check("デモで止まった回は「設定で停止」の警告にしない", cs.isCronDisabledBySetting("fflogs-sync", cs.nextCronStatus(null, { outcome: "skipped", reason: "public-demo" }, t1)), false);
   }
 
   console.log("3. 記録と通知");

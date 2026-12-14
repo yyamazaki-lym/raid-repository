@@ -69,6 +69,19 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "disabled" });
   }
 
+  // 2026-12-14 (監査 RJ-8): 公開デモは FFLogs につないでいない (練習ログは
+  // seed の合成データ)。以前はここを通って毎晩「FFLogs ソースが設定されて
+  // いません」で失敗を記録し、デモの「自動処理」がずっと赤だった (74 回連続を
+  // 実測)。デモでは何もせず終わった回として記録する。本番では、ソースの
+  // 設定が消えたことを失敗として見せたいので、この分岐は通らない。
+  // スナップショットなど、ほかの cron はデモでも動かす (これからの候補日を
+  // 敷いているのは夜のスナップショット)。
+  if (process.env.PUBLIC_DEMO_MODE === "true") {
+    // 理由は、この route のほかの値 (disabled / truncated) と同じ英語のコード。
+    await recordCronRun("fflogs-sync", "skipped", "public-demo");
+    return NextResponse.json({ ok: true, skipped: "demo" });
+  }
+
   // useServiceRole: cron はユーザーセッション cookie を持たず anon ロールに
   // なるため、cookie ベースのクライアントだと RLS の admin write ポリシーで
   // 全書き込みが silent に 0 行更新される (2.8 follow-up で修正)。CRON_SECRET

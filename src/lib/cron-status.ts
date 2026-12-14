@@ -154,6 +154,101 @@ export function isCronDisabledBySetting(job: CronJob, status: CronStatus | null)
   return job === "fflogs-sync" && status?.outcome === "skipped" && status.reason === "disabled";
 }
 
+// ---- 認証で弾いた呼び出し (2026-12-14、監査 RJ-5) --------------------------
+//
+// 認証で弾いた呼び出しは `recordCronRun` を通らないので、記録に何も残らない。
+// 呼び出し側の合言葉が古い (CRON_SECRET を入れ替えたのに Supabase の vault を
+// 直していない、など) と、画面からは「止まっている?」としか見えず、
+// 「呼ばれていない」のか「呼ばれているが弾いている」のかが分からなかった。
+//
+// ジョブごとに、最後に弾いた 1 回だけを別のキーに持つ。**ジョブの成否
+// (`cron_status:<job>`) と Discord への通知には触れない** — 弾いた呼び出しは
+// 外から誰でも起こせるので、それで「失敗」に変えたり通知を鳴らしたりできては
+// いけない。画面でも節のバッジは変えず、該当のジョブに 1 行出すだけにする。
+
+/** `cron_status:` で始めるので、データの書き出しでは実行時の状態として扱われる。 */
+export const CRON_AUTH_FAILURE_KEY_PREFIX = CRON_STATUS_KEY_PREFIX + "auth-failed:";
+/** 同じジョブの記録は、この間隔に 1 回まで (外からの連打で DB に書き続けない)。 */
+export const CRON_AUTH_FAILURE_RECORD_INTERVAL_MS = 10 * 60 * 1000;
+
+/**
+ * - `unauthorized`: 合言葉が合わない (401)
+ * - `not-configured`: サーバーに CRON_SECRET が無い (503)
+ */
+export type CronAuthFailureKind = "unauthorized" | "not-configured";
+
+export type CronAuthFailure = {
+  /** 最後に弾いた時刻 (ISO)。 */
+  at: string;
+  kind: CronAuthFailureKind;
+  /** `Authorization: Bearer …` の形で来ていたか (中身は持たない)。 */
+  bearer: boolean;
+};
+
+export function cronAuthFailureKey(job: CronJob): string {
+  return CRON_AUTH_FAILURE_KEY_PREFIX + job;
+}
+
+/** 保存値を読む。形が壊れていれば null。 */
+export function parseCronAuthFailure(raw: string | null | undefined): CronAuthFailure | null {
+  if (!raw) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.at !== "string" || !Number.isFinite(Date.parse(o.at))) return null;
+  if (o.kind !== "unauthorized" && o.kind !== "not-configured") return null;
+  return { at: o.at, kind: o.kind, bearer: o.bearer === true };
+}
+
+/**
+ * `assertCronAuth` に渡すログ用の名前 ("cron/discord" など) からジョブを引く。
+ * Discord 取り込みだけ、route の名前 (import-discord) と違う。
+ */
+export function cronJobFromRouteLabel(label: string): CronJob | null {
+  const name = label.startsWith("cron/") ? label.slice("cron/".length) : label;
+  const job = name === "discord" ? "import-discord" : name;
+  return (CRON_JOBS as readonly string[]).includes(job) ? (job as CronJob) : null;
+}
+
+/**
+ * 弾いた呼び出しを記録に残すか。
+ *
+ * 合言葉が合わない場合は、**呼び出し側が合言葉を付けてきたときだけ**残す
+ * (Vercel の cron も pg_cron も Bearer を付ける)。何も付けずに URL を開いた
+ * だけの巡回は、設定の食い違いではないので残さない。サーバーに CRON_SECRET が
+ * 無い場合は、誰が呼んでも設定の欠けなので残す。
+ */
+export function shouldRecordCronAuthFailure(call: {
+  kind: CronAuthFailureKind;
+  bearer: boolean;
+  vercelCron: boolean;
+}): boolean {
+  if (call.kind === "not-configured") return true;
+  return call.bearer || call.vercelCron;
+}
+
+/**
+ * 弾いた記録を画面に出すか。最後に通った実行より**後**のものだけを出す
+ * (次に通れば消える)。一度も通っていないジョブでは常に出す。
+ */
+export function isCronAuthFailureCurrent(
+  failure: CronAuthFailure | null,
+  status: CronStatus | null,
+): boolean {
+  if (!failure) return false;
+  if (!status) return true;
+  const failedAt = Date.parse(failure.at);
+  const ranAt = Date.parse(status.at);
+  if (!Number.isFinite(failedAt)) return false;
+  if (!Number.isFinite(ranAt)) return true;
+  return failedAt > ranAt;
+}
+
 /** 最終実行が古すぎる (= 呼ばれていないかもしれない)。未実行は判定しない。 */
 export function isCronStale(
   job: CronJob,

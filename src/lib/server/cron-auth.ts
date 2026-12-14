@@ -1,6 +1,12 @@
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
+import {
+  cronJobFromRouteLabel,
+  shouldRecordCronAuthFailure,
+  type CronAuthFailureKind,
+} from "@/lib/cron-status";
+import { recordCronAuthFailure } from "./cron-status";
 
 /**
  * タイミング攻撃耐性のある文字列比較。
@@ -15,6 +21,31 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   const bBuf = Buffer.from(b);
   if (aBuf.length !== bBuf.length) return false;
   return timingSafeEqual(aBuf, bBuf);
+}
+
+/**
+ * 弾いた呼び出しを、応答の後で記録に残す (2026-12-14、監査 RJ-5)。
+ *
+ * 合言葉を付けてきたのに合わない呼び出し (= 呼び出し側の設定が古い) と、
+ * サーバーに CRON_SECRET が無い場合だけを残す (条件は
+ * `shouldRecordCronAuthFailure`)。**届いたヘッダの中身は渡さない** — 渡すのは
+ * 「Bearer の形だったか」の真偽だけ。記録は `after()` に予約し、401 / 503 の
+ * 応答は待たせない。要求の外 (検査など) で呼ばれて予約できないときは、
+ * 記録をあきらめて認証の結果だけを返す。
+ */
+function noteRefusedCall(
+  routeLabel: string,
+  kind: CronAuthFailureKind,
+  bearer: boolean,
+  vercelCron: boolean,
+): void {
+  const job = cronJobFromRouteLabel(routeLabel);
+  if (!job || !shouldRecordCronAuthFailure({ kind, bearer, vercelCron })) return;
+  try {
+    after(() => recordCronAuthFailure(job, { kind, bearer }));
+  } catch {
+    // 予約できない環境では記録しない (認証の判定には関係しない)。
+  }
 }
 
 /**
@@ -87,13 +118,15 @@ export function assertCronAuth(
   routeLabel: string,
 ): NextResponse | null {
   const secret = process.env.CRON_SECRET?.trim();
+  const authHeader = req.headers.get("authorization");
+  const isVercelCron = req.headers.get("x-vercel-cron") !== null;
+  const hasBearerScheme = authHeader?.startsWith("Bearer ") ?? false;
   if (!secret) {
     console.warn(`[${routeLabel}] CRON_SECRET not configured`);
+    noteRefusedCall(routeLabel, "not-configured", hasBearerScheme, isVercelCron);
     return NextResponse.json({ error: "not configured" }, { status: 503 });
   }
 
-  const authHeader = req.headers.get("authorization");
-  const isVercelCron = req.headers.get("x-vercel-cron") !== null;
   const expected = `Bearer ${secret}`;
   const headerOk =
     authHeader !== null &&
@@ -124,11 +157,12 @@ export function assertCronAuth(
       `[${routeLabel}] auth failed`,
       JSON.stringify({
         receivedHeaderLength: authHeader?.length ?? 0,
-        receivedBearerScheme: authHeader?.startsWith("Bearer ") ?? false,
+        receivedBearerScheme: hasBearerScheme,
         expectedSecretLength: secret.length,
         hasVercelCronHeader: isVercelCron,
       }),
     );
+    noteRefusedCall(routeLabel, "unauthorized", hasBearerScheme, isVercelCron);
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
