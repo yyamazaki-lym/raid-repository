@@ -11,18 +11,18 @@ import { useServerText } from "@/lib/i18n/use-server-text";
 import { jstDateTimeString } from "@/lib/jst-date";
 import {
   IMPORT_PART_ORDER,
-  chunkByCount,
   chunkRowsBySize,
   parseExportFile,
-  pickKey,
+  type ImportDiffCounts,
   type ParsedImport,
 } from "@/lib/data-import";
 import {
   applyImportBatchAction,
-  countExistingImportRowsAction,
+  compareImportRowsAction,
 } from "@/lib/server/data-import-actions";
 
-type Counts = Record<string, { total: number; existing: number }>;
+/** 表ごとの確認の件数 (追加 / 上書きで中身が変わる / 中身が同じ)。 */
+type Counts = Record<string, ImportDiffCounts>;
 type Results = Record<string, { written: number; failedBatches: number; reason?: string }>;
 
 /**
@@ -34,6 +34,10 @@ type Results = Record<string, { written: number; failedBatches: number; reason?:
  * 無い行は消さない) + **確認画面あり**。流れは「ファイルを選ぶ → 件数を確認
  * (追加 / 上書き。書き込まない) → 確認ダイアログ → 取り込み → 結果」。
  * 作りの理由は `src/lib/data-import.ts`。
+ *
+ * 2026-12-14 監査 RG-9: 確認は、上書きになる行のうち **中身が実際に変わる行**
+ * と **今と同じ行** を分けて見せる (以前は主キーの重なりだけで、書き出した
+ * 直後のファイルと、今の値を巻き戻す古いファイルの区別が付かなかった)。
  */
 export function DataImportPanel() {
   const m = useMessages();
@@ -82,26 +86,38 @@ export function DataImportPanel() {
     }
   };
 
-  /** 確認: 主キーだけを送り、既にある行 (= 上書き) を数える。書き込まない。 */
+  /**
+   * 確認: 取り込みと同じ塊で行を送り、DB の今の行と中身を比べた件数を受け取る
+   * (追加 / 上書きで中身が変わる / 中身が同じ)。書き込まない。
+   */
   const onCheck = async () => {
     if (!parsed) return;
     setBusy("checking");
     setResults(null);
     const next: Counts = {};
     const batches = parsed.tables.flatMap((tb) =>
-      chunkByCount(tb.rows.map((r) => pickKey(r, tb.keyColumns))).map((keys) => ({ tb, keys })),
+      chunkRowsBySize(tb.rows).map((rows) => ({ tb, rows })),
     );
     setProgress({ done: 0, total: batches.length });
     try {
-      for (const tb of parsed.tables) next[tb.table] = { total: tb.rows.length, existing: 0 };
+      for (const tb of parsed.tables) next[tb.table] = { added: 0, changed: 0, same: 0 };
       let done = 0;
-      for (const { tb, keys } of batches) {
-        const r = await countExistingImportRowsAction({ part: parsed.part, table: tb.table, keys });
+      for (const { tb, rows } of batches) {
+        let r: Awaited<ReturnType<typeof compareImportRowsAction>>;
+        try {
+          r = await compareImportRowsAction({ part: parsed.part, table: tb.table, rows });
+        } catch (e) {
+          // 塊が大きすぎて Server Action の上限で落ちた、通信が切れた、など。
+          r = { ok: false, reason: e instanceof Error ? e.message : String(e) };
+        }
         if (!r.ok) {
-          toast.error(t.checkFailed(tb.table, r.reason));
+          toast.error(t.checkFailed(tb.table, sr(r.reason)));
           return;
         }
-        next[tb.table]!.existing += r.existing;
+        const cur = next[tb.table]!;
+        cur.added += r.added;
+        cur.changed += r.changed;
+        cur.same += r.same;
         done += 1;
         setProgress({ done, total: batches.length });
       }
@@ -114,14 +130,15 @@ export function DataImportPanel() {
   /** 取り込み: 確認ダイアログのあと、塊ごとに主キーで上書きする。 */
   const onImport = async () => {
     if (!parsed || !counts) return;
-    const total = Object.values(counts).reduce((n, c) => n + c.total, 0);
-    const existing = Object.values(counts).reduce((n, c) => n + c.existing, 0);
+    const sum = (pick: (c: ImportDiffCounts) => number) =>
+      Object.values(counts).reduce((n, c) => n + pick(c), 0);
     const ok = await confirm({
       title: t.confirmTitle,
       description: t.confirmDescription(
         m.dataExport.partLabel(parsed.part),
-        total - existing,
-        existing,
+        sum((c) => c.added),
+        sum((c) => c.changed),
+        sum((c) => c.same),
       ),
       confirmText: t.confirmButton,
       destructive: true,
@@ -226,7 +243,7 @@ export function DataImportPanel() {
                   {tb.skipped > 0 && <span className="text-amber-300">{t.skipped(tb.skipped)}</span>}
                   {c && (
                     <span className="text-cyan-300/90">
-                      {t.counts(c.total - c.existing, c.existing)}
+                      {t.counts(c.added, c.changed, c.same)}
                     </span>
                   )}
                   {res && (

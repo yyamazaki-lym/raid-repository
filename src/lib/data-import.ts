@@ -12,8 +12,10 @@
  *
  * ブラウザがファイルを読み (`parseExportFile`)、表ごとに 1MB 未満の塊に分けて
  * Server Action に送る (`chunkRowsBySize`。Server Action の受け取りの既定上限が
- * 1MB)。確認は主キーだけを送って既存の件数を数え、取り込みは塊ごとに upsert
- * する (`src/lib/server/data-import-actions.ts`)。
+ * 1MB)。確認も取り込みも同じ塊で送る。確認は DB の今の行と中身を比べて
+ * 「追加 / 上書きで中身が変わる / 中身が同じ」を数え (`classifyImportRows`。
+ * 2026-12-14 監査 RG-9 — 以前は主キーの重なりしか見せなかった)、取り込みは
+ * 塊ごとに upsert する (`src/lib/server/data-import-actions.ts`)。
  *
  * ## 書き戻さないもの
  *
@@ -49,8 +51,6 @@ export const IMPORT_BATCH_MAX_BYTES = 700_000;
  * 「取り込みの指定が不正です」で失敗した。分ける側と断る側が同じ値を使う。
  */
 export const IMPORT_BATCH_MAX_ROWS = 5000;
-/** 確認で 1 回に送る主キーの数。 */
-export const IMPORT_KEY_BATCH = 500;
 
 /**
  * 取り込む順番の案内。表どうしの参照 (外部キー) があるので、参照される側から
@@ -198,16 +198,79 @@ export function countBadLogsUrls(
   return { unsafe, tooLong };
 }
 
-/** 行から主キーの値だけを取り出す (確認で送る形)。 */
-export function pickKey(row: ImportRow, keyColumns: readonly string[]): ImportRow {
-  const out: ImportRow = {};
-  for (const c of keyColumns) out[c] = row[c];
-  return out;
-}
-
 /** 主キーの値を比べられる 1 本の文字列にする。 */
 export function keyString(row: ImportRow, keyColumns: readonly string[]): string {
   return JSON.stringify(keyColumns.map((c) => row[c] ?? null));
+}
+
+/**
+ * 確認で比べない列 (2026-12-14 監査 RG-9)。
+ *
+ * `updated_at` は、取り込める表では必ず BEFORE UPDATE のトリガー
+ * (`set_updated_at`) が今の時刻で上書きする (`scripts/check-data-import.mjs` が
+ * schema と突き合わせる)。ファイルの値は上書きでは入らず、取り込み直すたびに
+ * 変わるので、比べると「前に取り込んだ行が全部『変わる』」と出てしまう。
+ */
+export const IMPORT_DIFF_IGNORED_COLUMNS: ReadonlySet<string> = new Set(["updated_at"]);
+
+/**
+ * 値を、オブジェクトのキーの並びに左右されない 1 本の文字列にする。jsonb の列は
+ * DB がキーを並べ直して返すので、`JSON.stringify` のままだと同じ値が違って見える。
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * ファイルの行を上書きすると、DB の行の中身が変わるか。
+ *
+ * 比べるのは **ファイルの行にある列だけ** (upsert はファイルに無い列に触らない)。
+ * DB の行に無い列がファイルにあれば「変わる」にする (その列は upsert で失敗する
+ * ので、少なくとも「同じ」とは言わない)。値は書き出しと同じ経路 (PostgREST の
+ * JSON) で読んだもの同士を、表記のまま比べる — 手で書き換えたファイルで時刻の
+ * 表記だけが違う場合は「変わる」に数える (少なく見せる側には倒さない)。
+ */
+export function importRowDiffers(fileRow: ImportRow, dbRow: ImportRow): boolean {
+  for (const column of Object.keys(fileRow)) {
+    if (IMPORT_DIFF_IGNORED_COLUMNS.has(column)) continue;
+    if (!Object.prototype.hasOwnProperty.call(dbRow, column)) return true;
+    if (canonicalJson(fileRow[column]) !== canonicalJson(dbRow[column])) return true;
+  }
+  return false;
+}
+
+/** 確認の件数。`added` = DB に無い行、`changed` = 上書きで中身が変わる行、`same` = 中身が同じ行。 */
+export type ImportDiffCounts = { added: number; changed: number; same: number };
+
+/**
+ * ファイルの行を、DB から読んだ同じ主キーの行と突き合わせて 3 つに分ける。
+ * `dbRows` は、ファイルの行の主キーを含む範囲で読んだ行 (余分な行が混ざって
+ * いてよい)。
+ */
+export function classifyImportRows(
+  fileRows: readonly ImportRow[],
+  dbRows: readonly ImportRow[],
+  keyColumns: readonly string[],
+): ImportDiffCounts {
+  const byKey = new Map<string, ImportRow>();
+  for (const r of dbRows) byKey.set(keyString(r, keyColumns), r);
+  const out: ImportDiffCounts = { added: 0, changed: 0, same: 0 };
+  for (const r of fileRows) {
+    const current = byKey.get(keyString(r, keyColumns));
+    if (!current) out.added += 1;
+    else if (importRowDiffers(r, current)) out.changed += 1;
+    else out.same += 1;
+  }
+  return out;
 }
 
 /**
@@ -236,12 +299,5 @@ export function chunkRowsBySize<T>(
     size += n;
   }
   if (cur.length > 0) out.push(cur);
-  return out;
-}
-
-/** 決まった数ずつに分ける (確認で主キーを送るとき)。 */
-export function chunkByCount<T>(rows: readonly T[], size: number = IMPORT_KEY_BATCH): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
   return out;
 }

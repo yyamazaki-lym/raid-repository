@@ -2,7 +2,16 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, Check, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
+import {
+  CalendarDays,
+  CalendarX2,
+  Check,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,13 +24,16 @@ import {
   NATIVE_SCHEDULE_NAME_MAX,
 } from "@/lib/schedule/settings-keys";
 import {
+  clearNativeScheduleSessionsAction,
   createNativeScheduleAction,
   deleteNativeScheduleAction,
+  previewNativeScheduleContentsAction,
   renameNativeScheduleAction,
   selectNativeScheduleAction,
 } from "@/lib/server/native-schedules-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { cancelOnEscapeCapture, isSubmitEnter } from "@/lib/enter-key";
 
 /**
@@ -38,6 +50,12 @@ import { cancelOnEscapeCapture, isSubmitEnter } from "@/lib/enter-key";
  * 一覧と表示中は親 (settings-dialog) が `adminAux` としてまとめて取得済み
  * のものを受け取り、変更後は `onChanged` で再取得させる (他の native 節と
  * 同じ流儀)。
+ *
+ * 2026-12-14 監査 RG-3: 「予定を空にする」を足した。削除は予定が 1 件も無い
+ * スケジュールに限ってあるのに、空にする画面が無かった (消したいスケジュールを
+ * 一度「表示中」にして、予定表から 1 件ずつ消すしかなかった)。押すとまず
+ * 消える中身 (予定・確定・期間・出欠・ログ) を読んで確認の小窓に出し、実行は
+ * その数が変わっていないときだけ通る。削除とは別の操作のまま (2 段)。
  */
 export function NativeSchedulesSection({
   canEdit,
@@ -54,6 +72,7 @@ export function NativeSchedulesSection({
 }) {
   const sr = useServerText();
   const m = useMessages();
+  const locale = useLocale();
   const router = useRouter();
   const confirm = useConfirm();
   const [pending, startTransition] = useTransition();
@@ -61,6 +80,8 @@ export function NativeSchedulesSection({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  /** 「予定を空にする」で中身を読んでいる間 (二重押しを止める)。 */
+  const [checking, setChecking] = useState(false);
 
   // 一覧が入れ替わって編集中の行が消えたら、編集 UI も出さない。effect で
   // state を畳むのではなく **描画時に導出**する (state の同期を増やさない)。
@@ -95,7 +116,7 @@ export function NativeSchedulesSection({
     startTransition(async () => {
       const r = await selectNativeScheduleAction(row.id);
       if (!r.ok) {
-        toast.error(r.reason);
+        toast.error(sr(r.reason));
         return;
       }
       onChanged();
@@ -116,7 +137,7 @@ export function NativeSchedulesSection({
       if (!r.ok) {
         // 2026-12-08 監査 RC-9: 失敗したら編集欄を開いたまま入力を残す
         // (以前は保存前に閉じていて、打ち直しになっていた)。
-        toast.error(r.reason);
+        toast.error(sr(r.reason));
         return;
       }
       setEditingId(null);
@@ -146,11 +167,63 @@ export function NativeSchedulesSection({
     startTransition(async () => {
       const r = await deleteNativeScheduleAction(row.id);
       if (!r.ok) {
-        toast.error(r.reason);
+        toast.error(sr(r.reason));
         return;
       }
       onChanged();
       toast.success(m.nativeSchedules.toastRemoved);
+    });
+  };
+
+  // 予定を空にする: 中身を読む (書き込まない) → 確認の小窓 → 実行。
+  // 実行には確かめた時の予定の数を渡し、サーバーは今の数と違えば断る。
+  // 中身を読む間は transition にしない (確認の小窓を開いている間まで「処理中」に
+  // なり、追加ボタンが回り続ける)。読む間だけ `checking` で二重押しを止める。
+  const onClear = async (row: NativeScheduleRow) => {
+    if (pending || checking) return;
+    setChecking(true);
+    let preview: Awaited<ReturnType<typeof previewNativeScheduleContentsAction>>;
+    try {
+      preview = await previewNativeScheduleContentsAction(row.id);
+    } catch {
+      toast.error(m.nativeSchedules.clearCheckFailed);
+      return;
+    } finally {
+      setChecking(false);
+    }
+    if (!preview.ok) {
+      toast.error(sr(preview.reason));
+      return;
+    }
+    const c = preview.contents;
+    if (c.sessions === 0) {
+      toast.info(m.nativeSchedules.clearNothing(row.name));
+      return;
+    }
+    const ok = await confirm({
+      title: m.nativeSchedules.clearConfirmTitle,
+      description: m.nativeSchedules.clearConfirmDescription({
+        name: row.name,
+        sessions: c.sessions,
+        confirmed: c.confirmed,
+        first: c.firstDate ? localizeDateLabel(c.firstDate, locale) : null,
+        last: c.lastDate ? localizeDateLabel(c.lastDate, locale) : null,
+        attendances: c.attendances,
+        logs: c.logs,
+      }),
+      confirmText: m.nativeSchedules.clearConfirmButton(c.sessions),
+      destructive: true,
+    });
+    if (!ok) return;
+    startTransition(async () => {
+      const r = await clearNativeScheduleSessionsAction(row.id, c.sessions);
+      if (!r.ok) {
+        toast.error(sr(r.reason));
+        return;
+      }
+      onChanged();
+      toast.success(m.nativeSchedules.toastCleared(r.removed));
+      router.refresh();
     });
   };
 
@@ -269,6 +342,29 @@ export function NativeSchedulesSection({
                       aria-label={m.nativeSchedules.renameLabel}
                     >
                       <Pencil className="h-3 w-3" aria-hidden />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="tap-target relative h-7 w-7 text-muted-foreground hover:text-destructive"
+                      disabled={
+                        pending ||
+                        checking ||
+                        isActive ||
+                        row.id === DEFAULT_NATIVE_SCHEDULE_ID
+                      }
+                      onClick={() => void onClear(row)}
+                      title={
+                        isActive
+                          ? m.nativeSchedules.activeCannotClear
+                          : row.id === DEFAULT_NATIVE_SCHEDULE_ID
+                            ? m.nativeSchedules.defaultCannotClear
+                            : m.nativeSchedules.clearLabel
+                      }
+                      aria-label={m.nativeSchedules.clearLabelFor(row.name)}
+                    >
+                      <CalendarX2 className="h-3 w-3" aria-hidden />
                     </Button>
                     <Button
                       type="button"

@@ -349,6 +349,14 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Enter your display name, not the numeric ID",
     "既定のスケジュールは削除できません":
       "The default schedule cannot be deleted",
+    "既定のスケジュールの予定は空にできません":
+      "The sessions of the default schedule cannot be cleared",
+    "表示中のスケジュールの予定は空にできません":
+      "The sessions of the schedule being shown cannot be cleared",
+    "予定が多すぎて確かめられません":
+      "Too many sessions to check",
+    "予定を消せませんでした":
+      "Could not delete the sessions",
     "旧名に使えない文字が含まれています":
       "A former name contains characters that cannot be used",
     "旧名の指定が不正です":
@@ -457,6 +465,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Invalid import request",
     "取り込めない表です":
       "This table cannot be imported",
+    "取り込みの確認で読む行が多すぎます":
+      "Too many rows to read while checking the import",
     // 2026-10-02: YouTube 再生リストの取り込み (`updateCategoryAction`)。
     "再生リストの指定が不正です":
       "Invalid playlist",
@@ -655,6 +665,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "The note must be {0} characters or fewer",
     "予定が ${count} 件残っています (先に空にしてください)":
       "{0} sessions remain (empty it first)",
+    "予定の数が確かめた時と違います (今は ${current} 件)。もう一度確かめてください":
+      "The number of sessions changed since you checked (now {0}). Check again",
     "参加可能 ${available} 人 < 必要 ${minAvailable} 人":
       "{0} available < {1} required",
     "参加可能 ${available} 人で自動確定":
@@ -919,6 +931,10 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "compute the order",
     "予定の確認":
       "check the sessions",
+    "予定の削除":
+      "delete the sessions",
+    "ログの確認":
+      "check the linked logs",
     "候補日の一括追加":
       "add the candidate dates",
     "候補日削除":

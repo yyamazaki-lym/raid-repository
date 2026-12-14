@@ -9,6 +9,8 @@
  *      知らない種類を弾く / 表は種類の並び (参照される側が先) / 秘密になり得る
  *      設定キー・主キーが欠けた行を飛ばす / 種類に無い表は読まない
  *   2. 塊の分け方: JSON のバイト数で上限を超えない (Server Action の 1MB)
+ *   2a. 確認の比べ方 (2026-12-14 監査 RG-9): 追加 / 上書きで中身が変わる / 中身が
+ *      同じ に分ける。比べない列 (updated_at) は、schema のトリガーが前提
  *   3. **上書きが効く前提**: 全種類の全表で、主キーの列 (書き出しの並び) に
  *      schema の PRIMARY KEY / UNIQUE がある (無いと upsert の onConflict が失敗する)
  *   4. 配線: admin を確かめてから service role / 種類に無い表は弾く / 秘密に
@@ -51,7 +53,7 @@ try {
   }
   const imp = await import(pathToFileURL(join(outDir, "data-import.js")).href);
   const exp = await import(pathToFileURL(join(outDir, "data-export.js")).href);
-  const { parseExportFile, importKeyColumns, pickKey, keyString, chunkRowsBySize, chunkByCount, countBadLogsUrls, IMPORT_PART_ORDER, IMPORT_BATCH_MAX_BYTES } = imp;
+  const { parseExportFile, importKeyColumns, keyString, chunkRowsBySize, countBadLogsUrls, canonicalJson, importRowDiffers, classifyImportRows, IMPORT_DIFF_IGNORED_COLUMNS, IMPORT_PART_ORDER, IMPORT_BATCH_MAX_BYTES } = imp;
   const { LOGS_URL_MAX } = await import(pathToFileURL(join(outDir, "text-limits.js")).href);
   const { EXPORT_PARTS, EXPORT_FORMAT, EXPORT_VERSION } = exp;
 
@@ -86,7 +88,6 @@ try {
   check("主キー (複合)", importKeyColumns("schedule", "native_schedule_attendances"), ["session_id", "discord_user_id"]);
   check("種類に無い表は null", importKeyColumns("schedule", "categories"), null);
   check("知らない種類は null", importKeyColumns("secrets", "secrets"), null);
-  check("主キーだけを取り出す", pickKey({ session_id: "s", discord_user_id: "d", symbol: "○" }, ["session_id", "discord_user_id"]), { session_id: "s", discord_user_id: "d" });
   check("主キーの文字列は並び順で比べられる", keyString({ b: 2, a: 1 }, ["a", "b"]), "[1,2]");
 
   console.log("\n   取り込む順番の案内");
@@ -102,7 +103,70 @@ try {
   check("1 行で上限を超える行はその 1 行で 1 塊", chunkRowsBySize([{ x: "a".repeat(5000) }, { x: "b" }], 1000).map((c) => c.length), [1, 1]);
   check("空", chunkRowsBySize([]), []);
   check("既定の上限は 1MB 未満", IMPORT_BATCH_MAX_BYTES < 1_000_000, true);
-  check("数で分ける", chunkByCount([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+
+  // 2026-12-14 監査 RG-9: 確認は主キーの重なりだけでなく、上書きで中身が実際に
+  // 変わる行と、今と同じ行を分けて数える。
+  console.log("\n2a. 確認の比べ方 (追加 / 上書きで中身が変わる / 中身が同じ)");
+  check("オブジェクトはキーの並びに左右されない", canonicalJson({ b: 1, a: { d: [1, { z: 1, y: 2 }], c: null } }), canonicalJson({ a: { c: null, d: [1, { y: 2, z: 1 }] }, b: 1 }));
+  check("配列の並びは区別する", canonicalJson([1, 2]) === canonicalJson([2, 1]), false);
+  check("数と文字列は区別する", canonicalJson(1) === canonicalJson("1"), false);
+  check("null と空文字は区別する", canonicalJson(null) === canonicalJson(""), false);
+  const dbRow = { id: "a", name: "メイン", sort_order: 0, meta: { x: 1, y: [1, 2] }, note: null, created_at: "2026-10-01T00:00:00+00:00", updated_at: "2026-12-01T00:00:00+00:00" };
+  check("同じ行は変わらない", importRowDiffers({ ...dbRow }, dbRow), false);
+  check("jsonb のキーの並びだけの違いは変わらない", importRowDiffers({ ...dbRow, meta: { y: [1, 2], x: 1 } }, dbRow), false);
+  check("updated_at だけの違いは数えない (トリガーが上書きする列)", importRowDiffers({ ...dbRow, updated_at: "2026-01-01T00:00:00+00:00" }, dbRow), false);
+  check("比べない列は updated_at だけ", [...IMPORT_DIFF_IGNORED_COLUMNS], ["updated_at"]);
+  check("文字の列が違えば変わる", importRowDiffers({ ...dbRow, name: "サブ" }, dbRow), true);
+  check("null → 値 は変わる", importRowDiffers({ ...dbRow, note: "x" }, dbRow), true);
+  check("値 → null は変わる", importRowDiffers({ ...dbRow, name: null }, dbRow), true);
+  check("jsonb の中身が違えば変わる", importRowDiffers({ ...dbRow, meta: { x: 1, y: [2, 1] } }, dbRow), true);
+  check("created_at の違いは変わる (上書きで入る列)", importRowDiffers({ ...dbRow, created_at: "2026-10-02T00:00:00+00:00" }, dbRow), true);
+  check("ファイルに無い列は比べない (upsert は触らない)", importRowDiffers({ id: "a", name: "メイン" }, dbRow), false);
+  check("DB に無い列がファイルにあれば「同じ」とは言わない", importRowDiffers({ id: "a", gone_column: null }, dbRow), true);
+  check("継承した名前の列 (constructor) でも DB に無ければ変わる", importRowDiffers({ id: "a", constructor: "x" }, dbRow), true);
+  check(
+    "3 つに分ける (単一の主キー)",
+    classifyImportRows(
+      [{ id: "a", name: "メイン" }, { id: "b", name: "変えた" }, { id: "c", name: "新しい" }],
+      [{ id: "a", name: "メイン", extra: 1 }, { id: "b", name: "元" }, { id: "zzz", name: "ファイルに無い行" }],
+      ["id"],
+    ),
+    { added: 1, changed: 1, same: 1 },
+  );
+  check(
+    "3 つに分ける (複数の列の主キー。先頭の列が同じ別の行と混ざらない)",
+    classifyImportRows(
+      [{ session_id: "s1", discord_user_id: "u1", symbol: "○" }, { session_id: "s1", discord_user_id: "u2", symbol: "×" }, { session_id: "s1", discord_user_id: "u3", symbol: "△" }],
+      [{ session_id: "s1", discord_user_id: "u1", symbol: "○" }, { session_id: "s1", discord_user_id: "u2", symbol: "○" }, { session_id: "s2", discord_user_id: "u3", symbol: "△" }],
+      ["session_id", "discord_user_id"],
+    ),
+    { added: 1, changed: 1, same: 1 },
+  );
+  check("DB が空なら全部が追加", classifyImportRows([{ id: "a" }, { id: "b" }], [], ["id"]), { added: 2, changed: 0, same: 0 });
+  check("ファイルが空なら 0", classifyImportRows([], [{ id: "a" }], ["id"]), { added: 0, changed: 0, same: 0 });
+  // updated_at を比べないのは、取り込める表では必ずトリガーが今の時刻で上書きする
+  // から。トリガーの無い表に updated_at が足されたら、その表では比べる必要がある。
+  {
+    const schemaForDiff = read("supabase/schema.sql");
+    const withoutTrigger = EXPORT_PARTS.flatMap((p) => p.tables.map((t) => t.table)).filter((table) => {
+      const m = schemaForDiff.match(new RegExp(`CREATE TABLE IF NOT EXISTS (?:public\\.)?${table} \\(([\\s\\S]*?)\\n\\);`));
+      const alters = [...schemaForDiff.matchAll(new RegExp(`ALTER TABLE (?:public\\.)?${table}\\s+ADD COLUMN IF NOT EXISTS (\\w+)`, "g"))].map((a) => a[1]);
+      const hasColumn = /\n\s*updated_at\s+timestamptz/.test(m?.[1] ?? "") || alters.includes("updated_at");
+      const hasTrigger = new RegExp(`BEFORE UPDATE ON (?:public\\.)?${table}\\s+FOR EACH ROW EXECUTE FUNCTION public\\.set_updated_at\\(\\);`).test(schemaForDiff);
+      return hasColumn && !hasTrigger;
+    });
+    check("updated_at を持つ取り込める表は、どれも set_updated_at のトリガーつき", withoutTrigger, []);
+    check(
+      "set_updated_at は無条件に今の時刻を入れる (この検査が効く前提)",
+      /CREATE OR REPLACE FUNCTION public\.set_updated_at\(\)[\s\S]{0,120}?BEGIN\s+NEW\.updated_at = now\(\);\s+RETURN NEW;/.test(schemaForDiff),
+      true,
+    );
+    check(
+      "updated_at を持つ表が実際にある (この検査が空振りしていない)",
+      /\n\s*updated_at\s+timestamptz/.test(schemaForDiff.match(/CREATE TABLE IF NOT EXISTS public\.app_settings \(([\s\S]*?)\n\);/)?.[1] ?? ""),
+      true,
+    );
+  }
 
   // 2026-12-10: FFLogs のレポートの URL の列は、画面からの保存と同じく http(s) と
   // 長さの上限を確かめる (取り込みは service role で列をそのまま書くので、
@@ -220,16 +284,47 @@ try {
 
 console.log("\n4. 配線");
 const actions = read("src/lib/server/data-import-actions.ts");
-for (const fn of ["countExistingImportRowsAction", "applyImportBatchAction"]) {
+const actionBody = (fn) => {
   const at = actions.indexOf(`export async function ${fn}(`);
-  const body = at < 0 ? "" : actions.slice(at, actions.indexOf("\nexport ", at + 1) < 0 ? undefined : actions.indexOf("\nexport ", at + 1));
+  if (at < 0) return "";
+  const next = actions.indexOf("\nexport ", at + 1);
+  return actions.slice(at, next < 0 ? undefined : next);
+};
+for (const fn of ["compareImportRowsAction", "applyImportBatchAction"]) {
+  const body = actionBody(fn);
   check(`${fn}: admin を確かめてから service role`, body.indexOf("assertAdminResult()") > 0 && body.indexOf("assertAdminResult()") < body.indexOf("createSupabaseServiceRoleClient()"), true);
   check(`${fn}: 種類に無い表を弾く入力検査を通す`, /const v = checkInput\(/.test(body), true);
+  // 確認と取り込みで同じ行を外す。確認は中身を比べた件数を返すので、外さないと
+  // 「この値は今の秘密と同じか」を件数から読めてしまう (2026-12-14)。
+  check(
+    `${fn}: 秘密になり得る設定キー・動いている仕組みの印を外してから DB に触る`,
+    body.indexOf("const rows = importableRows(input.table, v.rows);") > 0 &&
+      body.indexOf("const rows = importableRows(input.table, v.rows);") < body.indexOf("createSupabaseServiceRoleClient()"),
+    true,
+  );
 }
 check("入力検査は importKeyColumns で表を照合する", /const keyColumns = importKeyColumns\(part, table\);\s*if \(!keyColumns\) return/.test(actions), true);
 check("upsert は主キーで照合する (上書き)", /\.upsert\(rows, \{ onConflict: v\.keyColumns\.join\(","\), ignoreDuplicates: false \}\)/.test(actions), true);
-check("秘密になり得る設定キーは書かない", /input\.table === "app_settings"\s*\?\s*v\.rows\.filter\(\(r\) => !isSensitiveSettingKey/.test(actions), true);
+check(
+  "外す行: app_settings の、秘密になり得るキーと動いている仕組みの印",
+  /function importableRows\(table: string, rows: ImportRow\[\]\): ImportRow\[\] \{\s*if \(table !== "app_settings"\) return rows;\s*return rows\.filter\(\(r\) => \{\s*const key = String\(r\.key \?\? ""\);\s*return !isSensitiveSettingKey\(key\) && !isRuntimeStateSettingKey\(key\);/.test(actions),
+  true,
+);
 check("delete を使わない (ファイルに無い行は消さない)", /\.delete\(/.test(actions), false);
+{
+  const body = actionBody("compareImportRowsAction");
+  check("確認: 書き込まない", /\.(insert|update|upsert|delete|rpc)\(/.test(body), false);
+  check("確認: 純関数で 3 つに分け、件数だけを返す (行は返さない)", /return \{ ok: true, \.\.\.classifyImportRows\(rows, current, v\.keyColumns\) \};/.test(body), true);
+  check(
+    "確認: 1 回の照会が 1000 行を超えても読み切る (主キーの並びでページを送る)",
+    /query = query\.order\(column, \{ ascending: true \}\);/.test(body) &&
+      /await query\.range\(\s*page \* DIFF_PAGE,\s*page \* DIFF_PAGE \+ DIFF_PAGE - 1,\s*\)/.test(body) &&
+      body.includes("if (got.length < DIFF_PAGE) break;"),
+    true,
+  );
+  check("確認: ページの上限を超えたら「同じ」と言わずに失敗で返す", /if \(page >= DIFF_MAX_PAGES\) \{\s*return \{ ok: false, reason: "取り込みの確認で読む行が多すぎます" \};/.test(body), true);
+  check("確認と取り込みで、受け取る行の上限が同じ", (actions.match(/checkInput\(input\?\.part, input\?\.table, input\?\.rows, IMPORT_ROWS_MAX\)/g) ?? []).length, 2);
+}
 {
   const at = actions.indexOf("export async function applyImportBatchAction(");
   const body = actions.slice(at);
@@ -245,6 +340,22 @@ const importAt = panel.indexOf("const onImport = async");
 const importBody = panel.slice(importAt, panel.indexOf("\n  };", importAt));
 check("画面: 確認ダイアログのあとで取り込む", importBody.indexOf("await confirm(") > 0 && importBody.indexOf("await confirm(") < importBody.indexOf("applyImportBatchAction("), true);
 check("画面: 件数の確認が済むまで取り込めない", /disabled=\{busy !== null \|\| counts === null\}/.test(panel), true);
+{
+  const checkAt = panel.indexOf("const onCheck = async");
+  const checkBody = panel.slice(checkAt, panel.indexOf("\n  };", checkAt));
+  check(
+    "画面: 確認は取り込みと同じ塊で行を送る",
+    /chunkRowsBySize\(tb\.rows\)\.map\(\(rows\) => \(\{ tb, rows \}\)\)/.test(checkBody) && checkBody.includes("compareImportRowsAction({ part: parsed.part, table: tb.table, rows })"),
+    true,
+  );
+  check("画面: 確認は書き込みの Action を呼ばない", checkBody.includes("applyImportBatchAction("), false);
+  check("画面: 表ごとに 3 つの件数を出す", panel.includes("t.counts(c.added, c.changed, c.same)"), true);
+  check(
+    "画面: 確認ダイアログに 3 つの件数を渡す",
+    /t\.confirmDescription\(\s*m\.dataExport\.partLabel\(parsed\.part\),\s*sum\(\(c\) => c\.added\),\s*sum\(\(c\) => c\.changed\),\s*sum\(\(c\) => c\.same\),\s*\)/.test(importBody),
+    true,
+  );
+}
 
 if (failures > 0) {
   console.log(`\n${failures} check(s) failed`);

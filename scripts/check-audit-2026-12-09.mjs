@@ -274,7 +274,13 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
   check("解決先の確認を覚える仕組みは残っていない", !has(f, "RESOLUTION_OK_TTL_MS") && !has(f, "resolutionOk"));
   const actions = src("src/lib/server/data-import-actions.ts");
   check("断る側は分ける側と同じ上限", has(actions, "const IMPORT_ROWS_MAX = IMPORT_BATCH_MAX_ROWS;"));
-  check("動いている仕組みの印は書かない", has(actions, "!isRuntimeStateSettingKey(String(r.key ?? \"\"))"));
+  // 2026-12-14 (RG-9): 外す行の絞り方を `importableRows` にまとめ、確認と取り込みの
+  // 両方が通る形にした (配線の細かい確かめは check-data-import.mjs)。
+  check(
+    "動いている仕組みの印は書かない",
+    has(actions, "return !isSensitiveSettingKey(key) && !isRuntimeStateSettingKey(key);") &&
+      (actions.match(/const rows = importableRows\(input\.table, v\.rows\);/g) ?? []).length === 2,
+  );
   // 印のキーは data-export.ts に文字列で写してある。定義元と一致していること。
   const exportSrc = read("src/lib/data-export.ts");
   const defs = [
