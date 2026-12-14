@@ -391,6 +391,10 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Invalid status",
     "現在のユーザー情報が取得できません — OAuth scope が view-user-profile を含んでいるか確認してください":
       "Could not get the current user — check that the OAuth scope includes view-user-profile",
+    "画面のエラーの記録を消せませんでした":
+      "Could not clear the screen error records",
+    "画面のエラーの記録を読めませんでした":
+      "Could not load the screen error records",
     "画像が見つかりませんでした。アルバムが公開設定になっているかご確認ください":
       "No images were found. Check that the album is shared publicly",
     "画像サイズが 5MB を超えています":

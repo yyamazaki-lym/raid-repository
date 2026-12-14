@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useMessages } from "@/lib/i18n/client";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { reportClientError } from "@/lib/client-error-reporter";
 
 /**
  * Route-level error boundary for the (portal) segment.
@@ -24,6 +25,10 @@ export default function PortalError({
     // Surface to the browser console so it shows up in DevTools alongside
     // any other client logs.
     console.error("[portal-error]", error);
+    // 2026-12-14: サーバーにも 1 回送って残す (見た人のコンソールを開いて
+    // いなくても、どこで起きたかが admin の設定の「画面のエラー」に残る)。
+    // 送るもの・送らないものは `src/lib/client-error-report.ts`。
+    reportClientError(error);
   }, [error]);
   const m = useMessages();
 

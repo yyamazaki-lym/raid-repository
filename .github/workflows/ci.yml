@@ -79,3 +79,43 @@ jobs:
             echo "::endgroup::"
           done
           exit $status
+
+  # 本番と同じ `next build` (2026-12-14、監査 RJ-2)。
+  #
+  # これまで CI は eslint・tsc・検査の台本だけで、`next build` は Vercel の
+  # デプロイでしか走っていなかった。tsc が通ってもビルドで落ちる種類の誤り
+  # (server の部品を client から import する・route の設定の書き間違い・
+  # "use server" の制約 など) は、main に入ってデプロイが失敗するまで出ない。
+  # 上の lint と並べて走らせる (待ち時間は長い方に揃う)。
+  #
+  # - env は**置き場の値だけ** (本物の URL・鍵は渡さない)。fork からの PR でも
+  #   同じに走り、ログに秘密が出る余地が無い。ビルドは DB にも外にも取りに
+  #   行かない (ページはどれも要求のたびに描く)。取りに行くページを足して
+  #   ここが落ちるようになったら、そのページの作りを先に見直す
+  # - `.next/cache` は持ち越さない (前の出力が混ざった実例がある —
+  #   `next.config.ts` の `turbopackFileSystemCacheForBuild`)
+  # - ビルドの後に `scripts/assert-build-output.mjs` で、通っても気づけない
+  #   出力の形 (proxy が入っている・scrape-proxy が Edge のまま) を見る
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: next build
+        run: npx next build
+
+      - name: Build output checks
+        run: node scripts/assert-build-output.mjs

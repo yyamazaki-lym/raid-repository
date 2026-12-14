@@ -7,8 +7,11 @@ import { dbError } from "./db-error";
 import {
   CRON_ALERT_ENABLED_KEY,
   CRON_JOBS,
+  cronAuthFailureKey,
   cronStatusKey,
+  parseCronAuthFailure,
   parseCronStatus,
+  type CronAuthFailure,
   type CronJob,
   type CronStatus,
 } from "@/lib/cron-status";
@@ -25,7 +28,12 @@ const NOTIFY_CHANNEL_KEY = "native_schedule_discord_notify_channel_id";
 export async function getCronStatusAction(): Promise<
   | {
       ok: true;
-      jobs: Array<{ job: CronJob; status: CronStatus | null }>;
+      jobs: Array<{
+        job: CronJob;
+        status: CronStatus | null;
+        /** 認証で弾いた最後の呼び出し (2026-12-14、監査 RJ-5)。 */
+        authFailure: CronAuthFailure | null;
+      }>;
       alertEnabled: boolean;
       /** 通知先チャンネルが設定されているか (無いと ON にしても届かない)。 */
       alertChannelSet: boolean;
@@ -38,6 +46,7 @@ export async function getCronStatusAction(): Promise<
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
   const settings = await fetchAppSettings([
     ...CRON_JOBS.map(cronStatusKey),
+    ...CRON_JOBS.map(cronAuthFailureKey),
     CRON_ALERT_ENABLED_KEY,
     NOTIFY_CHANNEL_KEY,
   ]);
@@ -46,6 +55,7 @@ export async function getCronStatusAction(): Promise<
     jobs: CRON_JOBS.map((job) => ({
       job,
       status: parseCronStatus(settings[cronStatusKey(job)]),
+      authFailure: parseCronAuthFailure(settings[cronAuthFailureKey(job)]),
     })),
     alertEnabled: settings[CRON_ALERT_ENABLED_KEY] === "true",
     alertChannelSet: Boolean((settings[NOTIFY_CHANNEL_KEY] ?? "").trim()),
