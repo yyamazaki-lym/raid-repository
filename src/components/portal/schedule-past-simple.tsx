@@ -25,7 +25,8 @@ import {
   SessionMemoPopover,
   type SessionMemoPopoverHandle,
 } from "./session-memo-popover-lazy";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 
 // Stable reference for the realtime hook's initial param. Passing `[]`
 // inline creates a fresh array on every render, which trips the hook's
@@ -187,6 +188,7 @@ function DateChip({
   mode: ScheduleSourceMode;
 }) {
   const msg = useMessages();
+  const locale = useLocale();
   // Ref to the popover so the (separately-rendered) memo dot can
   // open it. Keeping the dot outside the popover wrapper preserves
   // the chip's left-to-right reading order: date → icons → dot.
@@ -231,7 +233,8 @@ function DateChip({
   const hasVideos = videoLinks.length > 0;
   const hasFallbackLogs = sessionLogs.length > 0;
   const hasVideoLogs = videoLinks.some((v) => Boolean(v.logsUrl));
-  const tooltip = `${session.rawDate}${decided ? msg.pastSimple.tipDecided : ""}${
+  // 2026-12-14: 英語表示では曜日を英語にする (照合のキーは session.rawDate のまま)。
+  const tooltip = `${localizeDateLabel(session.rawDate, locale)}${decided ? msg.pastSimple.tipDecided : ""}${
     holidayName ? " · " + holidayName : holiday ? msg.pastSimple.tipHoliday : ""
   }${hasVideos ? msg.pastSimple.tipVideos(videoLinks.length) : ""}${
     !hasVideoLogs && hasFallbackLogs ? " · FFLogs" : ""

@@ -91,6 +91,9 @@ export function NativeAutoConfirmSection({
         <strong>{m.nativeAutoConfirm.descriptionStrong}</strong>
         {m.nativeAutoConfirm.descriptionAfter}
       </p>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        {m.nativeAutoConfirm.countNote}
+      </p>
       <div className="flex items-center justify-between gap-2 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
         <span className="text-xs">
           {m.nativeAutoConfirm.toggleLabel}

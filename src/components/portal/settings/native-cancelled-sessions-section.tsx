@@ -8,7 +8,8 @@ import { toast } from "sonner";
 import { setNativeScheduleSessionStatusAction } from "@/lib/server/native-schedule-actions";
 import type { NativeCancelledSessionRow } from "@/lib/schedule/native-admin-client";
 import { useConfirm } from "@/components/portal/confirm-dialog";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
+import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { CollapsibleSection } from "./collapsible-section";
 
 /**
@@ -51,6 +52,10 @@ export function NativeCancelledSessionsSection({
   const router = useRouter();
   const confirm = useConfirm();
   const m = useMessages();
+  const locale = useLocale();
+  // 2026-12-14: 英語表示では曜日を英語にする (表示だけ。保存値は変えない)。
+  const labelOf = (s: NativeCancelledSessionRow): string =>
+    localizeDateLabel(formatDateLabel(s.parsed_date, s.day_of_week, s.raw_date), locale);
   const [pending, startTransition] = useTransition();
   // spinner を「押したボタン」にだけ出すための識別子 (`${id}:${next}`)。
   // pending boolean だけだと隣のボタンの icon まで spinner に変わる。
@@ -60,7 +65,7 @@ export function NativeCancelledSessionsSection({
     s: NativeCancelledSessionRow,
     next: "CANDIDATE" | "DECISION",
   ) => {
-    const label = formatDateLabel(s.parsed_date, s.day_of_week, s.raw_date);
+    const label = labelOf(s);
     const nextLabel =
       next === "DECISION"
         ? m.nativeCancelled.decisionLabel
@@ -113,7 +118,7 @@ export function NativeCancelledSessionsSection({
       ) : (
         <ul className="flex flex-col gap-1.5">
           {cancelledSessions.map((s) => {
-            const label = formatDateLabel(s.parsed_date, s.day_of_week, s.raw_date);
+            const label = labelOf(s);
             return (
               <li
                 key={s.id}

@@ -549,6 +549,11 @@ export const ja = {
       "候補日にアクティブメンバー全員が出欠を入れ、参加可能な人数が下の人数以上になったとき、その候補日を自動で",
     descriptionStrong: "確定",
     descriptionAfter: "に切り替えます。既定は OFF です。",
+    // 2026-12-14 (監査 RF-1): 数え方を説明に書く。予定の行の人数のチップ
+    // (○・遅刻・一部参加だけ) とは数え方が違うので、△ が多い日はチップの人数が
+    // 足りなくても確定する。作りは変えず、説明で分かるようにした。
+    countNote:
+      "「参加可能な人数」は、× 以外の回答をすべて数えます (△ などの未定も含みます)。予定の行に出る人数 (○・遅刻・一部参加だけ) とは数え方が違うので、△ が多い日は、行の人数が足りなく見えても確定します。",
     toggleLabel: "自動確定",
     toggleAria: "全員入力での自動確定 ON/OFF",
     minLabel: "必要な参加可能人数",
@@ -1462,6 +1467,8 @@ export const en: SettingsMessages = {
       "When every active member has answered for a candidate date and the number of available members reaches the count below, that date is automatically switched to ",
     descriptionStrong: "confirmed",
     descriptionAfter: ". Off by default.",
+    countNote:
+      "\"Available members\" counts every answer except × (including undecided ones such as △). This differs from the headcount shown on each event row (○, late and partial only), so a date with many △ answers can be confirmed even when the row's headcount looks short.",
     toggleLabel: "Auto-confirm",
     toggleAria: "Toggle auto-confirm when everyone has answered",
     minLabel: "Required available members",

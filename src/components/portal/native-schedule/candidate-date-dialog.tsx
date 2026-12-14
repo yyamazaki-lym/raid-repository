@@ -24,6 +24,7 @@ import {
 import {
   dowLabel,
   expandRecurringDates,
+  localizeDateLabel,
   parseRecurringDows,
   RECURRING_MAX_DATES,
 } from "@/lib/schedule/recurring-frames";
@@ -252,7 +253,8 @@ export function CandidateDateDialog({
         setError(sr(result.reason));
         return;
       }
-      toast.success(m.candidateDate.toastAdded(rawDate));
+      // 保存する値 (rawDate) は変えず、通知に出すときだけ曜日を表示言語に合わせる。
+      toast.success(m.candidateDate.toastAdded(localizeDateLabel(rawDate, locale)));
       setOpen(false);
       router.refresh();
     });

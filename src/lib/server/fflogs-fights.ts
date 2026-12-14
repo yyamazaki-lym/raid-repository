@@ -23,6 +23,7 @@ import {
   VIA_FALLBACK_MARK,
 } from "@/lib/fflogs-detail-retry";
 import { notifyLogsEvents } from "./logs-notify";
+import { realignPullNoteCategories } from "./pull-note-category-sync";
 import {
   fetchFflogsGuildReports,
   fetchFflogsRecentOwnReports,
@@ -1259,6 +1260,13 @@ async function syncFflogsFightsUnlocked(opts?: {
   } catch (e) {
     console.warn("[fflogs-fights] trash cleanup failed:", e);
   }
+
+  // (b') 2026-12-14 監査 RH-1: ミス注釈のコンテンツを、pull のいまの
+  //      コンテンツに合わせ直す。上の取り込み (決め直し) と (a) で pull の
+  //      コンテンツが変わっても、注釈は書いた時点の値のままだった。レポートを
+  //      指定せずに呼ぶので、この直しより前にずれた注釈もここで合う。注釈が
+  //      0 件なら読み取り 1 本で終わる。投げない (失敗は warn に出る)。
+  await realignPullNoteCategories();
 
   // (c) 取り込んだレポート → 同日動画への logs_url 橋渡し (2026-08-28)。
   //     URL インポートで入れたレポートは既存の auto-linker (一覧ベース) を

@@ -294,6 +294,9 @@ export const ja = {
     // L-10 (2026-09-09): 複数指定 + コンテンツごとの上書き。
     rolesAre: (roles: string): string => `ロール: ${roles}`,
     add: "ジョブを追加",
+    // 2026-12-14 (監査 RI-11): キーボードで選んだだけでは追加しない。
+    addChosen: (job: string): string => `${job} を追加`,
+    addChosenHint: "Enter で追加、Esc で取り消します。",
     remove: (job: string): string => `${job} を外す`,
     none: "未設定",
     scopeDefault: "既定 (すべてのコンテンツ)",
@@ -995,6 +998,8 @@ export const en: CoreMessages = {
     hint: 'Set your job to filter the mitigation table by "My role" or "Only mine".',
     rolesAre: (roles) => `Roles: ${roles}`,
     add: "Add a job",
+    addChosen: (job) => `Add ${job}`,
+    addChosenHint: "Press Enter to add, Esc to cancel.",
     remove: (job) => `Remove ${job}`,
     none: "Not set",
     scopeDefault: "Default (all contents)",
