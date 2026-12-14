@@ -526,6 +526,20 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
   }
   check("ジョブの保存の完了は role=\"status\"", has(src("src/components/portal/my-job-picker.tsx"), 'role="status"'));
 
+  console.log("RI-11 の続き: ジョブのチップの × で外した後、フォーカスがページの先頭に落ちない (2026-12-14)");
+  {
+    const picker = src("src/components/portal/my-job-picker.tsx");
+    const removeAt = picker.indexOf("const remove = (key: string) => {");
+    const removeBody = removeAt < 0 ? "" : picker.slice(removeAt, picker.indexOf("\n  };", removeAt));
+    check("外す前に、隣のチップ (無ければ 1 つ前) の × か追加の select を選ぶ", has(removeBody, "const neighbor = rest[i] ?? rest[i - 1];") && has(removeBody, ": selectRef.current;"));
+    check("フォーカスを移してから保存する", removeBody.indexOf("target?.focus();") > 0 && removeBody.indexOf("target?.focus();") < removeBody.indexOf("save(rest);"));
+    check("保存中の操作は無視する", has(removeBody, "if (pending) return;"));
+    // 保存中に disabled にすると、移したフォーカスがすぐ外れる (select も同じ理由で外してある)。
+    const chips = picker.slice(picker.indexOf("{current.map((key) => ("), picker.indexOf("</ul>"));
+    check("チップの × は、保存中も disabled にしない (aria-disabled)", chips.length > 0 && !has(chips, "disabled={pending}") && has(chips, "aria-disabled={pending || undefined}"));
+    check("追加の select も、保存中に disabled にしない", !/<select[^>]*\sdisabled=/.test(picker));
+  }
+
   console.log("RI-7 placeholder だけだった欄に名前がある");
   {
     const notify = src("src/components/portal/settings/native-discord-notify-section.tsx");
