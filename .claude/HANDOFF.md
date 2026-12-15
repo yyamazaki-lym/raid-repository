@@ -12,7 +12,7 @@
 
 - **Repo**: https://github.com/yyamazaki-lym/raid-repository
 - **Path**: `D:\workd\raid-repository`
-- **Stack**: Next.js 16.4 (Turbopack) / React 19.2 / Supabase / Tailwind v4 / @base-ui/react / Upstash Redis (レート制限・キャッシュ)
+- **Stack**: Next.js 16.5 (Turbopack) / React 19.3 / Supabase / Tailwind v4 / @base-ui/react / Upstash Redis (レート制限・キャッシュ)
 - **Deploy**: Vercel auto-deploy from `main`
 - **Version**: `2.19 (2026-12-15)`。`package.json#version` は `1.9.38` のまま (履歴マーカー)、UI は `RELEASES[0].version + .date` を表示 (値は `src/lib/changelog-meta.ts`)
 - **Next.js 16 注意**: 破壊的変更含む。`node_modules/next/dist/docs/` を参照すること (詳細は `AGENTS.md`)
