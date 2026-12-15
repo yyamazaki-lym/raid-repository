@@ -205,7 +205,11 @@ console.log("\nL Server Action の入力と返す値");
   check(
     "取り込み: リンクの URL 列を確かめてから書く",
     /if \(input\.table === "category_links"\) \{\s*const bad = rows\.filter\(\(r\) => !linkRowUrlsAreSafe\(r\)\)\.length;/.test(importer) &&
-      importer.indexOf("linkRowUrlsAreSafe(r)") < importer.indexOf(".upsert(rows,"),
+      // 2026-12-15: 書くのは「今と違う行」だけになった (`toWrite`)。URL の確かめは
+      // ファイルの全部の行に掛ける (中身が同じ行でも、通らない URL があれば断る)。
+      importer.includes(".upsert(toWrite,") &&
+      !importer.includes(".upsert(rows,") &&
+      importer.indexOf("linkRowUrlsAreSafe(r)") < importer.indexOf(".upsert(toWrite,"),
     true,
   );
 }

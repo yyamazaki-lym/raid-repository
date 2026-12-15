@@ -91,8 +91,10 @@ export function parseDeathLeadUp(
     const auras = extractAuras(res?.["auras"] ?? ev["auras"]);
     out.push({
       t: Math.max(0, Math.round(rel)),
-      // FFXIV ではジョブ名が icon / type に入る (death_events と同じ)。
-      job: str(ev["icon"]) ?? str(ev["type"]) ?? null,
+      // FFXIV ではジョブ名が icon / type に入る (death_events と同じ)。ただし
+      // events の `type` は出来事の種類 (`death` など、小文字) のこともあるので、
+      // ジョブ名の形 (大文字で始まる) のときだけ使う (下の `jobFromType`)。
+      job: str(ev["icon"]) ?? jobFromType(ev["type"]),
       ability: abilityObj ? str(abilityObj["name"]) : null,
       hp: res ? num(res["hitPoints"]) : null,
       maxHp: res ? num(res["maxHitPoints"]) : null,
@@ -103,6 +105,40 @@ export function parseDeathLeadUp(
   }
   out.sort((a, b) => a.t - b.t);
   return out;
+}
+
+/**
+ * `type` をジョブ名として使えるか (2026-12-15)。
+ *
+ * 本番の実データでは、死亡イベントの `type` は `"death"` (出来事の種類) で、
+ * ジョブ名は入っていなかった。そのまま略称にすると「DEA」と出ていた。
+ * FFLogs のジョブ名は `WhiteMage` のように大文字で始まり、出来事の種類は
+ * 小文字なので、大文字で始まるものだけをジョブ名として読む。
+ */
+function jobFromType(v: unknown): string | null {
+  const s = str(v);
+  return s !== null && /^[A-Z]/.test(s) ? s : null;
+}
+
+/**
+ * 取れた行に、時刻のほかの情報 (ジョブ・致命技・HP・シールド・効果) が 1 つでも
+ * あるか (2026-12-15)。
+ *
+ * 本番の実データでは `events(dataType: Deaths)` が時刻しか返さず、画面には
+ * 「8:13 DEA」のような行だけが並んでいた (読んでも何も分からない)。時刻は
+ * 上の死亡の一覧に既にあるので、時刻しか無いときは行を出さず、取れなかったと
+ * 伝える (`pull-detail-panel.tsx`)。取り方そのものの直しは残っている
+ * (`docs/backlog.md` の L-25)。
+ */
+export function leadUpHasDetail(deaths: readonly LeadUpDeath[]): boolean {
+  return deaths.some(
+    (d) =>
+      d.job !== null ||
+      d.ability !== null ||
+      d.hp !== null ||
+      d.shield !== null ||
+      d.auras.length > 0,
+  );
 }
 
 /** `{data: [...]}` / `{events: {data: [...]}}` / 素の配列を受ける。 */

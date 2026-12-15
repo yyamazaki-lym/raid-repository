@@ -82,6 +82,10 @@ export function SubTabs({
     };
     const check = () => {
       raf = 0;
+      // 隠れている (display: none。Suspense が中身を隠した間など) ときは位置が
+      // 取れず、top が 0 で返る。それを「貼り付いた」と読むと stuck が立つので、
+      // 見えていない間は判定しない (2026-12-15。action-slot.tsx の注記)。
+      if (sentinel.getClientRects().length === 0) return;
       const top = sentinel.getBoundingClientRect().top;
       if (!stuckRef.current && top < STICK_AT) apply(true);
       else if (stuckRef.current && top > UNSTICK_AT) apply(false);

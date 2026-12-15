@@ -152,10 +152,14 @@ export function jobAbbr(job: string | null | undefined): string {
 /**
  * FFLogs の時刻 (レポート開始からの相対 ms) を pull 開始からの相対 ms に直す。
  *
- * Summary table の `deathTime` と fights の `phaseTransitions[].startTime` は
- * ともにレポート相対で、fight の `startTime` / `endTime` も同じ基準。念のため
- * 「既に pull 相対 (0 〜 戦闘時間) で来た」場合も受け付け、どちらにも
- * 収まらない値は捨てる (範囲外の値を保存して表示を壊さない)。
+ * fights の `phaseTransitions[].startTime` はレポート相対で、fight の
+ * `startTime` / `endTime` も同じ基準。念のため「既に pull 相対 (0 〜 戦闘時間)
+ * で来た」場合も受け付け、どちらにも収まらない値は捨てる (範囲外の値を保存して
+ * 表示を壊さない)。
+ *
+ * ⚠ Summary table の `deathTime` には使わない (下の `deathTimeToFightRelativeMs`)。
+ * あちらは pull 相対で返るので、レポート相対を先に試すこの関数に通すと、
+ * レポートの 1 本目の pull で時刻がずれる。
  */
 export function toFightRelativeMs(
   value: number,
@@ -176,6 +180,42 @@ export function toFightRelativeMs(
 }
 
 /**
+ * Summary table の `deathEvents[].deathTime` を pull 開始からの相対 ms に直す
+ * (2026-12-15)。**pull 相対を先に試す。**
+ *
+ * `deathTime` は pull の開始からの ms で返る。以前は `toFightRelativeMs`
+ * (レポート相対を先に試す) に通していたので、レポートの 1 本目の pull
+ * (レポートの開始から数十秒で始まる) では、pull 相対の値が「レポート相対の
+ * 範囲」にも収まってしまい、pull の開始までの秒数ぶん早い時刻で保存していた。
+ * 本番の 2 つのレポートで、1 本目の pull の死亡が 43〜45 秒早く、全滅の最後の
+ * 死亡が pull の終わりの 45 秒前に並んでいた (2 本目以降は合っていた。
+ * 死亡の直前の読み取り = events API の時刻とも、1 本目だけ食い違っていた)。
+ * 2 本目以降でも、pull の中の経過時間が「その pull がレポートの何秒目に
+ * 始まったか」を超えると同じずれが起きる (20 分のレポートの 2 本目が 12 分
+ * 続いた場合など)。
+ *
+ * レポート相対の値が来た場合 (pull 相対の範囲に収まらない大きな値) は、
+ * 従来どおりレポート相対として読む。
+ */
+export function deathTimeToFightRelativeMs(
+  value: number,
+  fightStartMs: number,
+  fightEndMs: number,
+): number | null {
+  if (!Number.isFinite(value)) return null;
+  const duration = Math.max(0, fightEndMs - fightStartMs);
+  // 戦闘終了直後の死亡 (ワイプ判定の後に倒れる) を拾うための余白。
+  const slack = 5_000;
+  if (value >= 0 && value <= duration + slack) {
+    return Math.round(value);
+  }
+  if (value >= fightStartMs - slack && value <= fightEndMs + slack) {
+    return Math.max(0, Math.round(value - fightStartMs));
+  }
+  return null;
+}
+
+/**
  * Summary table の `deathEvents` を保存形に変換する。
  * 入力は FFLogs の JSON そのまま (形が違う要素は黙って捨てる)。
  */
@@ -189,9 +229,15 @@ export function extractDeathEvents(
   for (const raw of deathEvents) {
     if (!raw || typeof raw !== "object") continue;
     const e = raw as Record<string, unknown>;
-    const deathTime = numberOrNull(e["deathTime"] ?? e["timestamp"]);
-    if (deathTime === null) continue;
-    const t = toFightRelativeMs(deathTime, fightStartMs, fightEndMs);
+    // `deathTime` は pull 相対 (上の注記)。`timestamp` しか無い形は events API と
+    // 同じレポート相対として読む。
+    const deathTime = numberOrNull(e["deathTime"]);
+    const timestamp = deathTime === null ? numberOrNull(e["timestamp"]) : null;
+    if (deathTime === null && timestamp === null) continue;
+    const t =
+      deathTime !== null
+        ? deathTimeToFightRelativeMs(deathTime, fightStartMs, fightEndMs)
+        : toFightRelativeMs(timestamp as number, fightStartMs, fightEndMs);
     if (t === null) continue;
     // FFXIV では `icon` / `type` の両方にジョブ名が入る (WCL 由来の
     // フィールド名)。どちらか文字列であればそれを使う。

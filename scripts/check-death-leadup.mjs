@@ -17,7 +17,7 @@
  *   通るので壊れていることに気付けない)。
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -141,6 +141,39 @@ try {
   );
   check("配列でなければ空", m.parseDeathLeadUp(null, START, END), []);
   check("data が無ければ空", m.parseDeathLeadUp({ foo: 1 }, START, END), []);
+
+  // 2026-12-15: 本番の実データでは、死亡イベントは時刻と `type: "death"` だけだった
+  // (致命技も資源も無い)。画面には「8:13 DEA」のような行だけが並んでいた。
+  console.log("\n[本番で見た形: 時刻と type: \"death\" だけ]");
+  {
+    const bare = m.parseDeathLeadUp(
+      { data: [
+        { timestamp: START + 493_000 - 13_000, type: "death", sourceID: 3, targetID: 3, fight: 1 },
+        { timestamp: START + 479_000, type: "death", sourceID: 5, targetID: 5, fight: 1 },
+      ] },
+      START,
+      END,
+    );
+    check("行は読める (時刻は pull 相対)", bare.map((d) => d.t), [479_000, 480_000]);
+    check("出来事の種類 (death) をジョブ名にしない (以前は DEA と出ていた)", bare.map((d) => d.job), [null, null]);
+    check("時刻しか無い → 詳細なし", m.leadUpHasDetail(bare), false);
+    check("(対照) 最初の例 (HP・効果つき) は詳細あり", m.leadUpHasDetail(parsed), true);
+    check("0 件は詳細なし", m.leadUpHasDetail([]), false);
+    const one = (over) => [{ t: 1, job: null, ability: null, hp: null, maxHp: null, shield: null, auras: [], damageDown: false, ...over }];
+    check(
+      "ジョブ・致命技・HP・シールド・効果のどれか 1 つでもあれば詳細あり",
+      [one({ job: "Bard" }), one({ ability: "A" }), one({ hp: 0 }), one({ shield: 0 }), one({ auras: [{ name: "x", id: 1, stacks: null }] })].map((d) => m.leadUpHasDetail(d)),
+      [true, true, true, true, true],
+    );
+    check("type がジョブ名の形 (大文字で始まる) なら今までどおり使う", m.parseDeathLeadUp([{ timestamp: START, type: "DarkKnight" }], START, END)[0].job, "DarkKnight");
+    check("icon があれば type より先に使う", m.parseDeathLeadUp([{ timestamp: START, icon: "Sage", type: "death" }], START, END)[0].job, "Sage");
+    const panel = readFileSync("src/components/portal/logs/pull-detail-panel.tsx", "utf8").replace(/\r\n/g, "\n");
+    check(
+      "画面: 時刻しか無いときは行を並べず、取れなかったと伝える",
+      /if \(!leadUpHasDetail\(leadUp\.deaths\)\) \{\s*return \(\s*<span[^>]*>\s*\{m\.logs\.leadUpTimeOnly\}/.test(panel),
+      true,
+    );
+  }
 
   console.log("\n[書式]");
   check("HP と割合", m.formatLeadUpHp(4_500, 150_000), "4500 / 150000 (3%)");

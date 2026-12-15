@@ -100,6 +100,37 @@ export function classifyAttendanceSymbol(
 }
 
 /**
+ * 記号 1 個の分類が「参加できる見込み」に入るか (参加可・遅刻・時間帯つき参加可)。
+ *
+ * 行の人数 (`availableCount`) と、全員入力での自動確定
+ * (`native-schedule-auto-confirm.ts`) が **同じ 3 種** を数えるための関数
+ * (2026-12-15、監査 RF-1 の決定)。以前の自動確定は「× 以外」を数えていて、
+ * 未定 (△) や辞書に無い記号も頭数に入り、行の人数が足りないのに確定していた。
+ */
+export function isAvailableKind(kind: AttendanceSymbolKind): boolean {
+  return kind === "ok" || kind === "late" || kind === "partial";
+}
+
+/**
+ * 記号の一覧から、自動確定の判定に使う数を出す。
+ *
+ * `symbols` はアクティブメンバー 1 人につき 1 個 (回答が無い人は null / undefined)。
+ * 未回答が 1 人でもいれば `unanswered` が 1 以上になり、呼び出し側は確定しない。
+ */
+export function countForAutoConfirm(
+  symbols: ReadonlyArray<string | null | undefined>,
+): { unanswered: number; available: number } {
+  let unanswered = 0;
+  let available = 0;
+  for (const raw of symbols) {
+    const kind = classifyAttendanceSymbol(raw);
+    if (kind === "unanswered") unanswered += 1;
+    else if (isAvailableKind(kind)) available += 1;
+  }
+  return { unanswered, available };
+}
+
+/**
  * 1 セッションの内訳を数える。
  *
  * `members` は表に出ている人の一覧 (`userId` と表示名)。`attendances` は
@@ -144,6 +175,7 @@ export function summarizeAttendance(
  * 未定は入れない。
  */
 export function availableCount(summary: AttendanceSummary): number {
+  // 足す 3 種は `isAvailableKind` と同じ (検査が両方を同じ入力で突き合わせる)。
   return summary.ok + summary.late + summary.partial;
 }
 

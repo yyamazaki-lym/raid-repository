@@ -22,6 +22,10 @@ export type DataInitCounts = {
   fflogs_fights: number;
   fflogs_report_syncs: number;
   fflogs_report_videos: number;
+  // 2026-12-15 (監査 RG-4 + RH-3 の決定): 選んだときだけ消す 3 表。選ばなければ 0。
+  fflogs_report_blocklist: number;
+  fflogs_attendance_actuals: number;
+  fflogs_attendance_unresolved: number;
   category_link_reads: number;
   fflogs_notify_state: number;
   recruitment_templates: number;
@@ -43,6 +47,22 @@ export type DataInitResult =
   | { ok: false; reason: string; partial?: Partial<DataInitCounts> };
 
 /**
+ * 全データ初期化で、消すかどうかを選べる範囲 (2026-12-15、監査 RG-4 + RH-3 の決定)。
+ *
+ * どちらも省くと今までどおりの動き (設定は消す・3 表は消さない)。
+ */
+export type DataInitOptions = {
+  /** アプリ設定 (`app_settings`) も消す。既定は true。 */
+  deleteSettings?: boolean;
+  /**
+   * 除外したレポート (`fflogs_report_blocklist`) と、出席の突合の 2 表
+   * (`fflogs_attendance_actuals` / `fflogs_attendance_unresolved`) も消す。
+   * 既定は false。
+   */
+  deleteLogExtras?: boolean;
+};
+
+/**
  * TODO #23 (2.1): サイト全体のアプリデータを削除して初期化する。
  *
  * 削除対象:
@@ -60,9 +80,21 @@ export type DataInitResult =
  *   - tags (FK 無し、target_id で論理参照のみ)
  *   - schedule_past_sessions / schedule_session_memos
  *   - app_settings (Schedule URL / FFLogs username / Discord channel ID
- *     / FFLogs match keywords 等)
+ *     / FFLogs match keywords 等) — **選べる** (`deleteSettings`、既定は消す)。
+ *     全部消すと、スケジュールの方式・通知の ON/OFF・発見元の初期設定の済みの
+ *     印も消える。残すを選ぶと、表ごと触らない (キーを選んで残すことはしない)
+ *
+ * 選んだときだけ消すもの (`deleteLogExtras`、既定は消さない):
+ *   - fflogs_report_blocklist (除外したレポート。消すと、次の同期でそのレポートが
+ *     戻ってくる)
+ *   - fflogs_attendance_actuals / fflogs_attendance_unresolved (出席の突合)。
+ *     自前作成式のスケジュールの表 (予定・メンバー・出欠) はこの操作の対象外で、
+ *     突合はその一族なので既定では残す (メンバーが残るのに出席の履歴だけ消えると、
+ *     履歴が黙って欠ける — schema.sql 6b-9 の注記)。一方、練習ログを消した後に
+ *     突合だけ残ると、元の pull が無い数字が残る。どちらを取るかを画面で選ぶ
  *
  * 残すもの:
+ *   - 自前作成式のスケジュール (native_schedule_* の表)
  *   - secrets (FFLogs OAuth token / session cookie — 再ログイン省力化)
  *   - storage の category-backgrounds bucket オブジェクト (DB 行が消えれば
  *     参照 URL は無くなる、ガベージとしてストレージ残置でも害なし。
@@ -74,11 +106,28 @@ export type DataInitResult =
  * 削除済件数を `partial` として返す。完全な atomic delete が必要に
  * なったら PL/pgSQL function (RPC) 化を検討。
  */
-export async function initializeAllDataAction(): Promise<DataInitResult> {
+export async function initializeAllDataAction(
+  options?: DataInitOptions,
+): Promise<DataInitResult> {
   const auth = await assertAdminResult();
   if (!auth.ok) {
     return { ok: false, reason: "ADMIN ロールが必要です" };
   }
+  // 引数はブラウザから来る。形が違うものを既定に読み替えて消し始めない
+  // (取り消せない操作なので、読めない指定は断る)。
+  if (options !== undefined) {
+    const shapeOk =
+      typeof options === "object" &&
+      options !== null &&
+      !Array.isArray(options) &&
+      (options.deleteSettings === undefined ||
+        typeof options.deleteSettings === "boolean") &&
+      (options.deleteLogExtras === undefined ||
+        typeof options.deleteLogExtras === "boolean");
+    if (!shapeOk) return { ok: false, reason: "初期化の指定が不正です" };
+  }
+  const deleteSettings = options?.deleteSettings !== false;
+  const deleteLogExtras = options?.deleteLogExtras === true;
 
   const supabase = await createClient();
   const counts: DataInitCounts = {
@@ -91,6 +140,9 @@ export async function initializeAllDataAction(): Promise<DataInitResult> {
     fflogs_fights: 0,
     fflogs_report_syncs: 0,
     fflogs_report_videos: 0,
+    fflogs_report_blocklist: 0,
+    fflogs_attendance_actuals: 0,
+    fflogs_attendance_unresolved: 0,
     category_link_reads: 0,
     fflogs_notify_state: 0,
     recruitment_templates: 0,
@@ -123,6 +175,11 @@ export async function initializeAllDataAction(): Promise<DataInitResult> {
     { table: "fflogs_fights", pk: "id" },
     { table: "fflogs_report_syncs", pk: "report_code" },
     { table: "fflogs_report_videos", pk: "id" },
+    // 2026-12-15: 選んだときだけ消す 3 表 (下の `OPTIONAL_STEPS` で外す)。
+    // 出席の突合の主キーは 2 列なので、NOT NULL の先頭の列で全行を指す。
+    { table: "fflogs_report_blocklist", pk: "report_code" },
+    { table: "fflogs_attendance_actuals", pk: "report_code" },
+    { table: "fflogs_attendance_unresolved", pk: "character_name" },
     // W-35 (2026-09-07): 通知の「前回どこまで送ったか」。categories の FK
     // CASCADE でも消えるが、件数を別カウントで見せたいので明示削除する。
     { table: "fflogs_notify_state", pk: "category_id" },
@@ -152,9 +209,20 @@ export async function initializeAllDataAction(): Promise<DataInitResult> {
   const SERVICE_ROLE_ONLY = new Set<keyof DataInitCounts>([
     "fflogs_notify_state",
     "category_link_reads",
+    "fflogs_attendance_actuals",
+    "fflogs_attendance_unresolved",
+  ]);
+
+  // 選べる範囲。false の表は飛ばす (件数は 0 のまま返る)。
+  const OPTIONAL_STEPS = new Map<keyof DataInitCounts, boolean>([
+    ["app_settings", deleteSettings],
+    ["fflogs_report_blocklist", deleteLogExtras],
+    ["fflogs_attendance_actuals", deleteLogExtras],
+    ["fflogs_attendance_unresolved", deleteLogExtras],
   ]);
 
   for (const step of steps) {
+    if (OPTIONAL_STEPS.get(step.table) === false) continue;
     const client = SERVICE_ROLE_ONLY.has(step.table) ? serviceRole : supabase;
     const { data, error } = await client
       .from(step.table)

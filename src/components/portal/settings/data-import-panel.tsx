@@ -23,7 +23,11 @@ import {
 
 /** 表ごとの確認の件数 (追加 / 上書きで中身が変わる / 中身が同じ)。 */
 type Counts = Record<string, ImportDiffCounts>;
-type Results = Record<string, { written: number; failedBatches: number; reason?: string }>;
+/** 表ごとの取り込みの結果。`unchanged` は、今と中身が同じで書かなかった行 (2026-12-15)。 */
+type Results = Record<
+  string,
+  { written: number; unchanged: number; failedBatches: number; reason?: string }
+>;
 
 /**
  * 書き出したデータの取り込み直し (2026-10-05、監査 F-3 の残り)。admin のみ
@@ -38,6 +42,9 @@ type Results = Record<string, { written: number; failedBatches: number; reason?:
  * 2026-12-14 監査 RG-9: 確認は、上書きになる行のうち **中身が実際に変わる行**
  * と **今と同じ行** を分けて見せる (以前は主キーの重なりだけで、書き出した
  * 直後のファイルと、今の値を巻き戻す古いファイルの区別が付かなかった)。
+ *
+ * 2026-12-15: 取り込みは **今と同じ行を書かない** (結果に「同じなので書かない
+ * N 行」と出す)。以前は同じ行も上書きし、更新時刻だけが新しくなっていた。
  */
 export function DataImportPanel() {
   const m = useMessages();
@@ -155,7 +162,7 @@ export function DataImportPanel() {
     );
     setProgress({ done: 0, total: batches.length });
     try {
-      for (const tb of parsed.tables) out[tb.table] = { written: 0, failedBatches: 0 };
+      for (const tb of parsed.tables) out[tb.table] = { written: 0, unchanged: 0, failedBatches: 0 };
       let done = 0;
       for (const { tb, rows } of batches) {
         let r: Awaited<ReturnType<typeof applyImportBatchAction>>;
@@ -166,8 +173,10 @@ export function DataImportPanel() {
           r = { ok: false, reason: e instanceof Error ? e.message : String(e) };
         }
         const cur = out[tb.table]!;
-        if (r.ok) cur.written += r.written;
-        else {
+        if (r.ok) {
+          cur.written += r.written;
+          cur.unchanged += r.unchanged;
+        } else {
           cur.failedBatches += 1;
           cur.reason ??= r.reason;
         }
@@ -257,8 +266,8 @@ export function DataImportPanel() {
                   {res && (
                     <span className={res.failedBatches > 0 ? "text-rose-300" : "text-emerald-300"}>
                       {res.failedBatches > 0
-                        ? t.resultFailed(res.written, res.failedBatches, sr(res.reason))
-                        : t.resultOk(res.written)}
+                        ? t.resultFailed(res.written, res.unchanged, res.failedBatches, sr(res.reason))
+                        : t.resultOk(res.written, res.unchanged)}
                     </span>
                   )}
                 </li>

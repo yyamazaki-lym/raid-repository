@@ -43,7 +43,7 @@ try {
     writeFileSync(fp, readFileSync(fp, "utf8").replace(
       /(from\s+["'])(\.\.?\/[^"']+?)(?<!\.js)(["'])/g, "$1$2.js$3"));
   }
-  const { summarizeAttendance, availableCount, attendanceStage } = await import(
+  const { summarizeAttendance, availableCount, attendanceStage, countForAutoConfirm, isAvailableKind, classifyAttendanceSymbol } = await import(
     pathToFileURL(join(outDir, "schedule", "attendance-summary.js")).href
   );
 
@@ -132,6 +132,35 @@ try {
     "short",
   );
   check("メンバー 0 人なら short", attendanceStage(summarizeAttendance([], {}), 8), "short");
+
+  // 2026-12-15 (監査 RF-1 の決定): 全員入力での自動確定は、行の人数と同じ 3 種
+  // (参加可・遅刻・時間帯つき参加可) だけを数える。以前は「× 以外」を数えていて、
+  // △ が多い日は行の人数が足りないのに確定していた。
+  console.log("\n自動確定の数え方 (行の人数と同じ)");
+  check("△ は数えない (7 人 + △ 1 人 = 7)", countForAutoConfirm(["◯","◯","◯","◯","◯","◯","◯","△"]), { unanswered: 0, available: 7 });
+  check("× は数えない", countForAutoConfirm(["◯","×","×"]), { unanswered: 0, available: 1 });
+  check("遅刻と時間帯つきの参加は数える", countForAutoConfirm(["◯","⏰","昼","夜","早","全","○"]), { unanswered: 0, available: 7 });
+  check("辞書に無い記号は数えない (以前は × 以外なので数えていた)", countForAutoConfirm(["◯","?","行けたら","x","✕"]), { unanswered: 0, available: 1 });
+  check("未回答 (－ / 空 / 回答なし) は未回答に数え、参加可能には入れない", countForAutoConfirm(["◯","－","",null,undefined,"  "]), { unanswered: 5, available: 1 });
+  check("0 人", countForAutoConfirm([]), { unanswered: 0, available: 0 });
+  // 行の人数 (availableCount) と、同じ回答で必ず同じ数になる (定義が 2 つに割れない)。
+  const ALL_SYMBOLS = ["◯","○","全","⏰","昼","夜","早","△","×","x","?","－","-","ー",""," ","行けたら"];
+  const mismatches = [];
+  for (let seed = 0; seed < 300; seed += 1) {
+    const picks = members.map((_, i) => ALL_SYMBOLS[(seed * 7 + i * 13 + ((seed >> 3) * (i + 1))) % ALL_SYMBOLS.length]);
+    const row = availableCount(summarizeAttendance(members, answers(picks)));
+    const auto = countForAutoConfirm(picks).available;
+    if (row !== auto) mismatches.push([picks, row, auto]);
+  }
+  check("300 通りの回答で、行の人数と自動確定の数が一致する", mismatches, []);
+  check("数える分類は 3 つだけ", ["unanswered","ok","late","partial","undecided","no","other"].filter(isAvailableKind), ["ok","late","partial"]);
+  check("(対照) 以前の数え方 (× 以外) なら △ と辞書外も入る", ["◯","△","?","×"].filter((s) => !["×","x","X","✕","✖"].includes(s)).length, 3);
+  check("(対照) △ の分類は undecided", classifyAttendanceSymbol("△"), "undecided");
+  // Server 側の実物が、この関数を通して数えている (別の集合を持ち直していない)。
+  const autoSrc = readFileSync("src/lib/server/native-schedule-auto-confirm.ts", "utf8").replace(/\r\n/g, "\n");
+  check("自動確定は countForAutoConfirm で数える", /const \{ unanswered, available \} = countForAutoConfirm\(\s*members\.map\(\(m\) => symbolBy\.get\(m\.discord_user_id\)\),\s*\);/.test(autoSrc), true);
+  check("自動確定に「× 以外」の集合が残っていない", /UNAVAILABLE_SYMBOLS/.test(autoSrc), false);
+  check("未回答が 1 人でもいれば確定しない", /if \(unanswered > 0\) \{\s*return \{ confirmed: false, reason: "未入力のメンバーがいる" \};/.test(autoSrc), true);
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

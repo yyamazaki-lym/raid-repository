@@ -8,7 +8,7 @@
  * から確認したフィールド名) に対する契約検証という位置づけ。
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -85,6 +85,67 @@ try {
     ],
   );
   check("配列以外は空", m.extractDeathEvents(null, START, END), []);
+
+  // 2026-12-15: Summary table の deathTime は pull 相対で返る。以前はレポート相対を
+  // 先に試していたので、レポートの 1 本目の pull (開始から数十秒で始まる) では、
+  // pull の開始までの秒数ぶん早い時刻で保存していた (本番の 2 レポートで 43〜45 秒)。
+  console.log("\n[死亡の時刻: レポートの 1 本目の pull]");
+  {
+    // 本番で見た形: レポートの開始から 43 秒で始まり、8 分 37 秒続いた pull。
+    const S1 = 43_000;
+    const E1 = S1 + 517_000;
+    const at = (min, sec) => (min * 60 + sec) * 1000;
+    check("pull 相対の 8:13 は 8:13 のまま (以前は 7:30 になっていた)", m.deathTimeToFightRelativeMs(at(8, 13), S1, E1), at(8, 13));
+    check("(対照) レポート相対を先に試す読み方では 43 秒早くなる", m.toFightRelativeMs(at(8, 13), S1, E1), at(7, 30));
+    check("pull の開始直後の死亡 (0:10) もそのまま", m.deathTimeToFightRelativeMs(at(0, 10), S1, E1), at(0, 10));
+    check("pull の終わり直後 (余白内) は許容", m.deathTimeToFightRelativeMs(517_000 + 3_000, S1, E1), 520_000);
+    check("pull の長さを大きく超える値は、レポート相対としても収まらなければ捨てる", m.deathTimeToFightRelativeMs(5_000_000, S1, E1), null);
+    const first = m.extractDeathEvents(
+      [
+        { icon: "WhiteMage", deathTime: at(8, 13), ability: { name: "A" } },
+        { icon: "Paladin", deathTime: at(8, 35), ability: { name: "B" } },
+      ],
+      S1,
+      E1,
+    );
+    check("抽出: 全滅の最後の死亡が pull の終わりの 2 秒前に来る (45 秒前ではない)", first.map((d) => d.t), [at(8, 13), at(8, 35)]);
+    check("  最後の死亡から pull の終わりまで", 517_000 - first.at(-1).t, 2_000);
+
+    // 2 本目以降: レポートの 600 秒目に始まった pull でも、経過が 600 秒を超えると
+    // 以前は同じずれが起きた (pull 相対の 650 秒がレポート相対の範囲に入る)。
+    const S2 = 600_000;
+    const E2 = S2 + 700_000;
+    check("長い 2 本目: pull 相対の 10:50 はそのまま", m.deathTimeToFightRelativeMs(650_000, S2, E2), 650_000);
+    check("(対照) 以前の読み方では 0:50 になる", m.toFightRelativeMs(650_000, S2, E2), 50_000);
+    check("2 本目の前半 (3:48) は、どちらの読み方でも同じ", [m.deathTimeToFightRelativeMs(228_000, S2, E2), m.toFightRelativeMs(228_000, S2, E2)], [228_000, 228_000]);
+    // レポート相対で来た場合 (pull 相対の範囲に収まらない) は、従来どおり読む。
+    check("レポート相対の値 (pull の長さを超える) は、開始を引く", m.deathTimeToFightRelativeMs(START + 200_000, START, END), 200_000);
+    check("数でない値は捨てる", m.deathTimeToFightRelativeMs(Number.NaN, S1, E1), null);
+    // `deathTime` が無く `timestamp` だけの形は、events API と同じレポート相対として読む。
+    check(
+      "timestamp だけの形はレポート相対 (1 本目でも開始を引く)",
+      m.extractDeathEvents([{ icon: "Bard", timestamp: S1 + at(8, 13) }], S1, E1).map((d) => d.t),
+      [at(8, 13)],
+    );
+    check(
+      "deathTime があれば timestamp より先に使う",
+      m.extractDeathEvents([{ icon: "Bard", deathTime: at(1, 0), timestamp: S1 + at(5, 0) }], S1, E1).map((d) => d.t),
+      [at(1, 0)],
+    );
+  }
+  // 同期済みのレポートを 1 回だけ取り直す印 (配った後の時刻で、取り直しの判定に入っている)。
+  {
+    const sync = readFileSync("src/lib/server/fflogs-fights.ts", "utf8").replace(/\r\n/g, "\n");
+    const since = sync.match(/const DEATH_TIME_FIX_SINCE_MS = Date\.parse\("([^"]+)"\);/)?.[1] ?? "";
+    check("取り直しの印がある (2026-12-15 以降の時刻)", Date.parse(since) >= Date.parse("2026-12-15T00:00:00Z"), true);
+    check(
+      "取り直しの判定が、3 つの印のいちばん新しい時刻を見る",
+      /Date\.parse\(prev\.syncedAt\) <\s*Math\.max\(\s*DEATH_DETAIL_FORMAT_SINCE_MS,\s*DETAIL_REFETCH_SINCE_MS,\s*DEATH_TIME_FIX_SINCE_MS,\s*\)/.test(sync),
+      true,
+    );
+    const detail = readFileSync("src/lib/fflogs-fight-detail.ts", "utf8").replace(/\r\n/g, "\n");
+    check("フェーズの切り替わりは、今までどおりレポート相対を先に試す", /const t = toFightRelativeMs\(startTime, fightStartMs, fightEndMs\);/.test(detail), true);
+  }
   check(
     "guid 0 / 文字列の guid",
     m.extractDeathEvents(

@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -23,22 +24,69 @@ import { createPortal } from "react-dom";
 // に「複製ボタン」を render し、元位置の in-flow ボタンはそのまま残す形。
 // macros は量が少なく中途半端なスクロール位置で元ボタンが見える状態が起こり得るため。
 
+// 2026-12-15: portal の先 (target) を **state に持たない**。
+//
+// 以前は target の div に `ref={setTarget}` (useState の setter) を渡していた。
+// React は、その div を含む Suspense の境界が fallback に切り替わる (中身を隠す)
+// たびに ref を null で呼び、見せ直すたびに要素で呼ぶ。ref は commit の中で
+// 呼ばれるので、そこからの setState は同期の更新になり、「隠す → null →
+// 描き直し → 見せる → 要素 → 描き直し → 隠す …」が 50 回続くと React が
+// 「Maximum update depth exceeded」(本番のビルドでは Minified React error #185)
+// で止める。本番で 2026-12-15 に、ページを開いた直後のエラー画面として出た
+// (スタックは「境界を隠す処理 → ref を外す → setState」。公開デモでも 12-10 に 1 回)。
+// 何が境界を繰り返し隠したのかは特定できていないが、隠す・見せるのたびに
+// state を書く作りをやめれば、この経路で更新が積み重なることは無くなる。
+//
+// target は ref に置き、stuck が変わって描き直すときに `getTarget()` で読む。
+// stuck を true にするのは target が付いた後の effect だけ (SubTabs は target の
+// 親で、子の effect が先に走る。MainTabs の target は一覧のページより先に付く) なので、
+// 「stuck なのに target がまだ無い」描画は起きない。target の登録は passive effect
+// で行う — Suspense が中身を隠すとき passive effect は片付けられないので、
+// 隠れている間も target は残り、本当に外れた (unmount) ときだけ消える。
+// 副次の効果: 読み込みの直後に context の値が変わらなくなったので、まだ届いて
+// いない Suspense の境界に、その変更が流れ込むことも無くなった。
 type ActionSlotCtx = {
   stuck: boolean;
   setStuck: (v: boolean) => void;
-  target: HTMLElement | null;
-  setTarget: (el: HTMLElement | null) => void;
+  /** stuck のときに portal する先 (無ければ null)。描画のたびに読む。 */
+  getTarget: () => HTMLElement | null;
+  /** target の div が付いた / 本当に外れたときに呼ぶ (state は動かさない)。 */
+  registerTarget: (el: HTMLElement | null) => void;
 };
+
+function useActionSlotValue(): ActionSlotCtx {
+  const [stuck, setStuck] = useState(false);
+  const targetRef = useRef<HTMLElement | null>(null);
+  const getTarget = useCallback(() => targetRef.current, []);
+  const registerTarget = useCallback((el: HTMLElement | null) => {
+    targetRef.current = el;
+  }, []);
+  return useMemo<ActionSlotCtx>(
+    () => ({ stuck, setStuck, getTarget, registerTarget }),
+    [stuck, getTarget, registerTarget],
+  );
+}
+
+/** target の div。付いたら登録し、本当に外れたら消す (Suspense で隠れただけでは消さない)。 */
+function SlotTarget({
+  registerTarget,
+  className,
+}: {
+  registerTarget: ActionSlotCtx["registerTarget"];
+  className?: string;
+}) {
+  const elRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    registerTarget(elRef.current);
+    return () => registerTarget(null);
+  }, [registerTarget]);
+  return <div ref={elRef} className={className} />;
+}
 
 const Ctx = createContext<ActionSlotCtx | null>(null);
 
 export function ActionSlotProvider({ children }: { children: ReactNode }) {
-  const [stuck, setStuck] = useState(false);
-  const [target, setTarget] = useState<HTMLElement | null>(null);
-  const value = useMemo<ActionSlotCtx>(
-    () => ({ stuck, setStuck, target, setTarget }),
-    [stuck, target],
-  );
+  const value = useActionSlotValue();
   return <Ctx value={value}>{children}</Ctx>;
 }
 
@@ -49,14 +97,17 @@ export function useActionSlotContext() {
 export function ActionSlotTarget({ className }: { className?: string }) {
   const ctx = useContext(Ctx);
   if (!ctx) return null;
-  return <div ref={ctx.setTarget} className={className} />;
+  return (
+    <SlotTarget registerTarget={ctx.registerTarget} className={className} />
+  );
 }
 
 export function ActionSlot({ children }: { children: ReactNode }) {
   const ctx = useContext(Ctx);
   if (!ctx) return <>{children}</>;
-  if (ctx.stuck && ctx.target) {
-    return createPortal(<>{children}</>, ctx.target);
+  const target = ctx.stuck ? ctx.getTarget() : null;
+  if (target) {
+    return createPortal(<>{children}</>, target);
   }
   return <>{children}</>;
 }
@@ -68,8 +119,9 @@ export function ActionSlot({ children }: { children: ReactNode }) {
  */
 export function MirrorActionSlot({ children }: { children: ReactNode }) {
   const ctx = useContext(Ctx);
-  if (!ctx || !ctx.stuck || !ctx.target) return null;
-  return createPortal(<>{children}</>, ctx.target);
+  const target = ctx?.stuck ? ctx.getTarget() : null;
+  if (!target) return null;
+  return createPortal(<>{children}</>, target);
 }
 
 // ---------- MainActionSlot (TODO #58 part2: /category 一覧用) ---------------
@@ -77,19 +129,16 @@ export function MirrorActionSlot({ children }: { children: ReactNode }) {
 const MainCtx = createContext<ActionSlotCtx | null>(null);
 
 export function MainActionSlotProvider({ children }: { children: ReactNode }) {
-  const [stuck, setStuck] = useState(false);
-  const [target, setTarget] = useState<HTMLElement | null>(null);
-  const value = useMemo<ActionSlotCtx>(
-    () => ({ stuck, setStuck, target, setTarget }),
-    [stuck, target],
-  );
+  const value = useActionSlotValue();
   return <MainCtx value={value}>{children}</MainCtx>;
 }
 
 export function MainActionSlotTarget({ className }: { className?: string }) {
   const ctx = useContext(MainCtx);
   if (!ctx) return null;
-  return <div ref={ctx.setTarget} className={className} />;
+  return (
+    <SlotTarget registerTarget={ctx.registerTarget} className={className} />
+  );
 }
 
 /**
@@ -135,6 +184,10 @@ export function MainActionSlot({ children }: { children: ReactNode }) {
     };
     const check = () => {
       raf = 0;
+      // 隠れている (display: none。Suspense が中身を隠した間など) ときは位置が
+      // 取れず、top が 0 で返る。それを「上へ抜けた」と読むと stuck が立つので、
+      // 見えていない間は判定しない (2026-12-15)。
+      if (sentinel.getClientRects().length === 0) return;
       const top = sentinel.getBoundingClientRect().top;
       if (!stuckRef.current && top < STICK_AT) apply(true);
       else if (stuckRef.current && top > UNSTICK_AT) apply(false);
@@ -174,12 +227,11 @@ export function MainActionSlot({ children }: { children: ReactNode }) {
       </>
     );
   }
+  const target = ctx.stuck ? ctx.getTarget() : null;
   return (
     <>
       <div ref={sentinelRef} aria-hidden className="h-px" />
-      {ctx.stuck && ctx.target
-        ? createPortal(<>{children}</>, ctx.target)
-        : children}
+      {target ? createPortal(<>{children}</>, target) : children}
     </>
   );
 }
