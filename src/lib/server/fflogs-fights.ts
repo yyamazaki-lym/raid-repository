@@ -144,6 +144,15 @@ const DEATH_DETAIL_FORMAT_SINCE_MS = Date.parse("2026-09-06T03:00:00Z");
  * をもう 1 回だけ取り直す。上と同じく synced_at 基準なので自然に消化される。
  */
 const DETAIL_REFETCH_SINCE_MS = Date.parse("2026-09-07T00:00:00Z");
+/**
+ * 2026-12-15: 死亡の時刻の読み方を直した (`deathTimeToFightRelativeMs`)。
+ * それより前に同期したレポートは、1 本目の pull の死亡の時刻が pull の開始までの
+ * 秒数ぶん早く保存されている。上の 2 つと同じく 1 回だけ取り直す
+ * (254 レポートほどあり、1 回 40 件の枠の後ろ側で数日かけて消化される)。
+ * 値は、この修正を配った後の時刻にしてある (配る前の版で同期した分を取りこぼさない。
+ * 配ってからこの時刻までに同期した分は、もう 1 回だけ取り直すことになる)。
+ */
+const DEATH_TIME_FIX_SINCE_MS = Date.parse("2026-12-15T12:00:00Z");
 const FETCH_TIMEOUT_MS = 20_000;
 /** 同期全体の時間予算 (cron の maxDuration=300s に対する余裕込み)。 */
 const TIME_BUDGET_MS = 120_000;
@@ -693,7 +702,11 @@ async function syncFflogsFightsUnlocked(opts?: {
     if (
       prev.syncedAt !== null &&
       Date.parse(prev.syncedAt) <
-        Math.max(DEATH_DETAIL_FORMAT_SINCE_MS, DETAIL_REFETCH_SINCE_MS)
+        Math.max(
+          DEATH_DETAIL_FORMAT_SINCE_MS,
+          DETAIL_REFETCH_SINCE_MS,
+          DEATH_TIME_FIX_SINCE_MS,
+        )
     ) {
       targets.push({ ...withDate, priority: 1 });
       continue;

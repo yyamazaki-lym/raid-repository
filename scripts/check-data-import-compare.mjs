@@ -78,12 +78,24 @@ const rewriteLibImports = (js) => js.replace(/(from\s+["'])(\.\/[^"']+?)(?<!\.js
 
 /** 偽の DB。`state.tables[表]` の行を PostgREST と同じ形で返し、照会を記録する。 */
 function makeDb(tables) {
-  const state = { tables, requests: [], rowsRead: 0, failAt: 0, cache: new Map() };
+  const state = { tables, requests: [], rowsRead: 0, failAt: 0, cache: new Map(), writes: [], failWrite: false };
   const client = () => ({
     from(table) {
       const q = { column: null, values: [], orders: [] };
       const api = {
         select: () => api,
+        // 取り込み (2026-12-15): 書いた行を記録し、主キーの列だけを返す。DB の行は
+        // 書き換えない (この検査は「何を書きに行ったか」を見る)。
+        upsert(rows, opts) {
+          return {
+            async select(columns) {
+              state.writes.push({ table, rows: [...rows], onConflict: opts?.onConflict, ignoreDuplicates: opts?.ignoreDuplicates });
+              if (state.failWrite) return { data: null, error: { message: "boom (偽の DB の書き込みの失敗)" } };
+              const cols = String(columns).split(",");
+              return { data: rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))), error: null };
+            },
+          };
+        },
         in(column, values) {
           q.column = column;
           q.values = [...values];
@@ -153,8 +165,17 @@ try {
     rewriteActionImports(transpile(actionsSource.replace(PAGING_LINE, "break;"), "data-import-actions.ts")),
   );
 
-  const { compareImportRowsAction } = await import(pathToFileURL(real).href);
+  const { compareImportRowsAction, applyImportBatchAction } = await import(pathToFileURL(real).href);
   const { compareImportRowsAction: compareWithoutPaging } = await import(pathToFileURL(broken).href);
+  // 対照 (2026-12-15): 同じ行を外さずに全部を書く写し (2026-12-14 までの動き)。
+  const SKIP_SAME = "? rowsToWrite(rows, read.rows, v.keyColumns)";
+  check("同じ行を外す式が、Action に 1 か所だけある", actionsSource.split(SKIP_SAME).length - 1, 1);
+  const writeAll = emit(
+    outDir,
+    "lib/server/data-import-actions.writeall.js",
+    rewriteActionImports(transpile(actionsSource.replace(SKIP_SAME, "? rows"), "data-import-actions.ts")),
+  );
+  const { applyImportBatchAction: applyWritingAll } = await import(pathToFileURL(writeAll).href);
   const { chunkRowsBySize, importKeyColumns, IMPORT_BATCH_MAX_ROWS } = await import(pathToFileURL(join(outDir, "lib/data-import.js")).href);
 
   /** 偽の DB を付け替えて 1 回呼ぶ。返り値と、その呼び出しの照会の記録を返す。 */
@@ -344,6 +365,93 @@ try {
     check("2,500 行の照会: 2・3 ページ目の 200 行を「追加」に数える (追加 210)", a.result, { ok: true, added: 210, changed: 7, same: 93 });
     const b = await run(reads, { part: "content", table: "category_link_reads", rows: [readRow("L3", 1000)] }, { action: compareWithoutPaging });
     check("1,001 行目だけのファイル: 「追加 1」と数える", b.result, { ok: true, added: 1, changed: 0, same: 0 });
+  }
+
+  // --- 7. 取り込み: 今と同じ行は書かない (2026-12-15) ---
+  console.log("\n7. 取り込み: 今と同じ行は書かない (書くのは、追加と中身が変わる行だけ)");
+  {
+    // レポートに紐づく動画。`updated_at` が並びの決め手 (同じ sort_order のとき) なので、
+    // 同じ行を書き直すと、1 回の upsert の行が全部同じ時刻になって決め手が消える。
+    const video = (n, over = {}) => ({
+      id: `00000000-0000-4000-8000-${pad(n, 12)}`,
+      report_code: `rep${pad(Math.floor(n / 2), 5)}`,
+      video_url: `https://www.youtube.com/watch?v=v${pad(n)}`,
+      offset_seconds: n * 10,
+      label: null,
+      sort_order: 0,
+      updated_at: `2026-11-01T12:00:${pad(n % 60, 2)}+00:00`,
+      ...over,
+    });
+    const videos = makeDb({ fflogs_report_videos: range(300).map((n) => video(n)) });
+    check("この表の主キーは id (この検査が効く前提)", importKeyColumns("logs", "fflogs_report_videos"), ["id"]);
+    const apply = (db, rows, opts = {}) => run(db, { part: "logs", table: "fflogs_report_videos", rows }, { action: applyImportBatchAction, ...opts });
+
+    // 書き出した直後のファイル (全部が今と同じ。updated_at だけは違う値にしておく)。
+    const sameFile = range(300).map((n) => video(n, { updated_at: "2026-12-15T00:00:00+00:00" }));
+    const same = await apply(videos, sameFile);
+    check("全部が今と同じファイル: 1 行も書かない", [same.result, videos.state.writes.length], [{ ok: true, written: 0, unchanged: 300 }, 0]);
+    check("  今の行は読む (100 行ごとに 1 回)", same.requests.length, 3);
+
+    // 5 行だけ中身が違い、DB に無い 2 行を足したファイル。
+    const mixedFile = [
+      ...range(300).map((n) => (n % 60 === 7 ? video(n, { offset_seconds: 9999 }) : video(n))),
+      video(900),
+      video(901),
+    ];
+    const mixed = await apply(videos, mixedFile);
+    check("5 行が変わり 2 行が追加のファイル: 7 行だけ書く", mixed.result, { ok: true, written: 7, unchanged: 295 });
+    check("  upsert は 1 回", videos.state.writes.length, 1);
+    check("  書きに行った行は、変わる 5 行と追加の 2 行 (ファイルの並び)", videos.state.writes[0].rows.map((r) => r.id), [7, 67, 127, 187, 247, 900, 901].map((n) => video(n).id));
+    check("  主キーで照合して上書きする", [videos.state.writes[0].onConflict, videos.state.writes[0].ignoreDuplicates], ["id", false]);
+    // 確認の件数と、取り込みで書く数が一致する (確認で見せた数のとおりに書く)。
+    const counted = await run(videos, { part: "logs", table: "fflogs_report_videos", rows: mixedFile });
+    check("  確認の「追加 + 変わる」= 書いた数、「今と同じ」= 書かなかった数", [counted.result.added + counted.result.changed, counted.result.same], [mixed.result.written, mixed.result.unchanged]);
+
+    // DB が空 (初めての取り込み): 全部を書く。
+    const fresh = makeDb({ fflogs_report_videos: [] });
+    const first = await apply(fresh, sameFile);
+    check("DB が空: 全部を書く", [first.result, fresh.state.writes[0].rows.length], [{ ok: true, written: 300, unchanged: 0 }, 300]);
+
+    // 今の行の読み取りが失敗: 書かずに、その塊の失敗で返す。
+    const failing = makeDb({ fflogs_report_videos: range(300).map((n) => video(n)) });
+    failing.state.failAt = 1;
+    const warn = console.warn;
+    console.warn = () => {};
+    let failed;
+    let writeFailed;
+    try {
+      failed = await apply(failing, mixedFile);
+      // 書き込みの失敗: 理由を返す (書かなかった数を成功のように返さない)。
+      const wf = makeDb({ fflogs_report_videos: range(300).map((n) => video(n)) });
+      wf.state.failWrite = true;
+      writeFailed = await apply(wf, mixedFile);
+    } finally {
+      console.warn = warn;
+    }
+    check("今の行を読めなかった: 書かずに失敗で返す", [failed.result, failing.state.writes.length], [{ ok: false, reason: "取り込みの確認に失敗しました" }, 0]);
+    check("書き込みが失敗した: 失敗で返す", writeFailed.result, { ok: false, reason: "取り込みに失敗しました" });
+
+    // 読み切れない (主キーの先頭の列で絞ると 5 万行を超える): 比べずに全部を書く (以前の動き)。
+    const actual = (code, n) => ({ report_code: code, discord_user_id: `u${pad(n, 6)}`, present: true });
+    const huge = makeDb({ fflogs_attendance_actuals: range(50_001).map((n) => actual("R2", n)) });
+    const tooMany = await run(huge, { part: "logs", table: "fflogs_attendance_actuals", rows: [actual("R2", 0), actual("R2", 1)] }, { action: applyImportBatchAction });
+    check("読み切れない表: 比べずに全部を書く (取り込みを止めない)", [tooMany.result, huge.state.writes[0]?.rows.length], [{ ok: true, written: 2, unchanged: 0 }, 2]);
+    check("  主キーが 2 列の表は、2 列で照合する", huge.state.writes[0]?.onConflict, "report_code,discord_user_id");
+
+    // 断る呼び出しは、読みも書きもしない。
+    const guarded = makeDb({ fflogs_report_videos: [video(0)] });
+    const notAdmin = await apply(guarded, [video(0)], { admin: false });
+    check("admin でない: 断り、読みも書きもしない", [notAdmin.result, guarded.state.requests.length, guarded.state.writes.length], [{ ok: false, reason: "ADMIN ロールが必要です" }, 0, 0]);
+    // FFLogs の URL の確かめは、今と同じ行にも先に効く (同じ行だからと素通りさせない)。
+    const logsRow = { id: "11111111-1111-4111-8111-111111111111", session_id: "s1", url: "javascript:alert(1)" };
+    const urls = makeDb({ native_schedule_session_logs: [logsRow] });
+    const badUrl = await run(urls, { part: "schedule", table: "native_schedule_session_logs", rows: [logsRow] }, { action: applyImportBatchAction });
+    check("http(s) でない URL の行は、今と同じでも塊ごと断る (読みも書きもしない)", [badUrl.result.ok, urls.state.requests.length, urls.state.writes.length], [false, 0, 0]);
+
+    // 対照: 同じ行を外さない写し (2026-12-14 までの動き) は、同じ行も全部書く。
+    const control = makeDb({ fflogs_report_videos: range(300).map((n) => video(n)) });
+    const all = await apply(control, sameFile, { action: applyWritingAll });
+    check("(対照) 外さない写しは、今と同じ 300 行を全部書く", [all.result.written, control.state.writes[0]?.rows.length], [300, 300]);
   }
 } finally {
   delete globalThis.__importCompareCheck;

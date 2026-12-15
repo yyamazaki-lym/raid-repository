@@ -44,11 +44,17 @@ export function DataInitConfirmDialog({
   const m = useMessages();
   const [step, setStep] = useState<"warn" | "type">("warn");
   const [typed, setTyped] = useState("");
+  // 2026-12-15 (監査 RG-4 + RH-3 の決定): 消す範囲を 2 つ選べる。既定は今までと
+  // 同じ (設定は消す・除外したレポートと出席の突合は消さない)。
+  const [deleteSettings, setDeleteSettings] = useState(true);
+  const [deleteLogExtras, setDeleteLogExtras] = useState(false);
   const [running, startRun] = useTransition();
 
   const reset = () => {
     setStep("warn");
     setTyped("");
+    setDeleteSettings(true);
+    setDeleteLogExtras(false);
   };
 
   const handleOpenChange = (next: boolean) => {
@@ -61,7 +67,10 @@ export function DataInitConfirmDialog({
 
   const onExecute = () => {
     startRun(async () => {
-      const result = await initializeAllDataAction();
+      const result = await initializeAllDataAction({
+        deleteSettings,
+        deleteLogExtras,
+      });
       if (result.ok) {
         const total = Object.values(result.counts).reduce((a, b) => a + b, 0);
         toast.success(m.dataInit.toastDone(total));
@@ -96,8 +105,44 @@ export function DataInitConfirmDialog({
               <li>{m.dataInit.target1}</li>
               <li>{m.dataInit.target2}</li>
               <li>{m.dataInit.target3}</li>
-              <li>{m.dataInit.target4}</li>
             </ul>
+            <fieldset className="flex flex-col gap-2 rounded-md border border-rose-400/25 bg-rose-400/5 px-2.5 py-2">
+              <legend className="px-1 text-[11px] tracking-normal text-rose-300/90">
+                {m.dataInit.optionsLabel}
+              </legend>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-rose-400"
+                  checked={deleteSettings}
+                  onChange={(e) => setDeleteSettings(e.target.checked)}
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-foreground/90">
+                    {m.dataInit.optionSettings}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {m.dataInit.optionSettingsHint}
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-rose-400"
+                  checked={deleteLogExtras}
+                  onChange={(e) => setDeleteLogExtras(e.target.checked)}
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-foreground/90">
+                    {m.dataInit.optionLogExtras}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {m.dataInit.optionLogExtrasHint}
+                  </span>
+                </span>
+              </label>
+            </fieldset>
             <p className="text-muted-foreground">
               {m.dataInit.keepNote}
             </p>
@@ -107,6 +152,19 @@ export function DataInitConfirmDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-3 px-1 text-[12px]">
+            {/* 選んだ範囲を、実行の直前にもう一度見せる (前の画面へ戻らずに確かめられる)。 */}
+            <ul className="ml-4 list-disc text-[11px] text-muted-foreground [&>li]:leading-snug">
+              <li>
+                {deleteSettings
+                  ? m.dataInit.summarySettingsDelete
+                  : m.dataInit.summarySettingsKeep}
+              </li>
+              <li>
+                {deleteLogExtras
+                  ? m.dataInit.summaryLogExtrasDelete
+                  : m.dataInit.summaryLogExtrasKeep}
+              </li>
+            </ul>
             <p className="leading-relaxed">
               {m.dataInit.typeBefore}{" "}
               <code className="rounded-sm border border-rose-400/30 bg-rose-400/10 px-1 py-0.5 font-mono font-bold text-rose-200">

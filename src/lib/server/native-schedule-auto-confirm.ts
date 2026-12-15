@@ -2,7 +2,7 @@ import "server-only";
 
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchAppSetting } from "@/lib/supabase/app-settings";
-import { isUnanswered } from "@/lib/schedule/attendance-reminder-core";
+import { countForAutoConfirm } from "@/lib/schedule/attendance-summary";
 
 /**
  * 全員入力で開催を自動確定する (2026-08-30、Tier2-8)。
@@ -18,9 +18,14 @@ import { isUnanswered } from "@/lib/schedule/attendance-reminder-core";
  *   1. 設定が ON
  *   2. 対象セッションが CANDIDATE (DECISION / CANCELLED は触らない)
  *   3. アクティブメンバー全員が回答済み (未回答が 0)
- *   4. 参加可能な人数 (`×` 以外の回答) が閾値以上
+ *   4. 参加可能な人数 (参加可・遅刻・時間帯つき参加可) が閾値以上
  *      — 全員が「×」でも「全員入力済み」は成立してしまうため、
  *        人数条件が無いと「誰も来られない日」を確定してしまう
+ *      — 2026-12-15 (監査 RF-1 の決定): 予定の行の人数 (`availableCount`) と
+ *        同じ 3 種だけを数える。以前は「× 以外」を数えていたので、未定 (△) や
+ *        辞書に無い記号も頭数に入り、行の人数が足りないのに確定していた。
+ *        凡例を辞書に無い文字へ変えている固定では、その文字は数えない
+ *        (行の人数も同じ。設定の説明に書いてある)
  *   5. 有志練習 (任意参加) でない (W-18、2026-09-08)
  *
  * 書き込みは service role (出欠を入れるのは非 admin のメンバーなので、
@@ -34,9 +39,6 @@ export const AUTO_CONFIRM_MIN_AVAILABLE_KEY =
 
 /** 既定の必要人数 (フルパーティ)。 */
 export const AUTO_CONFIRM_DEFAULT_MIN_AVAILABLE = 8;
-
-/** 「参加不可」を表す記号。これ以外の回答は参加可能側として数える。 */
-const UNAVAILABLE_SYMBOLS = new Set(["×", "x", "X", "✕", "✖"]);
 
 export type AutoConfirmResult = {
   /** 実際に DECISION へ更新したか。 */
@@ -102,14 +104,13 @@ export async function maybeAutoConfirmSession(
       symbolBy.set(a.discord_user_id, a.symbol);
     }
 
-    let available = 0;
-    for (const m of members) {
-      const symbol = symbolBy.get(m.discord_user_id);
-      // 催促機能と同じ「未入力」判定を共有する (定義が 2 箇所に割れない)。
-      if (isUnanswered(symbol)) {
-        return { confirmed: false, reason: "未入力のメンバーがいる" };
-      }
-      if (!UNAVAILABLE_SYMBOLS.has((symbol ?? "").trim())) available += 1;
+    // 未入力の判定は催促と同じ (`isUnanswered`)、参加可能の数え方は予定の行の
+    // 人数と同じ (`isAvailableKind`)。どちらも `attendance-summary.ts` の 1 か所。
+    const { unanswered, available } = countForAutoConfirm(
+      members.map((m) => symbolBy.get(m.discord_user_id)),
+    );
+    if (unanswered > 0) {
+      return { confirmed: false, reason: "未入力のメンバーがいる" };
     }
     if (available < minAvailable) {
       return {

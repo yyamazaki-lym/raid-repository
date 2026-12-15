@@ -53,7 +53,7 @@ try {
   }
   const imp = await import(pathToFileURL(join(outDir, "data-import.js")).href);
   const exp = await import(pathToFileURL(join(outDir, "data-export.js")).href);
-  const { parseExportFile, importKeyColumns, keyString, chunkRowsBySize, countBadLogsUrls, canonicalJson, importRowDiffers, classifyImportRows, IMPORT_DIFF_IGNORED_COLUMNS, IMPORT_PART_ORDER, IMPORT_BATCH_MAX_BYTES } = imp;
+  const { parseExportFile, importKeyColumns, keyString, chunkRowsBySize, countBadLogsUrls, canonicalJson, importRowDiffers, classifyImportRows, rowsToWrite, IMPORT_DIFF_IGNORED_COLUMNS, IMPORT_PART_ORDER, IMPORT_BATCH_MAX_BYTES } = imp;
   const { LOGS_URL_MAX } = await import(pathToFileURL(join(outDir, "text-limits.js")).href);
   const { EXPORT_PARTS, EXPORT_FORMAT, EXPORT_VERSION } = exp;
 
@@ -144,6 +144,17 @@ try {
   );
   check("DB が空なら全部が追加", classifyImportRows([{ id: "a" }, { id: "b" }], [], ["id"]), { added: 2, changed: 0, same: 0 });
   check("ファイルが空なら 0", classifyImportRows([], [{ id: "a" }], ["id"]), { added: 0, changed: 0, same: 0 });
+  // 2026-12-15: 取り込みは、今と同じ行を書かない。書く行は「追加 + 中身が変わる」と一致する。
+  {
+    const fileRows = [{ id: "a", name: "メイン", updated_at: "2026-01-01T00:00:00+00:00" }, { id: "b", name: "変えた" }, { id: "c", name: "新しい" }, { id: "d", meta: { y: 2, x: 1 } }];
+    const dbRows = [{ id: "a", name: "メイン", updated_at: "2026-12-01T00:00:00+00:00" }, { id: "b", name: "元" }, { id: "d", meta: { x: 1, y: 2 } }, { id: "zzz", name: "ファイルに無い行" }];
+    check("書く行: 追加と、中身が変わる行だけ (ファイルの並びのまま)", rowsToWrite(fileRows, dbRows, ["id"]).map((r) => r.id), ["b", "c"]);
+    const counts = classifyImportRows(fileRows, dbRows, ["id"]);
+    check("  確認の「追加 + 変わる」と、書く行の数が同じ", rowsToWrite(fileRows, dbRows, ["id"]).length, counts.added + counts.changed);
+    check("  DB が空なら全部を書く", rowsToWrite(fileRows, [], ["id"]).length, 4);
+    check("  全部が今と同じなら 1 行も書かない", rowsToWrite(dbRows, dbRows, ["id"]), []);
+    check("  書く行はファイルの行そのもの (列を落とさない)", rowsToWrite(fileRows, dbRows, ["id"])[0], { id: "b", name: "変えた" });
+  }
   // updated_at を比べないのは、取り込める表では必ずトリガーが今の時刻で上書きする
   // から。トリガーの無い表に updated_at が足されたら、その表では比べる必要がある。
   {
@@ -304,7 +315,7 @@ for (const fn of ["compareImportRowsAction", "applyImportBatchAction"]) {
   );
 }
 check("入力検査は importKeyColumns で表を照合する", /const keyColumns = importKeyColumns\(part, table\);\s*if \(!keyColumns\) return/.test(actions), true);
-check("upsert は主キーで照合する (上書き)", /\.upsert\(rows, \{ onConflict: v\.keyColumns\.join\(","\), ignoreDuplicates: false \}\)/.test(actions), true);
+check("upsert は主キーで照合する (上書き)", /\.upsert\(toWrite, \{ onConflict: v\.keyColumns\.join\(","\), ignoreDuplicates: false \}\)/.test(actions), true);
 check(
   "外す行: app_settings の、秘密になり得るキーと動いている仕組みの印",
   /function importableRows\(table: string, rows: ImportRow\[\]\): ImportRow\[\] \{\s*if \(table !== "app_settings"\) return rows;\s*return rows\.filter\(\(r\) => \{\s*const key = String\(r\.key \?\? ""\);\s*return !isSensitiveSettingKey\(key\) && !isRuntimeStateSettingKey\(key\);/.test(actions),
@@ -314,7 +325,10 @@ check("delete を使わない (ファイルに無い行は消さない)", /\.del
 {
   const body = actionBody("compareImportRowsAction");
   check("確認: 書き込まない", /\.(insert|update|upsert|delete|rpc)\(/.test(body), false);
-  check("確認: 純関数で 3 つに分け、件数だけを返す (行は返さない)", /return \{ ok: true, \.\.\.classifyImportRows\(rows, current, v\.keyColumns\) \};/.test(body), true);
+  // 2026-12-15: 今の行を読む所を `readCurrentRows` に出した (取り込みも同じ読み方で
+  // 同じ行を見分ける)。export していない関数なので、body には続きとして入っている。
+  check("確認: 純関数で 3 つに分け、件数だけを返す (行は返さない)", /return \{ ok: true, \.\.\.classifyImportRows\(rows, read\.rows, v\.keyColumns\) \};/.test(body), true);
+  check("確認: 今の行は readCurrentRows で読み、読めなければ失敗で返す", /const read = await readCurrentRows\(db, input\.table, rows, v\.keyColumns\);\s*if \(!read\.ok\) return \{ ok: false, reason: read\.reason \};/.test(body), true);
   check(
     "確認: 1 回の照会が 1000 行を超えても読み切る (主キーの並びでページを送る)",
     /query = query\.order\(column, \{ ascending: true \}\);/.test(body) &&
@@ -322,7 +336,7 @@ check("delete を使わない (ファイルに無い行は消さない)", /\.del
       body.includes("if (got.length < DIFF_PAGE) break;"),
     true,
   );
-  check("確認: ページの上限を超えたら「同じ」と言わずに失敗で返す", /if \(page >= DIFF_MAX_PAGES\) \{\s*return \{ ok: false, reason: "取り込みの確認で読む行が多すぎます" \};/.test(body), true);
+  check("確認: ページの上限を超えたら「同じ」と言わずに失敗で返す", /if \(page >= DIFF_MAX_PAGES\) \{\s*return \{ ok: false, reason: "取り込みの確認で読む行が多すぎます", tooMany: true \};/.test(body), true);
   check("確認と取り込みで、受け取る行の上限が同じ", (actions.match(/checkInput\(input\?\.part, input\?\.table, input\?\.rows, IMPORT_ROWS_MAX\)/g) ?? []).length, 2);
 }
 {
@@ -331,7 +345,21 @@ check("delete を使わない (ファイルに無い行は消さない)", /\.del
   const guardAt = body.indexOf("const badLogs = countBadLogsUrls(input.table, rows);");
   check(
     "FFLogs の URL の列を確かめてから書く (秘密の行を除いた後の rows で)",
-    guardAt > 0 && guardAt < body.indexOf(".upsert(rows,") && /if \(badLogs\.unsafe > 0 \|\| badLogs\.tooLong > 0\) \{[\s\S]{0,200}?return \{\s*ok: false,/.test(body),
+    guardAt > 0 && guardAt < body.indexOf(".upsert(toWrite,") && /if \(badLogs\.unsafe > 0 \|\| badLogs\.tooLong > 0\) \{[\s\S]{0,200}?return \{\s*ok: false,/.test(body),
+    true,
+  );
+  // 2026-12-15: 今と同じ行は書かない。URL の確かめは、書かない行も含めた全部の行で先に済ませる
+  // (同じ行でも、ファイルに http(s) でない URL があれば塊ごと断る動きは変えない)。
+  const readAt = body.indexOf("const read = await readCurrentRows(db, input.table, rows, v.keyColumns);");
+  check("取り込み: URL の確かめの後で今の行を読み、その後で書く", guardAt < readAt && readAt < body.indexOf(".upsert(toWrite,"), true);
+  check(
+    "取り込み: 読み切れないときだけ全部を書き、読み取りの失敗は塊の失敗で返す",
+    /if \(!read\.ok && !read\.tooMany\) return \{ ok: false, reason: read\.reason \};\s*const toWrite = read\.ok\s*\? rowsToWrite\(rows, read\.rows, v\.keyColumns\)\s*: rows;/.test(body),
+    true,
+  );
+  check(
+    "取り込み: 書く行が無ければ DB に書かずに返す (書かなかった数は返す)",
+    /const unchanged = rows\.length - toWrite\.length;\s*if \(toWrite\.length === 0\) return \{ ok: true, written: 0, unchanged \};/.test(body),
     true,
   );
 }

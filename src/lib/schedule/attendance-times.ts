@@ -65,8 +65,9 @@ export function describeAttendanceTimes(
 }
 
 /**
- * 「参加不可」を表す記号 (auto-confirm と同じ集合)。× のときは予定時刻を
- * 持たせない (不参加に到着予定は意味が無い)。
+ * 「参加不可」を表す記号。× のときは予定時刻を持たせない (不参加に到着予定は
+ * 意味が無い)。自動確定は 2026-12-15 からこの集合を使わない (参加可能の数え方は
+ * `attendance-summary.ts` の `isAvailableKind`)。
  */
 const UNAVAILABLE_SYMBOLS = new Set(["×", "x", "X", "✕", "✖"]);
 export function symbolAllowsTimes(symbol: string | null | undefined): boolean {

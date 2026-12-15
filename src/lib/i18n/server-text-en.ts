@@ -462,6 +462,9 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Could not load the progress",
     "進行モデルの指定が不正です":
       "Invalid progression model",
+    // 2026-12-15: 全データ初期化の指定 (`admin-actions.ts`)。
+    "初期化の指定が不正です":
+      "Invalid initialization request",
     // 2026-10-05: データの取り込み (`data-import-actions.ts`)。
     "取り込みの指定が不正です":
       "Invalid import request",

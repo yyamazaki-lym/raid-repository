@@ -14,6 +14,7 @@ import {
   countBadLogsUrls,
   importKeyColumns,
   keyString,
+  rowsToWrite,
   type ImportDiffCounts,
   type ImportRow,
 } from "@/lib/data-import";
@@ -133,18 +134,36 @@ export async function compareImportRowsAction(input: {
   if (rows.length === 0) return { ok: true, added: 0, changed: 0, same: 0 };
 
   const db = createSupabaseServiceRoleClient();
-  const first = v.keyColumns[0]!;
+  const read = await readCurrentRows(db, input.table, rows, v.keyColumns);
+  if (!read.ok) return { ok: false, reason: read.reason };
+  return { ok: true, ...classifyImportRows(rows, read.rows, v.keyColumns) };
+}
+
+/**
+ * 送られた行と同じ主キーの、DB の今の行を読む (確認と取り込みで共通)。
+ *
+ * 主キーの先頭の列で絞り、主キーの全部の列で並べてページを送る。読み切れない
+ * (ページの上限を超えた) ときは `tooMany` を付けた失敗で返す — 確認は失敗として
+ * 見せ、取り込みは「比べずに全部書く」へ倒す。
+ */
+async function readCurrentRows(
+  db: ReturnType<typeof createSupabaseServiceRoleClient>,
+  table: string,
+  rows: readonly ImportRow[],
+  keyColumns: readonly string[],
+): Promise<{ ok: true; rows: ImportRow[] } | (Fail & { tooMany?: true })> {
+  const first = keyColumns[0]!;
   const firstValues = [...new Set(rows.map((r) => r[first]))];
-  const wanted = new Set(rows.map((r) => keyString(r, v.keyColumns)));
+  const wanted = new Set(rows.map((r) => keyString(r, keyColumns)));
   const current: ImportRow[] = [];
   for (let i = 0; i < firstValues.length; i += IN_CHUNK) {
     const slice = firstValues.slice(i, i + IN_CHUNK) as never[];
     for (let page = 0; ; page += 1) {
       if (page >= DIFF_MAX_PAGES) {
-        return { ok: false, reason: "取り込みの確認で読む行が多すぎます" };
+        return { ok: false, reason: "取り込みの確認で読む行が多すぎます", tooMany: true };
       }
-      let query = db.from(input.table).select("*").in(first, slice);
-      for (const column of v.keyColumns) {
+      let query = db.from(table).select("*").in(first, slice);
+      for (const column of keyColumns) {
         query = query.order(column, { ascending: true });
       }
       const { data, error } = await query.range(
@@ -154,30 +173,41 @@ export async function compareImportRowsAction(input: {
       if (error) return { ok: false, reason: dbError("取り込みの確認", error) };
       const got = (data ?? []) as unknown as ImportRow[];
       for (const row of got) {
-        if (wanted.has(keyString(row, v.keyColumns))) current.push(row);
+        if (wanted.has(keyString(row, keyColumns))) current.push(row);
       }
       if (got.length < DIFF_PAGE) break;
     }
   }
-  return { ok: true, ...classifyImportRows(rows, current, v.keyColumns) };
+  return { ok: true, rows: current };
 }
 
 /**
  * 取り込み: 1 塊を主キーで upsert する (同じキーは上書き、無い行は足す)。
  * 書いた行の数を返す。参照先が無い (外部キー違反) などで塊ごと失敗したら
  * その理由を返す (呼び出し側は次の塊へ進み、最後にまとめて見せる)。
+ *
+ * 2026-12-15: **DB の今の行と中身が同じ行は書かない** (`unchanged` に数えて返す)。
+ * 以前は同じ行もそのまま上書きしていた。値は変わらないが、`updated_at` は
+ * トリガーが今の時刻で上書きし、1 回の upsert の行は全部同じ時刻になる。
+ * `updated_at` を並びの決め手にしている所 (レポートに紐づく動画の「動画 1 / 2」)
+ * では、書き出した直後のファイルを取り込み直しただけで決め手が消えていた。
+ * 比べ方は確認と同じ (`importRowDiffers`。`updated_at` は比べない)。
+ *
+ * 今の行を読み切れない (主キーの先頭の列で絞ると 5 万行を超える) ときは、
+ * 比べずに全部を書く (以前の動き。取り込みを止めない)。読み取りが失敗した
+ * ときは、その塊を失敗として返す (書かない)。
  */
 export async function applyImportBatchAction(input: {
   part: string;
   table: string;
   rows: ImportRow[];
-}): Promise<{ ok: true; written: number } | Fail> {
+}): Promise<{ ok: true; written: number; unchanged: number } | Fail> {
   const auth = await assertAdminResult();
   if (!auth.ok) return { ok: false, reason: "ADMIN ロールが必要です" };
   const v = checkInput(input?.part, input?.table, input?.rows, IMPORT_ROWS_MAX);
   if (!v.ok) return v;
   const rows = importableRows(input.table, v.rows);
-  if (rows.length === 0) return { ok: true, written: 0 };
+  if (rows.length === 0) return { ok: true, written: 0, unchanged: 0 };
   // 2026-10-07 セキュリティ精査: リンクの URL は画面で href / src になるので、
   // 通常の登録 (Server Action の isSafeUrl) と同じく http(s) に限る。取り込みは
   // service role で列をそのまま書くため、この確かめを迂回していた。
@@ -206,10 +236,17 @@ export async function applyImportBatchAction(input: {
   }
 
   const db = createSupabaseServiceRoleClient();
+  const read = await readCurrentRows(db, input.table, rows, v.keyColumns);
+  if (!read.ok && !read.tooMany) return { ok: false, reason: read.reason };
+  const toWrite = read.ok
+    ? rowsToWrite(rows, read.rows, v.keyColumns)
+    : rows;
+  const unchanged = rows.length - toWrite.length;
+  if (toWrite.length === 0) return { ok: true, written: 0, unchanged };
   const { data, error } = await db
     .from(input.table)
-    .upsert(rows, { onConflict: v.keyColumns.join(","), ignoreDuplicates: false })
+    .upsert(toWrite, { onConflict: v.keyColumns.join(","), ignoreDuplicates: false })
     .select(v.keyColumns.join(","));
   if (error) return { ok: false, reason: dbError("取り込み", error) };
-  return { ok: true, written: data?.length ?? 0 };
+  return { ok: true, written: data?.length ?? 0, unchanged };
 }

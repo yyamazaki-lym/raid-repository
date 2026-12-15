@@ -12,11 +12,6 @@
       "count": 6
     }
   },
-  "src/components/portal/action-slot.tsx": {
-    "react-hooks/refs": {
-      "count": 2
-    }
-  },
   "src/components/portal/category-form-dialog.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 2

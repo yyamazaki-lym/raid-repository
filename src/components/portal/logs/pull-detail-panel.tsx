@@ -22,6 +22,7 @@ import { fetchDeathLeadUpAction } from "@/lib/server/death-leadup-actions";
 import { MitigationDraftPanel } from "./mitigation-draft-panel";
 import {
   formatLeadUpHp,
+  leadUpHasDetail,
   type LeadUpDeath,
 } from "@/lib/logs/death-leadup";
 import { formatMs, jobAbbr } from "@/lib/fflogs-fight-detail";
@@ -329,6 +330,15 @@ function LeadUpBlock({
     return (
       <span className="mt-1 text-[11px] text-muted-foreground">
         {m.logs.leadUpEmpty}
+      </span>
+    );
+  }
+  // 2026-12-15: 時刻しか返らなかったとき (本番の実データがこの形だった) は、
+  // 「8:13 DEA」のような読めない行を並べず、取れなかったと伝える。
+  if (!leadUpHasDetail(leadUp.deaths)) {
+    return (
+      <span className="mt-1 text-[11px] leading-snug text-muted-foreground">
+        {m.logs.leadUpTimeOnly}
       </span>
     );
   }

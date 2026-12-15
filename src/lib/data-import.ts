@@ -274,6 +274,26 @@ export function classifyImportRows(
 }
 
 /**
+ * 取り込みで実際に書く行 (2026-12-15)。DB に無い行と、上書きで中身が変わる行。
+ * 中身が同じ行は外す — 書いても値は変わらず、`updated_at` だけが今の時刻に
+ * そろってしまう (`applyImportBatchAction` の注記)。分け方は確認
+ * (`classifyImportRows`) と同じ関数を通すので、「変わる + 追加」の件数と
+ * 書く行の数は一致する。ファイルの中の並びは保つ。
+ */
+export function rowsToWrite(
+  fileRows: readonly ImportRow[],
+  dbRows: readonly ImportRow[],
+  keyColumns: readonly string[],
+): ImportRow[] {
+  const byKey = new Map<string, ImportRow>();
+  for (const r of dbRows) byKey.set(keyString(r, keyColumns), r);
+  return fileRows.filter((r) => {
+    const current = byKey.get(keyString(r, keyColumns));
+    return !current || importRowDiffers(r, current);
+  });
+}
+
+/**
  * 行を、JSON にしたときのバイト数が `maxBytes` を超えず、行の数が `maxRows`
  * を超えない塊に分ける。1 行だけでバイト数の上限を超える行は、その 1 行で
  * 1 塊にする (送ってみて、Server Action の上限で失敗したらその塊の失敗として

@@ -161,6 +161,9 @@ export const ja = {
       "FFLogs から、それぞれの死亡時点の HP / シールド / かかっていた効果を取ります (押したときだけ取得。保存はしません)",
     leadUpLoading: "FFLogs から取得中…",
     leadUpEmpty: "死亡時点の情報は取れませんでした",
+    // 2026-12-15: 時刻しか返らなかったとき (本番の実データがこの形だった)。
+    leadUpTimeOnly:
+      "FFLogs からは死亡の時刻しか返りませんでした。HP・シールド・かかっていた効果は取れていません (時刻は上の一覧のとおりです)。",
     leadUpHp: (hp: string): string => `HP ${hp}`,
     leadUpShield: (n: number): string => `シールド ${n}`,
     leadUpDamageDown: "ダメージダウン",
@@ -773,6 +776,8 @@ export const en: LogsMessages = {
       "Fetches HP / shield / active effects at each death from FFLogs (only when you click; nothing is stored)",
     leadUpLoading: "Fetching from FFLogs…",
     leadUpEmpty: "Could not read the state at death",
+    leadUpTimeOnly:
+      "FFLogs returned only the time of each death. HP, shield and active effects could not be read (the times are in the list above).",
     leadUpHp: (hp) => `HP ${hp}`,
     leadUpShield: (n) => `Shield ${n}`,
     leadUpDamageDown: "Damage down",

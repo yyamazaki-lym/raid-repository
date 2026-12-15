@@ -454,7 +454,7 @@ export const ja = {
   dataImport: {
     heading: "データの取り込み (書き出したファイルから復元)",
     description:
-      "書き出した JSON を選ぶと、同じ ID の行は上書きし、無い行は足します。ファイルに無い行は消しません。書き込む前に「件数を確認」で、表ごとの追加と上書きの件数、上書きのうち中身が実際に変わる行の数を見られます (更新時刻だけの違いは数えません)。",
+      "書き出した JSON を選ぶと、同じ ID の行は上書きし、無い行は足します。ファイルに無い行は消しません。今のデータと中身が同じ行は書きません (更新時刻も変わりません)。書き込む前に「件数を確認」で、表ごとの追加と上書きの件数、上書きのうち中身が実際に変わる行の数を見られます (更新時刻だけの違いは数えません)。",
     orderHint: (order: string): string =>
       `表どうしに参照があるので、${order} の順に取り込んでください。`,
     chooseFile: "ファイルを選ぶ",
@@ -474,9 +474,20 @@ export const ja = {
     skipped: (n: number): string => `飛ばす ${n} 行`,
     counts: (add: number, changed: number, same: number): string =>
       `→ 追加 ${add} / 上書き ${changed + same} (中身が変わる ${changed}・今と同じ ${same})`,
-    resultOk: (n: number): string => `取り込み ${n} 行`,
-    resultFailed: (written: number, failed: number, reason: string): string =>
-      `取り込み ${written} 行・失敗 ${failed} 塊 (${reason})`,
+    // 2026-12-15: 今と同じ行は書かないので、書いた数と分けて出す。
+    resultOk: (n: number, unchanged: number): string =>
+      unchanged > 0
+        ? `取り込み ${n} 行 (今と同じなので書かない ${unchanged} 行)`
+        : `取り込み ${n} 行`,
+    resultFailed: (
+      written: number,
+      unchanged: number,
+      failed: number,
+      reason: string,
+    ): string =>
+      unchanged > 0
+        ? `取り込み ${written} 行 (今と同じなので書かない ${unchanged} 行)・失敗 ${failed} 塊 (${reason})`
+        : `取り込み ${written} 行・失敗 ${failed} 塊 (${reason})`,
     progress: (done: number, total: number): string => `${done} / ${total}`,
     checkButton: "件数を確認 (書き込みません)",
     importButton: "上書きして取り込む",
@@ -491,8 +502,8 @@ export const ja = {
       same: number,
     ): string =>
       add === 0 && changed === 0
-        ? `「${part}」のファイルの ${same} 行は、どれも今のデータと中身が同じです。取り込んでも中身は変わりません (更新時刻だけが新しくなります)。`
-        : `「${part}」を取り込みます。追加 ${add} 行・上書き ${changed + same} 行 (うち中身が変わる ${changed} 行、今と同じ ${same} 行)。中身が変わる行は元に戻せません (先に今のデータを書き出しておくと安全です)。`,
+        ? `「${part}」のファイルの ${same} 行は、どれも今のデータと中身が同じです。取り込んでも何も書きません。`
+        : `「${part}」を取り込みます。追加 ${add} 行・上書き ${changed + same} 行 (うち中身が変わる ${changed} 行、今と同じ ${same} 行)。今と同じ行は書きません。中身が変わる行は元に戻せません (先に今のデータを書き出しておくと安全です)。`,
     confirmButton: "上書きして取り込む",
     importDone: "取り込みました",
     importPartial: "一部の取り込みに失敗しました (結果を確認してください)",
@@ -587,11 +598,11 @@ export const ja = {
       "候補日にアクティブメンバー全員が出欠を入れ、参加可能な人数が下の人数以上になったとき、その候補日を自動で",
     descriptionStrong: "確定",
     descriptionAfter: "に切り替えます。既定は OFF です。",
-    // 2026-12-14 (監査 RF-1): 数え方を説明に書く。予定の行の人数のチップ
-    // (○・遅刻・一部参加だけ) とは数え方が違うので、△ が多い日はチップの人数が
-    // 足りなくても確定する。作りは変えず、説明で分かるようにした。
+    // 2026-12-15 (監査 RF-1 の決定): 数え方を予定の行の人数とそろえた。
+    // 2026-12-14 までは「× 以外」を数えていて (△ も頭数に入る)、その違いを
+    // ここに書いていた。今は同じ数え方なので、数えないものを書く。
     countNote:
-      "「参加可能な人数」は、× 以外の回答をすべて数えます (△ などの未定も含みます)。予定の行に出る人数 (○・遅刻・一部参加だけ) とは数え方が違うので、△ が多い日は、行の人数が足りなく見えても確定します。",
+      "「参加可能な人数」は、予定の行に出る人数と同じ数え方です (○・遅刻・時間帯つきの参加を数えます)。△ (未定) と × は数えません。凡例を自分で決めた文字に変えている場合、その文字も数えません。",
     toggleLabel: "自動確定",
     toggleAria: "全員入力での自動確定 ON/OFF",
     minLabel: "必要な参加可能人数",
@@ -878,7 +889,7 @@ export const ja = {
     clearing: "クリア中…",
     clearLogsButton: "全 logs URL クリア",
     initDescription:
-      "サイト全体のデータを削除して初期化します。すべてのコンテンツ / 動画 / 攻略情報 / 過去スケジュール / アプリ設定が消去されます。この操作は取り消せません。",
+      "サイト全体のデータを削除して初期化します。すべてのコンテンツ / 動画 / 攻略情報 / 過去スケジュールが消去されます (アプリ設定などを消すかは、次の画面で選べます)。この操作は取り消せません。",
     initButton: "全データ初期化",
   },
   // ---- data-init-confirm-dialog.tsx ----
@@ -892,8 +903,20 @@ export const ja = {
       "コンテンツ + 関連 (動画 / 攻略情報 / マクロ / ウェイマーク / 募集文 / ロット管理 / 軽減表 / BiS リンク / 週次消化)",
     target2: "練習ログ (FFLogs の pull 記録 / 同期台帳 / 動画オフセット)",
     target3: "過去スケジュール / 日付メモ / タグ",
-    target4: "アプリ設定 (Schedule URL / FFLogs username / Discord channel ID 等)",
-    keepNote: "認証情報 / FFLogs OAuth トークンは保持されます。",
+    // 2026-12-15 (監査 RG-4 + RH-3 の決定): 消すかどうかを選べる 2 つ。
+    optionsLabel: "選べるもの",
+    optionSettings: "アプリ設定も消す",
+    optionSettingsHint:
+      "Schedule URL / FFLogs username / Discord channel ID のほか、スケジュールの方式・通知の ON/OFF も消えます。外すと、設定は今のまま残ります。",
+    optionLogExtras: "除外したレポートと、出席の突合も消す",
+    optionLogExtrasHint:
+      "除外したレポートを消すと、次の同期でそのレポートが戻ってきます。出席の突合 (実際に来ていたかの記録) を消すと、出席の履歴から過去の分が消えます。",
+    summarySettingsDelete: "アプリ設定: 消す",
+    summarySettingsKeep: "アプリ設定: 残す",
+    summaryLogExtrasDelete: "除外したレポートと出席の突合: 消す",
+    summaryLogExtrasKeep: "除外したレポートと出席の突合: 残す",
+    keepNote:
+      "認証情報 / FFLogs OAuth トークンと、自前作成式のスケジュール (予定・メンバー・出欠) は保持されます。",
     finalQuestion: "本当にすべてのデータを初期化しますか？",
     typeBefore: "実行するには、下のフィールドに",
     typeAfter: "と入力してください。",
@@ -1413,7 +1436,7 @@ export const en: SettingsMessages = {
   dataImport: {
     heading: "Import data (restore from an export)",
     description:
-      "Choose an exported JSON file: rows with the same ID are overwritten and missing rows are added. Rows not in the file are never deleted. Before writing, “Check counts” shows how many rows each table will add and overwrite, and how many of the overwritten rows actually change (a difference in the update time alone is not counted).",
+      "Choose an exported JSON file: rows with the same ID are overwritten and missing rows are added. Rows not in the file are never deleted. Rows that already match the current data are not written (their update time stays as it is). Before writing, “Check counts” shows how many rows each table will add and overwrite, and how many of the overwritten rows actually change (a difference in the update time alone is not counted).",
     orderHint: (order) => `Tables reference each other, so import in this order: ${order}.`,
     chooseFile: "Choose file",
     invalidJson: "The file could not be read as JSON",
@@ -1430,9 +1453,12 @@ export const en: SettingsMessages = {
     skipped: (n) => `${n} skipped`,
     counts: (add, changed, same) =>
       `→ add ${add} / overwrite ${changed + same} (${changed} changed, ${same} unchanged)`,
-    resultOk: (n) => `imported ${n}`,
-    resultFailed: (written, failed, reason) =>
-      `imported ${written}, ${failed} batch(es) failed (${reason})`,
+    resultOk: (n, unchanged) =>
+      unchanged > 0 ? `imported ${n} (${unchanged} unchanged, not written)` : `imported ${n}`,
+    resultFailed: (written, unchanged, failed, reason) =>
+      unchanged > 0
+        ? `imported ${written} (${unchanged} unchanged, not written), ${failed} batch(es) failed (${reason})`
+        : `imported ${written}, ${failed} batch(es) failed (${reason})`,
     progress: (done, total) => `${done} / ${total}`,
     checkButton: "Check counts (no writes)",
     importButton: "Overwrite and import",
@@ -1441,8 +1467,8 @@ export const en: SettingsMessages = {
     confirmTitle: "Import this data?",
     confirmDescription: (part, add, changed, same) =>
       add === 0 && changed === 0
-        ? `All ${same} ${plural(same, "row")} in the “${part}” file match the current data. Importing changes nothing but the update time.`
-        : `Import “${part}”: add ${add} ${plural(add, "row")} and overwrite ${changed + same} ${plural(changed + same, "row")} (${changed} will change, ${same} already match). Rows that change cannot be restored (export the current data first to be safe).`,
+        ? `All ${same} ${plural(same, "row")} in the “${part}” file match the current data. Importing writes nothing.`
+        : `Import “${part}”: add ${add} ${plural(add, "row")} and overwrite ${changed + same} ${plural(changed + same, "row")} (${changed} will change, ${same} already match). Rows that already match are not written. Rows that change cannot be restored (export the current data first to be safe).`,
     confirmButton: "Overwrite and import",
     importDone: "Imported",
     importPartial: "Some batches failed to import (check the results)",
@@ -1530,7 +1556,7 @@ export const en: SettingsMessages = {
     descriptionStrong: "confirmed",
     descriptionAfter: ". Off by default.",
     countNote:
-      "\"Available members\" counts every answer except × (including undecided ones such as △). This differs from the headcount shown on each event row (○, late and partial only), so a date with many △ answers can be confirmed even when the row's headcount looks short.",
+      "\"Available members\" is counted the same way as the headcount shown on each event row (○, late and time-slot answers). △ (undecided) and × are not counted. If you replaced the legend with your own symbols, those are not counted either.",
     toggleLabel: "Auto-confirm",
     toggleAria: "Toggle auto-confirm when everyone has answered",
     minLabel: "Required available members",
@@ -1808,7 +1834,7 @@ export const en: SettingsMessages = {
     clearing: "Clearing…",
     clearLogsButton: "Clear all logs URLs",
     initDescription:
-      "Deletes all site data and resets it. Every content entry / video / guide / past schedule / app setting is erased. This cannot be undone.",
+      "Deletes all site data and resets it. Every content entry / video / guide / past schedule is erased (the next screen lets you choose whether to delete app settings and a few other items). This cannot be undone.",
     initButton: "Reset all data",
   },
   dataInit: {
@@ -1821,8 +1847,19 @@ export const en: SettingsMessages = {
       "Content and related data (videos / guides / macros / waymarks / recruitment posts / loot / mitigation sheets / BiS links / weekly clears)",
     target2: "Practice logs (FFLogs pull records / sync ledger / video offsets)",
     target3: "Past schedules / date memos / tags",
-    target4: "App settings (schedule URL / FFLogs username / Discord channel ID, etc.)",
-    keepNote: "Credentials and FFLogs OAuth tokens are kept.",
+    optionsLabel: "Optional",
+    optionSettings: "Also delete app settings",
+    optionSettingsHint:
+      "Removes the schedule URL / FFLogs username / Discord channel ID, as well as the schedule mode and notification toggles. Uncheck to keep the settings as they are.",
+    optionLogExtras: "Also delete excluded reports and attendance matching",
+    optionLogExtrasHint:
+      "If excluded reports are deleted, those reports come back on the next sync. If attendance matching (the record of who actually showed up) is deleted, past entries disappear from the attendance history.",
+    summarySettingsDelete: "App settings: delete",
+    summarySettingsKeep: "App settings: keep",
+    summaryLogExtrasDelete: "Excluded reports and attendance matching: delete",
+    summaryLogExtrasKeep: "Excluded reports and attendance matching: keep",
+    keepNote:
+      "Credentials, FFLogs OAuth tokens, and the self-hosted schedule (events, members, attendance) are kept.",
     finalQuestion: "Really reset all data?",
     typeBefore: "To proceed, type",
     typeAfter: "in the field below.",
