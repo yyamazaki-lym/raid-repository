@@ -329,6 +329,47 @@ try {
     mod.extractSheetGid(mod.toSheetEmbedUrl(PUB, "123")),
     "123",
   );
+
+  // 2026-12-16 (予習モード): シートの時刻を秒に直す・カードの行の元の行番号。
+  console.log("\n[時刻の読み方 (予習モード)]");
+  check(
+    "m:ss / mm:ss / h:mm:ss / 小数",
+    ["0:16", "00:16", "12:34", "1:02:03", "0:16.5", "103:20"].map(mod.parseTimelineSeconds),
+    [16, 16, 754, 3723, 16.5, 6200],
+  );
+  check(
+    "全角の数字・コロン",
+    mod.parseTimelineSeconds("１：２３"),
+    83,
+  );
+  check(
+    "後ろに続く文字は先頭の時刻だけ読む",
+    ["0:16〜0:20", "0:16 (散開)", "0:16-0:20", "0:16（頭割り）"].map(mod.parseTimelineSeconds),
+    [16, 16, 16, 16],
+  );
+  check(
+    "時刻の形でないものは null (数値・1 桁の秒・60 秒以上・文字が続く)",
+    ["16", "1:2", "0:60", "0:16abc", "", "P1", "1,000", "12:34:56:78"].map(mod.parseTimelineSeconds),
+    [null, null, null, null, null, null, null, null],
+  );
+  check(
+    "カードの行に元の行番号と秒 (時刻の列から。AA の行 1 と名前の行 3 はカードにならない)",
+    rows.map((r) => [r.rowIndex, r.seconds]),
+    [[0, 16], [2, 28]],
+  );
+  {
+    // 時刻の列が無いシートは、見出しの先頭の時刻から読む。
+    const t2 = {
+      headers: ["見出し", "MT"],
+      rows: [["0:45 頭割り", "リプライザル"], ["散開", "堅陣"]],
+    };
+    const r2 = mod.buildSheetCardRows(t2, [0, 1], { mitigation: true });
+    check(
+      "時刻の列が無ければ見出しの時刻から (無ければ null)",
+      r2.map((r) => [r.rowIndex, r.seconds]),
+      [[0, 45], [1, null]],
+    );
+  }
 } finally { rmSync(outDir, { recursive: true, force: true }); }
 console.log("");
 if (failures) { console.error(`${failures} 件失敗`); process.exit(1); }

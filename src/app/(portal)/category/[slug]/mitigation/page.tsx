@@ -27,6 +27,19 @@ import { fetchMyJobs, resolveMyJobsFor } from "@/lib/server/my-jobs";
 import { buildColumnJobs } from "@/lib/jobs";
 import { getCurrentUserCanEdit } from "@/lib/server/auth";
 import { getMessages } from "@/lib/i18n/server";
+import { fetchCategoryLinks } from "@/lib/supabase/category-links";
+import { parseYouTubeId } from "@/lib/youtube";
+import { buildSheetCardRows, parseTimelineSeconds } from "@/lib/sheet-csv";
+import {
+  MitigationPrep,
+  type PrepTimelineItem,
+  type PrepVideo,
+} from "@/components/portal/mitigation-prep";
+
+/** 予習モードの動画の選択肢の上限 (動画タブの並び順の先頭から)。 */
+const PREP_VIDEOS_MAX = 100;
+/** 予習モードの時刻の一覧の上限 (カードの上限 200 より少し多めに)。 */
+const PREP_TIMELINE_MAX = 300;
 
 // TODO #54 part3 横展開: FFLogs 非依存ページなので Node runtime に切替 (cold start 短縮)。
 export const runtime = "nodejs";
@@ -112,11 +125,13 @@ export default async function MitigationPage({
       ? rawGid
       : null;
   const provisionalGid = preValidatedGid ?? urlGid;
-  const [tabs, provisionalTable] = await Promise.all([
+  const [tabs, provisionalTable, videoLinks] = await Promise.all([
     manualTabs.length > 0
       ? Promise.resolve(manualTabs)
       : fetchSheetTabs(category.mitigationSheetUrl),
     fetchSheetTable(category.mitigationSheetUrl, provisionalGid),
+    // 2026-12-16: 予習モードの動画の選択肢 (動画タブと同じ一覧。DB への読み取り 1 本)。
+    fetchCategoryLinks(category.id, "video"),
   ]);
   const requestedGid =
     rawGid && /^\d+$/.test(rawGid) && tabs.some((t) => t.gid === rawGid)
@@ -268,6 +283,33 @@ export default async function MitigationPage({
   // 最初のワークシートを表示したままになる (`toSheetEmbedUrl` の docstring)。
   const embedUrl = toSheetEmbedUrl(category.mitigationSheetUrl, activeGid);
 
+  // 2026-12-16 (調査 第 5 回): 予習モード。動画タブの YouTube 動画と、時刻の
+  // 読める行 (カードと同じ作り方。全部の列で作るので絞り込みに左右されない)。
+  // どちらかが空なら枠は出ない (`MitigationPrep`)。
+  const prepVideos: PrepVideo[] = videoLinks
+    .map((v) => ({ id: v.id, title: v.title, videoId: parseYouTubeId(v.url) }))
+    .filter((v): v is PrepVideo => v.videoId !== null)
+    .slice(0, PREP_VIDEOS_MAX);
+  const prepTimeline: PrepTimelineItem[] = table.ok
+    ? buildSheetCardRows(
+        table.table,
+        table.table.headers.map((_, i) => i),
+        { mitigation: true, columnLabels, ignoreRows },
+      )
+        .filter((r) => r.seconds !== null)
+        .map((r) => ({
+          rowIndex: r.rowIndex,
+          seconds: r.seconds as number,
+          // 一覧は時刻を別の列で出すので、見出しの中の同じ時刻は外す。
+          heading: r.heading
+            .split(" ")
+            .filter((p) => parseTimelineSeconds(p) !== r.seconds)
+            .join(" "),
+        }))
+        .sort((a, b) => a.seconds - b.seconds || a.rowIndex - b.rowIndex)
+        .slice(0, PREP_TIMELINE_MAX)
+    : [];
+
   return (
     <div className="flex flex-col gap-4">
       {/* UI-5 (2026-09-08): 層タブは **表示形式の外**に置く。2026-08-30 の
@@ -277,6 +319,13 @@ export default async function MitigationPage({
       {floorTabs}
       {/* TODO #94: モバイルはカード固定、PC はボタンでシート ⇄ カードを切替。 */}
       {table.ok ? (
+        // 2026-12-16: 予習モードの枠 (折りたたみ) をカードの上に置き、カードは
+        // いまの時刻のものを目立たせる (`useMitigationPrepSeconds`)。
+        <MitigationPrep
+          categoryId={category.id}
+          videos={prepVideos}
+          timeline={prepTimeline}
+        >
         <SheetViewSwitch
           storageKey="raid-repo:sheet-card-mode:mitigation"
           cards={
@@ -313,6 +362,7 @@ export default async function MitigationPage({
             />
           }
         />
+        </MitigationPrep>
       ) : (
         <SheetIframe
           url={embedUrl}

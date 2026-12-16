@@ -23,7 +23,9 @@ import {
   type RoleByName,
 } from "@/lib/member-roles";
 import { jobFromColumnLabel, roleOfJob, rolesOfJobs } from "@/lib/jobs";
+import { activeCardIndex } from "@/lib/mitigation-prep";
 import { MyJobPicker } from "./my-job-picker";
+import { useMitigationPrepSeconds } from "./mitigation-prep";
 
 /**
  * 軽減表 / ロット表の **読み取り専用カードビュー** (TODO #94 / A-3)。
@@ -283,6 +285,13 @@ export function SheetCards({
   const MAX_CARDS = 200;
   const shown = cardRows.slice(0, MAX_CARDS);
   const hidden = cardRows.length - shown.length;
+  // 2026-12-16: 予習モード (軽減表のタブで動画を再生中) のいまの時刻のカード。
+  // 予習モードの外では常に null。ページは動かさず、目立たせるだけ。
+  const prepSeconds = useMitigationPrepSeconds();
+  const prepActive = useMemo(
+    () => (prepSeconds === null ? null : activeCardIndex(shown, prepSeconds)),
+    [shown, prepSeconds],
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -440,10 +449,18 @@ export function SheetCards({
 
       <ul className="flex flex-col gap-2">
         {shown.map(({ heading, cells, checks, stats, target }, ri) => {
+          const prepNow = ri === prepActive;
           return (
             <li
               key={ri}
-              className="rounded-md border border-border/40 bg-secondary/20 px-3 py-2"
+              aria-current={prepNow ? "true" : undefined}
+              title={prepNow ? m.mitigationPrep.activeCard : undefined}
+              className={
+                "rounded-md border px-3 py-2 transition-colors " +
+                (prepNow
+                  ? "border-[var(--neon-cyan)]/70 bg-[var(--neon-cyan)]/10 ring-1 ring-[var(--neon-cyan)]/50"
+                  : "border-border/40 bg-secondary/20")
+              }
             >
               <p className="font-display text-sm break-words text-foreground">
                 {heading || (

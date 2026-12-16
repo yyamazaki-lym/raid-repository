@@ -401,6 +401,16 @@ export type SheetCardCheck = {
 
 export type SheetCardRow = {
   heading: string;
+  /**
+   * 元の表 (`table.rows`) での行番号 (2026-12-16、予習モード)。絞り込みで
+   * カードの並びが変わっても、同じ行を指せるようにする。
+   */
+  rowIndex: number;
+  /**
+   * その行の時刻 (戦闘開始からの秒、2026-12-16、予習モード)。「時間」の列か、
+   * 見出しの先頭の `0:16` のような値から読む。読めなければ null。
+   */
+  seconds: number | null;
   cells: Array<{ label: string; value: string }>;
   /** mitigation モードのみ: チェックが入っていた列 (誰が何を入れるか)。 */
   checks?: SheetCardCheck[];
@@ -450,6 +460,30 @@ export function structuralColumns(table: SheetTable): number[] {
     if (STRUCTURAL_HEADER_RE.test((h ?? "").trim())) out.push(i);
   });
   return out;
+}
+
+/** 時刻の列の見出し (構造列のうち時刻だけ。2026-12-16、予習モード)。 */
+const TIME_HEADER_RE = /^(?:time|時間|タイム|時刻)$/i;
+
+/**
+ * 軽減表の時刻のセル (`0:16` / `12:34` / `1:02:03` / `0:16.5`) を秒にする
+ * (2026-12-16、予習モード)。全角の数字・コロンも読む。`0:16〜0:20` や
+ * `0:16 (散開)` のように後ろに何か続くときは、先頭の時刻だけを読む。
+ * 秒が 60 以上・時刻の形でないものは null (`16` だけ・`1:2` は読まない —
+ * 数値の列や番号と取り違えないため)。
+ */
+export function parseTimelineSeconds(v: string): number | null {
+  const s = v.normalize("NFKC").trim();
+  const m =
+    /^(?:(\d{1,2}):([0-5]\d):([0-5]\d)|(\d{1,3}):([0-5]\d))(?:\.(\d{1,3}))?(?=$|[\s~〜\-–—(（])/.exec(
+      s,
+    );
+  if (!m) return null;
+  const frac = m[6] ? Number(`0.${m[6]}`) : 0;
+  if (m[1] !== undefined) {
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + frac;
+  }
+  return Number(m[4]) * 60 + Number(m[5]) + frac;
 }
 
 /** 数値 (カンマ・小数点・% 込み) だけのセル値か。 */
@@ -659,6 +693,9 @@ export function buildSheetCardRows(
   }
   const dropNumericCols = numericCols.size >= 3;
 
+  // 2026-12-16 (予習モード): 時刻の列。表示する列の絞り込みとは関係なく読む。
+  const timeCol = table.headers.findIndex((h) => TIME_HEADER_RE.test((h ?? "").trim()));
+
   const out: SheetCardRow[] = [];
   for (let rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
     // 名前の行は見出しの一部なのでカードにしない。
@@ -762,8 +799,19 @@ export function buildSheetCardRows(
       target === undefined
     )
       continue;
+    // 時刻: 時刻の列があればそこから、無ければ見出しの部品の先頭の時刻から。
+    let seconds =
+      timeCol >= 0 ? parseTimelineSeconds((row[timeCol] ?? "").trim()) : null;
+    if (seconds === null) {
+      for (const p of headingParts) {
+        seconds = parseTimelineSeconds(p);
+        if (seconds !== null) break;
+      }
+    }
     out.push({
       heading: headingParts.join(" "),
+      rowIndex,
+      seconds,
       cells,
       ...(checks.length > 0 ? { checks } : {}),
       ...(stats.length > 0 ? { stats } : {}),
