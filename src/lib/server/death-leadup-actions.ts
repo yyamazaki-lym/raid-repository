@@ -4,7 +4,13 @@ import { createClient } from "@/lib/supabase/server";
 import { guardExternalFetch } from "./external-fetch-guard";
 import { getValidFflogsOAuthToken } from "./fflogs-oauth";
 import {
+  buildLeadUpWindowQuery,
+  leadUpHasResources,
   parseDeathLeadUp,
+  parseDeathRefs,
+  parseLeadUpMaster,
+  planLeadUpWindows,
+  readLeadUpWindow,
   type LeadUpDeath,
 } from "@/lib/logs/death-leadup";
 
@@ -17,6 +23,10 @@ import {
  * 帯域大。+1 往復/死亡」**。同期に載せると、直近レポートの取り直しで
  * 毎晩この重いクエリが走る (時間予算を食って pull の取り込み自体が
  * 遅れる) ので、**押されたときだけ 1 pull 分を取りに行く**。
+ *
+ * 2026-12-16 (L-25) から 2 往復: 死亡の一覧 + 名前の表 → 死亡ごとの直前の窓
+ * (最大 8 件を別名で束ねた 1 本)。1 回に使ったポイントは実行時のログに
+ * `[death-leadup] points` で残す (画面には出さない)。
  *
  * 保存もしない。振り返りの最中に 1 回見る値で、溜めておく意味が薄く、
  * 「その瞬間に何がかかっていたか」を DB に持つと **個人の立ち回りの記録**
@@ -95,9 +105,16 @@ export async function fetchDeathLeadUpAction(
   const relStart = startMs - Number(reportStartMs);
   const relEnd = endMs - Number(reportStartMs);
 
-  const query = `query ($code: String!, $fight: Int!, $limit: Int!) {
+  // 2026-12-16 (L-25): 1 往復目 = 死亡の一覧 + レポートの名前の表。
+  // 死亡イベントには HP・効果が入らない (本番の観測と調査 第 5 回)。名前の表で
+  // 致命技とジョブを出し、2 往復目で死亡ごとの直前の窓を読む。
+  const listQuery = `query ($code: String!, $fight: Int!, $limit: Int!) {
     reportData {
       report(code: $code) {
+        masterData {
+          abilities { gameID name }
+          actors(type: "Player") { id subType }
+        }
         events(
           dataType: Deaths
           fightIDs: [$fight]
@@ -111,51 +128,101 @@ export async function fetchDeathLeadUpAction(
   }`;
 
   try {
-    const res = await fetch(FFLOGS_GRAPHQL_URL, {
-      method: "POST",
-      cache: "no-store",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        query,
-        variables: { code, fight: fightId, limit: EVENT_LIMIT },
-      }),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    const first = await postFflogs(token, listQuery, {
+      code,
+      fight: fightId,
+      limit: EVENT_LIMIT,
     });
-    if (!res.ok) {
-      return {
-        ok: false,
-        reason: `FFLogs から取得できませんでした (${res.status})`,
-      };
-    }
-    const json = (await res.json()) as {
-      errors?: Array<{ message?: string }>;
-      data?: {
-        reportData?: {
-          report?: { events?: { data?: unknown } | null } | null;
-        } | null;
-      } | null;
-    };
-    if (json.errors?.length) {
-      // private / unlisted で読めない場合もここに来る。
-      return {
-        ok: false,
-        reason:
-          json.errors[0]?.message?.slice(0, 200) ??
-          "FFLogs から取得できませんでした",
-      };
-    }
-    const deaths = parseDeathLeadUp(
-      json.data?.reportData?.report?.events?.data ?? null,
+    if (!first.ok) return first;
+    const report = (first.data?.reportData as Rec | undefined)?.report as
+      | Rec
+      | undefined;
+    const eventsData = (report?.events as Rec | undefined)?.data ?? null;
+    // 以前の想定の形 (死亡イベントに資源が入っている) ならそのまま使う。
+    const legacy = parseDeathLeadUp(eventsData, relStart, relEnd);
+    if (leadUpHasResources(legacy)) return { ok: true, deaths: legacy };
+
+    const master = parseLeadUpMaster(report?.masterData ?? null);
+    const windows = planLeadUpWindows(
+      parseDeathRefs(eventsData),
       relStart,
       relEnd,
+    );
+    if (windows.length === 0) return { ok: true, deaths: [] };
+
+    // 2 往復目 = 死亡ごとの窓。ポイントの内訳 (currentRequest) も取る。
+    // 本番のスキーマに無い欄だったら、外して 1 回だけ取り直す。
+    let second = await postFflogs(
+      token,
+      buildLeadUpWindowQuery(windows, relStart, true),
+      { code, fight: fightId },
+    );
+    if (!second.ok && /currentRequest/.test(second.reason)) {
+      second = await postFflogs(
+        token,
+        buildLeadUpWindowQuery(windows, relStart, false),
+        { code, fight: fightId },
+      );
+    }
+    if (!second.ok) return second;
+    const cost = (second.data?.rateLimitData as Rec | undefined) ?? null;
+    if (cost) {
+      // 1 回の「死亡の直前」で使ったポイント (画面には出さない)。費用を実測で
+      // 決めるための記録 (調査 第 5 回の候補 2)。
+      console.info(
+        "[death-leadup] points",
+        JSON.stringify({
+          deaths: windows.length,
+          currentRequest: cost.currentRequest ?? null,
+          pointsSpentThisHour: cost.pointsSpentThisHour ?? null,
+        }),
+      );
+    }
+    const windowReport = (second.data?.reportData as Rec | undefined)?.report;
+    const deaths = windows.map((w) =>
+      readLeadUpWindow(windowReport, w, master, relStart),
     );
     return { ok: true, deaths };
   } catch (e) {
     console.warn("[death-leadup] fetch failed:", e);
     return { ok: false, reason: "FFLogs から取得できませんでした" };
   }
+}
+
+type Rec = Record<string, unknown>;
+
+/** FFLogs の GraphQL を 1 回叩く。errors があれば最初の文を理由にする。 */
+async function postFflogs(
+  token: string,
+  query: string,
+  variables: Record<string, unknown>,
+): Promise<{ ok: true; data: Rec | null } | { ok: false; reason: string }> {
+  const res = await fetch(FFLOGS_GRAPHQL_URL, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    return { ok: false, reason: `FFLogs から取得できませんでした (${res.status})` };
+  }
+  const json = (await res.json()) as {
+    errors?: Array<{ message?: string }>;
+    data?: Rec | null;
+  };
+  if (json.errors?.length) {
+    // private / unlisted で読めない場合もここに来る。
+    return {
+      ok: false,
+      reason:
+        json.errors[0]?.message?.slice(0, 200) ??
+        "FFLogs から取得できませんでした",
+    };
+  }
+  return { ok: true, data: json.data ?? null };
 }

@@ -349,7 +349,7 @@ function LeadUpBlock({
         return (
           <li
             key={`${d.t}:${i}`}
-            className="flex flex-wrap items-baseline gap-x-2 text-[11px]"
+            className="flex items-baseline gap-x-2 text-[11px]"
           >
             <span className="w-10 shrink-0 text-right font-mono text-slate-400 tabular-nums">
               {formatMs(d.t)}
@@ -357,30 +357,35 @@ function LeadUpBlock({
             <span className="w-10 shrink-0 font-mono text-cyan-300/85">
               {jobAbbr(d.job)}
             </span>
-            {hp && (
-              <span className="font-mono text-foreground/85 tabular-nums">
-                {m.logs.leadUpHp(hp)}
-              </span>
-            )}
-            {d.shield !== null && d.shield > 0 && (
-              <span className="font-mono text-sky-200/85 tabular-nums">
-                {m.logs.leadUpShield(d.shield)}
-              </span>
-            )}
-            {d.damageDown && (
-              <span className="rounded-sm border border-rose-400/50 bg-rose-400/10 px-1 text-rose-200">
-                {m.logs.leadUpDamageDown}
-              </span>
-            )}
-            {d.auras.length > 0 && (
-              <span className="min-w-0 text-muted-foreground/85">
-                {m.logs.leadUpAuras(
-                  d.auras
-                    .map((a) => a.name ?? String(a.id ?? "?"))
-                    .join(" / "),
-                )}
-              </span>
-            )}
+            {/* 2026-12-16 (L-25): HP 以降は 1 つの列にまとめ、その中で折り返す。
+                実データでは効果が 10 個を超えることがあり、行の中で折り返すと
+                効果の並びが行頭 (時刻の列の下) まで回り込んで読みにくかった。 */}
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              {hp && (
+                <span className="font-mono text-foreground/85 tabular-nums">
+                  {m.logs.leadUpHp(hp)}
+                </span>
+              )}
+              {d.shield !== null && d.shield > 0 && (
+                <span className="font-mono text-sky-200/85 tabular-nums">
+                  {m.logs.leadUpShield(d.shield)}
+                </span>
+              )}
+              {d.damageDown && (
+                <span className="rounded-sm border border-rose-400/50 bg-rose-400/10 px-1 text-rose-200">
+                  {m.logs.leadUpDamageDown}
+                </span>
+              )}
+              {d.auras.length > 0 && (
+                <span className="min-w-0 break-words text-muted-foreground/85">
+                  {m.logs.leadUpAuras(
+                    d.auras
+                      .map((a) => a.name ?? `#${a.id ?? "?"}`)
+                      .join(" / "),
+                  )}
+                </span>
+              )}
+            </span>
           </li>
         );
       })}

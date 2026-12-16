@@ -158,7 +158,7 @@ export const ja = {
     // W-8 (2026-09-08): 死亡の直前 (FFLogs から押されたときだけ取る)。
     leadUpLoad: "死亡の直前を読む",
     leadUpHint:
-      "FFLogs から、それぞれの死亡時点の HP / シールド / かかっていた効果を取ります (押したときだけ取得。保存はしません)",
+      "FFLogs から、それぞれの死亡の直前 (致命の一撃を受ける前) の HP / シールドと、そのときかかっていた効果を取ります (押したときだけ取得。保存はしません)",
     leadUpLoading: "FFLogs から取得中…",
     leadUpEmpty: "死亡時点の情報は取れませんでした",
     // 2026-12-15: 時刻しか返らなかったとき (本番の実データがこの形だった)。
@@ -773,7 +773,7 @@ export const en: LogsMessages = {
       "No mitigation detection or percentages (they change every patch). Only measured values are listed.",
     leadUpLoad: "Read the moment of death",
     leadUpHint:
-      "Fetches HP / shield / active effects at each death from FFLogs (only when you click; nothing is stored)",
+      "Fetches, from FFLogs, the HP / shield right before each death (before the killing blow) and the effects active at that moment (only when you click; nothing is stored)",
     leadUpLoading: "Fetching from FFLogs…",
     leadUpEmpty: "Could not read the state at death",
     leadUpTimeOnly:

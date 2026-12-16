@@ -666,6 +666,23 @@ main を自動 push する (`claude/*` ブランチでは止めた、#490)。
 FFLogs の API を直接呼べない。デモは FFLogs につないでいない)。本番の画面から 1 回読んだ応答の形を
 控えるか、利用者が API の応答を 1 件貼る必要がある。
 
+**2026-12-16 に取り方を直した** (調査 第 5 回で、実物の応答 JSON から死亡イベントのキーを確かめた:
+`timestamp / type / sourceID / targetID / killerID / killingAbilityGameID / abilityGameID / fight`
+だけ)。上の 2 案のうち 2 つ目を採った。`table(dataType: Deaths)` は HP・効果を持たない見込み
+(同じ基盤の WCL 用の型) なので採らなかった。
+
+- 1 往復目: 死亡の一覧 + レポートの名前の表 (`masterData`)。ジョブと致命技はここで出る
+- 2 往復目: 死亡ごと (先の 8 件) に、直前 10 秒の被ダメージ (`DamageTaken`、`includeResources`) と
+  pull の開始からの付与・弱体 (`Buffs` / `Debuffs`) を別名で束ねた 1 本。HP は対の
+  `calculateddamage` の被弾の前の値、シールドは `targetResources.absorb`、効果は付け外しの再生
+- ダメージダウンは ID の集合 (1000062・1000628・1002911) と名前で拾う
+- 1 回のポイントを実行時のログ `[death-leadup] points` に残す (`currentRequest`。本番に無い欄なら外して取り直す)
+
+**残り**: 本番で 1 回押して、HP・シールド・効果が出るか・ポイントがいくつか を見る
+(`.claude/HANDOFF.md` の実機確認待ち「W-8 死亡の直前」)。窓の読み方は調査で確かめた
+フィールド名で作った検査 (`scripts/check-death-leadup.mjs`) までで、本番の応答そのものでは
+確かめていない。
+
 ---
 
 ## 実機報告 (2026-10-09)
