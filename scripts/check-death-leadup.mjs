@@ -175,6 +175,152 @@ try {
     );
   }
 
+
+  // 2026-12-16 (L-25): 死亡ごとの「直前の窓」を読む。応答の形は、調査 第 5 回で
+  // 実物の応答 JSON と公開の実装から確かめたフィールド名で作った (本番の応答
+  // そのものではない。本番で 1 回読んで確かめる)。
+  console.log("\n[L-25: 死亡の一覧と名前の表]");
+  {
+    const refs = m.parseDeathRefs({
+      data: [
+        { timestamp: START + 200_000, type: "death", sourceID: 3, targetID: 3, killerID: 40, killingAbilityGameID: 40_001, abilityGameID: 40_001, fight: 7 },
+        { timestamp: START + 100_000, type: "death", sourceID: 5, targetID: 5, killerID: 40, killingAbilityGameID: 0, fight: 7 },
+        { timestamp: START + 150_000, type: "resurrect", targetID: 5 },
+        { timestamp: START + 160_000, type: "death" },
+        null,
+      ],
+    });
+    check(
+      "death だけを時刻順に・targetID の無いものは捨てる・致命技 0 は null",
+      refs.map((r) => [r.ts - START, r.targetId, r.killingAbilityId]),
+      [
+        [100_000, 5, null],
+        [200_000, 3, 40_001],
+      ],
+    );
+    const master = m.parseLeadUpMaster({
+      abilities: [
+        { gameID: 40_001, name: "Hard Hit" },
+        { gameID: 1_000_062, name: "Damage Down" },
+        { gameID: 1_001_191, name: "Rampart" },
+        { gameID: 1_002_000, name: "ダメージ低下" },
+        { gameID: 1_000_999, name: "Vulnerability Up" },
+        { gameID: "x", name: "壊れた行" },
+      ],
+      actors: [
+        { id: 3, name: "A", subType: "WhiteMage" },
+        { id: 5, name: "B", subType: "Paladin" },
+        { id: 9, name: "Pet", subType: "pet" },
+      ],
+    });
+    check("技・効果の名前の表", [...master.abilities.keys()], [40_001, 1_000_062, 1_001_191, 1_002_000, 1_000_999]);
+    check("ジョブは大文字で始まる subType だけ", [...master.jobs.entries()], [[3, "WhiteMage"], [5, "Paladin"]]);
+    check("形が違えば空の表", [m.parseLeadUpMaster(null).abilities.size, m.parseLeadUpMaster(null).jobs.size], [0, 0]);
+
+    console.log("\n[L-25: 窓と問い合わせ]");
+    const wins = m.planLeadUpWindows(refs, START, END);
+    check(
+      "窓は死亡の 10 秒前〜0.5 秒後 (pull の開始より前にはしない)",
+      wins.map((w) => [w.index, w.start - START, w.end - START]),
+      [
+        [0, 90_000, 100_500],
+        [1, 190_000, 200_500],
+      ],
+    );
+    const early = m.planLeadUpWindows([{ ts: START + 3_000, targetId: 2, killingAbilityId: null }], START, END);
+    check("開始 3 秒の死亡は pull の開始から", early[0].start, START);
+    const many = Array.from({ length: 12 }, (_, i) => ({ ts: START + 10_000 * (i + 1), targetId: i + 1, killingAbilityId: null }));
+    check("死亡は先の 8 件まで", m.planLeadUpWindows(many, START, END).length, 8);
+    check("pull の範囲外の死亡は捨てる", m.planLeadUpWindows([{ ts: 9_000_000, targetId: 1, killingAbilityId: null }], START, END).length, 0);
+    const q = m.buildLeadUpWindowQuery(wins, START, true);
+    check("別名は死亡ごとに 3 本 (被ダメージ・付与・弱体)", (q.match(/\b[dbg][0-9]+: events\(/g) ?? []).length, 6);
+    check("被ダメージは includeResources つき", /d0: events\(dataType: DamageTaken, fightIDs: \[\$fight\], targetID: 5, startTime: 1090000, endTime: 1100500, includeResources: true/.test(q), true);
+    check("付与と弱体は pull の開始から", /b1: events\(dataType: Buffs, fightIDs: \[\$fight\], targetID: 3, startTime: 1000000, endTime: 1200500/.test(q), true);
+    check("ポイントの内訳を取る", /rateLimitData \{ pointsSpentThisHour currentRequest \}/.test(q), true);
+    check("withCost=false では取らない", /rateLimitData/.test(m.buildLeadUpWindowQuery(wins, START, false)), false);
+    {
+      const fq = m.buildLeadUpWindowQuery(m.planLeadUpWindows([{ ts: START + 100_000.6, targetId: 5, killingAbilityId: null }], START + 0.4, END), START + 0.4, false);
+      check("数は整数で埋める (小数の時刻でも小数点が出ない)", /(startTime|endTime|targetID): [0-9]+[.]/.test(fq), false);
+      check("(対照) 丸めた値が入っている", /startTime: 1090001, endTime: 1100501/.test(fq), true);
+    }
+
+    console.log("\n[L-25: 窓の読み方]");
+    const T = START + 200_000;
+    const report = {
+      d1: { data: [
+        { timestamp: T - 4_000, type: "calculateddamage", targetID: 3, packetID: 10, amount: 30_000, targetResources: { hitPoints: 90_000, maxHitPoints: 100_000, absorb: 0 } },
+        { timestamp: T - 3_900, type: "damage", targetID: 3, packetID: 10, abilityGameID: 40_002, amount: 30_000, targetResources: { hitPoints: 60_000, maxHitPoints: 100_000, absorb: 0 } },
+        { timestamp: T - 10, type: "calculateddamage", targetID: 3, packetID: 11, amount: 80_000, targetResources: { hitPoints: 52_000, maxHitPoints: 100_000, absorb: 5_000 } },
+        { timestamp: T + 20, type: "damage", targetID: 3, packetID: 11, abilityGameID: 40_001, amount: 52_000, absorbed: 5_000, overkill: 23_000, targetResources: { hitPoints: 0, maxHitPoints: 100_000, absorb: 0 } },
+        // 別の人への被ダメージ (混ざっても読まない)。
+        { timestamp: T, type: "damage", targetID: 4, packetID: 11, amount: 1, targetResources: { hitPoints: 1, maxHitPoints: 2 } },
+      ] },
+      b1: { data: [
+        { timestamp: START + 1_000, type: "applybuff", targetID: 3, abilityGameID: 1_001_191 },
+        { timestamp: START + 5_000, type: "applybuff", targetID: 3, abilityGameID: 1_001_500 },
+        { timestamp: START + 9_000, type: "removebuff", targetID: 3, abilityGameID: 1_001_500 },
+        // 死亡と同じ時刻の一斉の解除では消さない。
+        { timestamp: T, type: "removebuff", targetID: 3, abilityGameID: 1_001_191 },
+      ] },
+      g1: { data: [
+        { timestamp: START + 50_000, type: "applydebuff", targetID: 3, abilityGameID: 1_000_062 },
+        { timestamp: START + 60_000, type: "applydebuffstack", targetID: 3, abilityGameID: 1_000_999, stack: 2 },
+        { timestamp: START + 70_000, type: "applydebuff", targetID: 8, abilityGameID: 1_000_777 },
+      ] },
+    };
+    const d = m.readLeadUpWindow(report, wins[1], master, START);
+    check("時刻は pull 相対", d.t, 200_000);
+    check("ジョブは名前の表の subType", d.job, "WhiteMage");
+    check("致命技は killingAbilityGameID の名前", d.ability, "Hard Hit");
+    check("HP は致命の一撃の前 (対の calculateddamage)", [d.hp, d.maxHp], [52_000, 100_000]);
+    check("シールドは一撃の前の absorb", d.shield, 5_000);
+    check(
+      "効果は死亡の手前まで再生 (外れたもの・他人のものは入らない)",
+      d.auras.map((a) => [a.id, a.name, a.stacks]),
+      [
+        [1_001_191, "Rampart", null],
+        [1_000_062, "Damage Down", null],
+        [1_000_999, "Vulnerability Up", 2],
+      ],
+    );
+    check("ダメージダウン (汎用の 1000062)", d.damageDown, true);
+    check("詳細あり", m.leadUpHasDetail([d]), true);
+
+    // calculateddamage が無いとき: 被弾後の HP + 受けた量で被弾の前を出す。
+    const noCalc = { d1: { data: [report.d1.data[3]] } };
+    const d2 = m.readLeadUpWindow(noCalc, wins[1], master, START);
+    check("対が無ければ 被弾後の HP + 受けた量", d2.hp, 52_000);
+    check("対が無ければ シールドはその一撃で吸った量", d2.shield, 5_000);
+    check("付け外しが無ければ効果は空", d2.auras, []);
+
+    // 窓が空 (被ダメージが取れなかった) でも、ジョブと致命技は出す。
+    const empty = m.readLeadUpWindow({}, wins[1], master, START);
+    check("窓が空: HP・シールドは null、ジョブと致命技は出す", [empty.hp, empty.shield, empty.job, empty.ability], [null, null, "WhiteMage", "Hard Hit"]);
+
+    console.log("\n[L-25: ダメージダウンの拾い方]");
+    check(
+      "ID の集合 (62・628・2911) と名前の一致",
+      [
+        m.isDamageDownAura({ id: 1_000_062, name: null }),
+        m.isDamageDownAura({ id: 1_000_628, name: "x" }),
+        m.isDamageDownAura({ id: 1_002_911, name: null }),
+        m.isDamageDownAura({ id: 1_002_000, name: "ダメージ低下" }),
+        m.isDamageDownAura({ id: 5, name: " damage down " }),
+        m.isDamageDownAura({ id: 1_000_999, name: "Vulnerability Up" }),
+        m.isDamageDownAura({ id: null, name: null }),
+      ],
+      [true, true, true, true, true, false, false],
+    );
+    check("以前の形 (死亡イベントに資源あり) の判定", [m.leadUpHasResources(parsed), m.leadUpHasResources([empty])], [true, false]);
+
+    console.log("\n[L-25: Server Action の作り (静的)]");
+    const action = readFileSync("src/lib/server/death-leadup-actions.ts", "utf8").replace(/\r\n/g, "\n");
+    check("1 往復目で masterData を取る", /masterData \{\s*abilities \{ gameID name \}\s*actors\(type: "Player"\) \{ id subType \}/.test(action), true);
+    check("2 往復目は buildLeadUpWindowQuery", /buildLeadUpWindowQuery\(/.test(action), true);
+    check("currentRequest が無いと言われたら外して取り直す", /currentRequest/.test(action) && /buildLeadUpWindowQuery\(windows, relStart, false\)/.test(action), true);
+    check("ポイントは実行時のログに残す (画面には出さない)", /console\.info\(\s*"\[death-leadup\] points"/.test(action), true);
+  }
+
   console.log("\n[書式]");
   check("HP と割合", m.formatLeadUpHp(4_500, 150_000), "4500 / 150000 (3%)");
   check("max 不明なら実数だけ", m.formatLeadUpHp(4_500, null), "4500");

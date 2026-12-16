@@ -1,10 +1,14 @@
 /**
  * 死亡の直前を読む (W-8、2026-09-08) の純粋ロジック。
  *
- * FFLogs の `report.events(dataType: Deaths, includeResources: true)` は
- * 死亡イベント 1 件ごとに **その瞬間の HP / シールド / かかっていた効果**
- * を返す。ここはその JSON を画面に出す形へ正規化するだけで、fetch には
- * 触らない (`scripts/check-death-leadup.mjs` で検証できるように)。
+ * ⚠ 2026-09-08 の作りは「`report.events(dataType: Deaths, includeResources:
+ * true)` が死亡イベント 1 件ごとに HP / シールド / かかっていた効果を返す」
+ * 前提だったが、**本番ではそうならなかった** (時刻しか返らない。L-25)。
+ * 2026-12-16 から、死亡ごとの「直前の窓」を別に読む (このファイルの後半)。
+ * `parseDeathLeadUp` は以前の想定の形を読む互換の入口として残す。
+ *
+ * ここは JSON を画面に出す形へ正規化するだけで、fetch には触らない
+ * (`scripts/check-death-leadup.mjs` で検証できるように)。
  *
  * ## 軽減率の計算はしない
  *
@@ -13,11 +17,15 @@
  * 合わないので、**かかっていた効果を名前のまま並べる**方針にした。
  * 「軽減が乗っていなかった」は一覧に堅陣等が無いことで読める。
  *
- * 例外は **ダメージダウン (`1002911`)** の 1 つだけ。ID が固定で、
- * 「火力が出ていない理由」として毎回確認する値なので明示する。
+ * 例外は **ダメージダウン** の 1 つだけ。「火力が出ていない理由」として
+ * 毎回確認する値なので明示する (拾い方は `isDamageDownAura`)。
  */
 
-/** ダメージダウン (被弾ミス等で付く debuff)。ID は FFXIV 固定。 */
+/**
+ * ダメージダウン (被弾ミス等で付く debuff) の ID の 1 つ。2026-12-16 まで
+ * 「FFXIV 固定」として 1 つだけ見ていたが、コンテンツごとに別の版がある。
+ * 判定は `DAMAGE_DOWN_ABILITY_IDS` と名前で行う (`isDamageDownAura`)。
+ */
 export const DAMAGE_DOWN_ABILITY_ID = 1002911;
 
 export type LeadUpAura = {
@@ -100,7 +108,7 @@ export function parseDeathLeadUp(
       maxHp: res ? num(res["maxHitPoints"]) : null,
       shield: res ? num(res["absorb"]) : null,
       auras,
-      damageDown: auras.some((a) => a.id === DAMAGE_DOWN_ABILITY_ID),
+      damageDown: auras.some(isDamageDownAura),
     });
   }
   out.sort((a, b) => a.t - b.t);
@@ -183,4 +191,322 @@ export function formatLeadUpHp(hp: number | null, maxHp: number | null): string 
   if (maxHp === null || maxHp <= 0) return String(hp);
   const pct = Math.round((hp / maxHp) * 100);
   return `${hp} / ${maxHp} (${pct}%)`;
+}
+
+// ---------------------------------------------------------------------------
+// 2026-12-16 (L-25): 死亡ごとの「直前の窓」を読む
+// ---------------------------------------------------------------------------
+//
+// 本番の FFLogs では、`events(dataType: Deaths)` の 1 件は
+// `timestamp / type: "death" / sourceID / targetID / killerID /
+// killingAbilityGameID / abilityGameID / fight` しか持たない。HP・シールド・
+// かかっていた効果は、そもそも死亡イベントに入らない (2026-12-15 の本番の
+// 観測と、調査 第 5 回の実物の応答 JSON で確かめた)。
+//
+// そこで 2 往復で取る:
+//   1. 死亡の一覧 + レポートの名前の表 (`masterData`: 技・効果の名前、
+//      プレイヤーのジョブ)
+//   2. 死亡ごとに、その人の
+//      - 直前 10 秒〜死亡の 0.5 秒後の被ダメージ (`DamageTaken`、
+//        `includeResources: true` で HP・シールド)
+//      - pull の開始から死亡までの効果の付け外し (`Buffs` / `Debuffs`)
+//      を別名で束ねた 1 本の問い合わせ
+//
+// 読み方 (公開の実装 2 つと同じ形。コードは転用していない):
+//   - 致命の一撃 = 窓の中の最後の `damage`
+//   - HP = その一撃と対になる `calculateddamage` (同じ `packetID`) の
+//     `targetResources.hitPoints` (= 被弾の前)。無ければ `damage` の
+//     被弾後の HP + 受けた量
+//   - シールド = 被弾の前の `targetResources.absorb`。無ければその一撃で
+//     シールドが吸った量 (`absorbed`)
+//   - 効果 = 付け外しを死亡の時刻の**手前まで**再生した集合 (死亡と同じ時刻に
+//     出る一斉の解除で消さない)。名前は `masterData.abilities` の `gameID`
+
+/**
+ * ダメージダウンとして扱う効果の ID (2026-12-16)。
+ *
+ * 1002911 を「FFXIV 固定」としていたが、汎用の版 (1000062) とコンテンツごとの
+ * 版があり、API が別の名前で返す例 (1000628) もある (調査 第 5 回。1 つの
+ * 実装の観察)。ID の集合と名前の一致の両方で拾う。
+ */
+export const DAMAGE_DOWN_ABILITY_IDS: ReadonlySet<number> = new Set([
+  1000062, 1000628, 1002911,
+]);
+const DAMAGE_DOWN_NAME =
+  /^(damage down|ダメージ低下|ダメージダウン|伤害降低|傷害降低)$/i;
+
+/** ダメージダウンか (ID の集合か名前)。 */
+export function isDamageDownAura(a: Pick<LeadUpAura, "id" | "name">): boolean {
+  if (a.id !== null && DAMAGE_DOWN_ABILITY_IDS.has(a.id)) return true;
+  return a.name !== null && DAMAGE_DOWN_NAME.test(a.name.trim());
+}
+
+/** 窓の幅: 死亡の 10 秒前から 0.5 秒後まで。 */
+export const LEADUP_WINDOW_BEFORE_MS = 10_000;
+export const LEADUP_WINDOW_AFTER_MS = 500;
+/** 1 回の問い合わせで読む死亡の上限 (全滅でも 8 人)。 */
+export const LEADUP_MAX_DEATHS = 8;
+/** 窓の被ダメージ・効果の付け外しの `limit`。 */
+export const LEADUP_DAMAGE_LIMIT = 200;
+export const LEADUP_AURA_LIMIT = 1000;
+
+/** 死亡の一覧の 1 件 (レポート相対の時刻)。 */
+export type DeathRef = {
+  ts: number;
+  targetId: number;
+  killingAbilityId: number | null;
+};
+
+/** レポートの名前の表。 */
+export type LeadUpMaster = {
+  /** 技・効果の `gameID` → 名前。 */
+  abilities: Map<number, string>;
+  /** プレイヤーの actor `id` → ジョブ (`subType`、`WhiteMage` の形)。 */
+  jobs: Map<number, string>;
+};
+
+/** 窓 1 つ (死亡 1 件)。時刻はレポート相対の ms (整数)。 */
+export type LeadUpWindow = {
+  index: number;
+  ref: DeathRef;
+  start: number;
+  end: number;
+};
+
+function int(v: unknown): number | null {
+  const n = num(v);
+  return n !== null && Number.isSafeInteger(Math.round(n)) ? Math.round(n) : null;
+}
+
+/** `events(dataType: Deaths)` の `data` から死亡の一覧を取る (時刻順)。 */
+export function parseDeathRefs(raw: unknown): DeathRef[] {
+  const events = pickEventArray(raw);
+  if (!events) return [];
+  const out: DeathRef[] = [];
+  for (const e of events) {
+    if (!e || typeof e !== "object") continue;
+    const ev = e as Rec;
+    if (ev["type"] !== undefined && ev["type"] !== "death") continue;
+    const ts = num(ev["timestamp"]);
+    const targetId = int(ev["targetID"]);
+    if (ts === null || targetId === null || targetId <= 0) continue;
+    const k = int(ev["killingAbilityGameID"]);
+    out.push({ ts, targetId, killingAbilityId: k !== null && k > 0 ? k : null });
+  }
+  out.sort((a, b) => a.ts - b.ts);
+  return out;
+}
+
+/** `masterData` (`abilities { gameID name }` と `actors { id subType }`) を表にする。 */
+export function parseLeadUpMaster(raw: unknown): LeadUpMaster {
+  const abilities = new Map<number, string>();
+  const jobs = new Map<number, string>();
+  if (!raw || typeof raw !== "object") return { abilities, jobs };
+  const r = raw as Rec;
+  if (Array.isArray(r["abilities"])) {
+    for (const a of r["abilities"] as unknown[]) {
+      if (!a || typeof a !== "object") continue;
+      const id = int((a as Rec)["gameID"]);
+      const name = str((a as Rec)["name"]);
+      if (id !== null && name !== null && !abilities.has(id)) abilities.set(id, name);
+    }
+  }
+  if (Array.isArray(r["actors"])) {
+    for (const a of r["actors"] as unknown[]) {
+      if (!a || typeof a !== "object") continue;
+      const id = int((a as Rec)["id"]);
+      const job = jobFromType((a as Rec)["subType"]);
+      if (id !== null && job !== null) jobs.set(id, job);
+    }
+  }
+  return { abilities, jobs };
+}
+
+/**
+ * 死亡の一覧から窓を作る。pull の範囲 (前後 5 秒の余裕) の外は捨て、
+ * 先の `LEADUP_MAX_DEATHS` 件だけにする。
+ */
+export function planLeadUpWindows(
+  refs: readonly DeathRef[],
+  fightStartMs: number,
+  fightEndMs: number,
+): LeadUpWindow[] {
+  const start = Math.round(fightStartMs);
+  const out: LeadUpWindow[] = [];
+  for (const ref of refs) {
+    if (ref.ts < fightStartMs - 5_000 || ref.ts > fightEndMs + 5_000) continue;
+    const ts = Math.round(ref.ts);
+    out.push({
+      index: out.length,
+      ref,
+      start: Math.max(start, ts - LEADUP_WINDOW_BEFORE_MS),
+      end: ts + LEADUP_WINDOW_AFTER_MS,
+    });
+    if (out.length >= LEADUP_MAX_DEATHS) break;
+  }
+  return out;
+}
+
+/**
+ * 窓を別名で束ねた問い合わせ。数はどれも整数に直してから埋める
+ * (`planLeadUpWindows` / `parseDeathRefs` を通った値だけを渡す)。
+ *
+ * `withCost` のときは `rateLimitData { currentRequest }` (その問い合わせの
+ * ポイントの内訳) も取る。2026-10 のスキーマの写しにある欄で、本番に無ければ
+ * 呼び出し側が外して取り直す。
+ */
+export function buildLeadUpWindowQuery(
+  windows: readonly LeadUpWindow[],
+  fightStartMs: number,
+  withCost: boolean,
+): string {
+  const from = Math.round(fightStartMs);
+  const n = (v: number) => String(Math.round(v));
+  const parts: string[] = [];
+  for (const w of windows) {
+    const t = n(w.ref.targetId);
+    parts.push(
+      `d${w.index}: events(dataType: DamageTaken, fightIDs: [$fight], targetID: ${t}, startTime: ${n(w.start)}, endTime: ${n(w.end)}, includeResources: true, limit: ${LEADUP_DAMAGE_LIMIT}) { data }`,
+      `b${w.index}: events(dataType: Buffs, fightIDs: [$fight], targetID: ${t}, startTime: ${n(from)}, endTime: ${n(w.end)}, limit: ${LEADUP_AURA_LIMIT}) { data }`,
+      `g${w.index}: events(dataType: Debuffs, fightIDs: [$fight], targetID: ${t}, startTime: ${n(from)}, endTime: ${n(w.end)}, limit: ${LEADUP_AURA_LIMIT}) { data }`,
+    );
+  }
+  const cost = withCost
+    ? "\n  rateLimitData { pointsSpentThisHour currentRequest }"
+    : "";
+  return `query ($code: String!, $fight: Int!) {
+  reportData {
+    report(code: $code) {
+      ${parts.join("\n      ")}
+    }
+  }${cost}
+}`;
+}
+
+function aliasData(report: unknown, alias: string): Rec[] {
+  if (!report || typeof report !== "object") return [];
+  const v = (report as Rec)[alias];
+  const arr = pickEventArray(v);
+  return (arr ?? []).filter((e): e is Rec => !!e && typeof e === "object");
+}
+
+/**
+ * 効果の付け外しを、死亡の時刻の**手前まで**再生した集合。死亡と同じ時刻に
+ * 出る一斉の解除で消さないため、時刻が死亡と同じか後のものは見ない。
+ */
+function replayAuras(
+  events: readonly Rec[],
+  targetId: number,
+  deathTs: number,
+  names: Map<number, string>,
+): LeadUpAura[] {
+  const rows = events
+    .map((e) => ({ e, ts: num(e["timestamp"]) }))
+    .filter(
+      (x): x is { e: Rec; ts: number } =>
+        x.ts !== null && x.ts < deathTs && int(x.e["targetID"]) === targetId,
+    )
+    .sort((a, b) => a.ts - b.ts);
+  const active = new Map<number, number | null>();
+  for (const { e } of rows) {
+    const id = int(e["abilityGameID"]);
+    if (id === null) continue;
+    switch (e["type"]) {
+      case "applybuff":
+      case "applydebuff":
+      case "refreshbuff":
+      case "refreshdebuff":
+        active.set(id, int(e["stack"]) ?? active.get(id) ?? null);
+        break;
+      case "applybuffstack":
+      case "applydebuffstack":
+      case "removebuffstack":
+      case "removedebuffstack":
+        active.set(id, int(e["stack"]));
+        break;
+      case "removebuff":
+      case "removedebuff":
+        active.delete(id);
+        break;
+      default:
+        break;
+    }
+  }
+  return [...active].map(([id, stacks]) => ({
+    id,
+    name: names.get(id) ?? null,
+    stacks,
+  }));
+}
+
+/** 窓 1 つの応答を、画面に出す 1 行にする。 */
+export function readLeadUpWindow(
+  report: unknown,
+  w: LeadUpWindow,
+  master: LeadUpMaster,
+  fightStartMs: number,
+): LeadUpDeath {
+  const x = w.ref.targetId;
+  const deathTs = w.ref.ts;
+  const dmg = aliasData(report, `d${w.index}`).filter(
+    (e) => int(e["targetID"]) === x,
+  );
+  const hits = dmg
+    .filter((e) => e["type"] === "damage")
+    .map((e) => ({ e, ts: num(e["timestamp"]) }))
+    .filter(
+      (h): h is { e: Rec; ts: number } =>
+        h.ts !== null && h.ts <= deathTs + LEADUP_WINDOW_AFTER_MS,
+    )
+    .sort((a, b) => a.ts - b.ts);
+  const kill = hits.length > 0 ? hits[hits.length - 1].e : null;
+  const packet = kill ? int(kill["packetID"]) : null;
+  const calc =
+    packet !== null
+      ? dmg.find(
+          (e) =>
+            e["type"] === "calculateddamage" && int(e["packetID"]) === packet,
+        ) ?? null
+      : null;
+  const before = (calc?.["targetResources"] as Rec | undefined) ?? null;
+  const after = (kill?.["targetResources"] as Rec | undefined) ?? null;
+  const maxHp = num(before?.["maxHitPoints"]) ?? num(after?.["maxHitPoints"]);
+  let hp = num(before?.["hitPoints"]);
+  if (hp === null && after) {
+    const left = num(after["hitPoints"]);
+    const took = num(kill?.["amount"]);
+    if (left !== null && took !== null) {
+      hp = maxHp !== null ? Math.min(maxHp, left + took) : left + took;
+    }
+  }
+  let shield = num(before?.["absorb"]);
+  if (shield === null && kill) {
+    const absorbed = num(kill["absorbed"]);
+    shield = absorbed !== null && absorbed > 0 ? absorbed : num(after?.["absorb"]);
+  }
+  const auras = replayAuras(
+    [
+      ...aliasData(report, `b${w.index}`),
+      ...aliasData(report, `g${w.index}`),
+    ],
+    x,
+    deathTs,
+    master.abilities,
+  );
+  const abilityId = w.ref.killingAbilityId ?? int(kill?.["abilityGameID"]);
+  return {
+    t: Math.max(0, Math.round(deathTs - fightStartMs)),
+    job: master.jobs.get(x) ?? null,
+    ability: abilityId !== null ? master.abilities.get(abilityId) ?? null : null,
+    hp,
+    maxHp,
+    shield,
+    auras,
+    damageDown: auras.some(isDamageDownAura),
+  };
+}
+
+/** 死亡イベントそのものに資源が入っていたか (以前の想定の形。互換のため)。 */
+export function leadUpHasResources(deaths: readonly LeadUpDeath[]): boolean {
+  return deaths.some((d) => d.hp !== null || d.shield !== null || d.auras.length > 0);
 }
