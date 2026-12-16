@@ -41,6 +41,7 @@ import {
   checkWaymarkPreset,
   isWaymarkStudioUrl,
   MARKER_COLOR,
+  xivplanBoardHref,
 } from "@/lib/waymark-preset";
 import { safeHref } from "@/lib/url-safe";
 import {
@@ -381,6 +382,10 @@ function SortableWaymarkRow({
     showPresetCheck && isWaymarkStudioUrl(waymark.body)
       ? safeHref(waymark.body.trim())
       : null;
+  // 2026-12-16 (調査 第 5 回): ストラテジーボードの共有コードは XIVPlan で
+  // 開ける。共有コード 1 つだけの本文のときだけ出す (中身は portal で読まない)。
+  const xivplanHref =
+    waymark.kind === "board" ? xivplanBoardHref(waymark.body) : null;
   return (
     <li
       ref={setNodeRef}
@@ -471,6 +476,19 @@ function SortableWaymarkRow({
               rel="noopener noreferrer"
               aria-label={m.waymarks.studioAria(name)}
               title={m.waymarks.studioTitle}
+              className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-[var(--neon-violet)] hover:bg-[var(--neon-violet)]/15"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+            </a>
+          )}
+          {xivplanHref && (
+            // Waymark Studio のリンクと同じ形・同じ色 (外部で見る導線をそろえる)。
+            <a
+              href={xivplanHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={m.waymarks.xivplanAria(name)}
+              title={m.waymarks.xivplanTitle}
               className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-[var(--neon-violet)] hover:bg-[var(--neon-violet)]/15"
             >
               <ExternalLink className="h-3.5 w-3.5" aria-hidden />

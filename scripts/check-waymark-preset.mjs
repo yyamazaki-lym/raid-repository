@@ -199,6 +199,40 @@ try {
     false,
   );
   check("JSON は false", mod.isWaymarkStudioUrl(normal), false);
+
+  // 2026-12-16 (調査 第 5 回): ストラテジーボードの共有コードを XIVPlan で開く。
+  // XIVPlan は /p/ の後ろを decodeURIComponent し、`[stgy:` で始まれば読む。
+  console.log("\n[XIVPlan で開く URL]");
+  const code = "[stgy:aB3-_x+/=]";
+  const href = mod.xivplanBoardHref(code);
+  check(
+    "共有コード 1 つは括弧ごと符号化して /p/ の後ろに付ける",
+    href,
+    "https://xivplan.app/p/%5Bstgy%3AaB3-_x%2B%2F%3D%5D",
+  );
+  check(
+    "符号化を解くと元の共有コードに戻る (XIVPlan の読み方)",
+    decodeURIComponent(href.slice("https://xivplan.app/p/".length)),
+    code,
+  );
+  check("前後の空白・改行は許す", mod.xivplanBoardHref(`  ${code}\n`), href);
+  check("説明文が混ざると出さない", mod.xivplanBoardHref(`P2 用 ${code}`), null);
+  check("2 つ並ぶと出さない", mod.xivplanBoardHref(`${code}\n${code}`), null);
+  check("中に空白があると出さない", mod.xivplanBoardHref("[stgy:ab cd]"), null);
+  check("閉じ括弧が無いと出さない", mod.xivplanBoardHref("[stgy:abcd"), null);
+  check("stgy でない括弧は出さない", mod.xivplanBoardHref("[abcd]"), null);
+  check("空のコードは出さない", mod.xivplanBoardHref("[stgy:]"), null);
+  check("ウェイマークの JSON は出さない", mod.xivplanBoardHref(normal), null);
+  check(
+    "上限 (4000 字) を超えると出さない",
+    mod.xivplanBoardHref(`[stgy:${"a".repeat(4000)}]`),
+    null,
+  );
+  check(
+    "上限ちょうどは出す (負の対照)",
+    typeof mod.xivplanBoardHref(`[stgy:${"a".repeat(4000 - 7)}]`),
+    "string",
+  );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

@@ -120,6 +120,14 @@ export type SwrOptions<V> = {
   fetch: (arg: string) => Promise<SwrFetched<V>>;
   /** 取り直しを始める古さ (ms)。 */
   freshMs?: number;
+  /**
+   * 2026-12-16: 値ごとに「取り直しを始める古さ」を変える (渡さなければ `freshMs`)。
+   * 技名の束 (`xivapi-action-names.ts`) は、XIVAPI に無かった ID を含む束だけ
+   * 短くする — パッチの直後に XIVAPI の反映が遅れても、「無い」を 7 日覚えない。
+   * 保存先から読んだ値は形が保証されないので、投げても・有限の正の数でなくても
+   * `freshMs` に倒す。
+   */
+  freshMsFor?: (value: V) => number;
   /** 保存先での期限 (秒)。古くなっても残す時間の保険。 */
   ttlSeconds?: number;
   /** 失敗を覚えておく時間 (ms)。 */
@@ -196,6 +204,17 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
   const lockSeconds = opts.lockSeconds ?? 20;
   const inflight = new Map<string, Flight<V>>();
   const failMemo = new Map<string, { at: number; reason: string }>();
+
+  /** その値の「取り直しを始める古さ」。`freshMsFor` が使えなければ `freshMs`。 */
+  const freshMsOf = (value: unknown): number => {
+    if (!opts.freshMsFor) return freshMs;
+    try {
+      const ms = opts.freshMsFor(value as V);
+      return Number.isFinite(ms) && ms > 0 ? ms : freshMs;
+    } catch {
+      return freshMs;
+    }
+  };
 
   const memoReason = (key: string, t: number): string | null => {
     const m = failMemo.get(key);
@@ -356,7 +375,7 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
     }
     const t = deps.now();
     if (isEntry(entry)) {
-      const stale = t - entry.fetchedAt >= freshMs;
+      const stale = t - entry.fetchedAt >= freshMsOf(entry.value);
       if (stale && memoReason(key, t) === null && !liveFlight(key, t)) {
         scheduleRefresh(key, arg);
       }

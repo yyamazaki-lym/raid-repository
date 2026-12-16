@@ -179,6 +179,34 @@ export function isWaymarkStudioUrl(body: string): boolean {
   }
 }
 
+/** XIVPlan の共有リンクの頭。後ろに共有コードを付けると開ける。 */
+export const XIVPLAN_SHARE_BASE = "https://xivplan.app/p/";
+
+/** XIVPlan へ渡す共有コードの長さの上限 (URL を長くしすぎない)。 */
+export const XIVPLAN_SHARE_CODE_MAX = 4000;
+
+/**
+ * ストラテジーボードの共有コードを XIVPlan で開く URL (2026-12-16、調査 第 5 回)。
+ *
+ * XIVPlan (作図の Web ツール) は 2026-11-13 からゲーム内のストラテジーボードの
+ * 共有コードを取り込める。README は「`https://xivplan.app/p/` の後ろに共有コード」
+ * と書き、ソース (`src/file/share.ts`) は `/p/` の後ろを `decodeURIComponent` して
+ * `[stgy:` で始まれば共有コードとして読む。なので括弧ごと渡し、URL のために
+ * 符号化する。
+ *
+ * portal は中身を読まない (デコード・プレビューは作らない = 調査 第 3 回 C-6 の
+ * 判断のまま)。描画は XIVPlan の近似で、ゲームと同じ見た目ではない。
+ *
+ * 共有コード 1 つだけの本文 (前後の空白は可) のときだけ URL を返す。説明文や
+ * 複数のコードが混ざっていたら null (どれを開くか決められないので出さない)。
+ */
+export function xivplanBoardHref(body: string): string | null {
+  const t = body.trim();
+  if (t.length > XIVPLAN_SHARE_CODE_MAX) return null;
+  if (!/^\[stgy:[^\s[\]]+\]$/.test(t)) return null;
+  return XIVPLAN_SHARE_BASE + encodeURIComponent(t);
+}
+
 /**
  * 簡易プレビュー用のレイアウト計算 (2026-08-30、Tier2-7 follow-up)。
  *
