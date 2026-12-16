@@ -58,6 +58,7 @@ import {
   type PhaseTimeTotal,
   type PhaseFirstReach,
 } from "@/lib/fflogs-fight-detail";
+import type { PhaseFunnel } from "@/lib/fflogs-phase-totals";
 import {
   difficultyToneClass,
   resolveDifficultyLabel,
@@ -195,6 +196,8 @@ export function LogsView({
     totals: PhaseTimeTotal[];
     pulls: number;
     firstReach: PhaseFirstReach[];
+    /** 直近 2 週の突破の表 (2026-12-16)。 */
+    funnel?: PhaseFunnel | null;
   } | null;
   /** 明細。件数が多いカテゴリでは直近分だけが渡る (`truncated`)。 */
   fights: FightRow[];
@@ -1716,6 +1719,7 @@ export function LogsView({
               truncated={truncated}
               allPulls={phaseTotalsAll?.pulls ?? null}
               totalPulls={shownTotalPulls}
+              funnel={phaseTotalsAll?.funnel ?? null}
             />
           )}
           {/* L-1 (2026-09-08): 零式の各層の初討伐。絶で `PhaseTimeCard` が

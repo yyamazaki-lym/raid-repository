@@ -28,7 +28,98 @@ export type PhaseTotalsRow = {
   phase_transitions?: unknown;
   last_phase?: unknown;
   session_date?: unknown;
+  /** 討伐の pull か (2026-12-16、フェーズの突破の表で使う)。 */
+  kill?: unknown;
 };
+
+/**
+ * フェーズの突破の表の 1 行 (2026-12-16、調査 第 5 回)。
+ *
+ * - `reached`: そのフェーズに到達した pull 数
+ * - `endedHere`: そのフェーズで終わった (討伐でない) pull 数
+ * - `advanced`: 次のフェーズへ進んだ pull 数 (最後のフェーズでは討伐の数)
+ *
+ * `reached = endedHere + advanced` になる。
+ */
+export type PhaseFunnelRow = {
+  id: number;
+  reached: number;
+  endedHere: number;
+  advanced: number;
+};
+
+/** フェーズの突破の表 (直近 `PHASE_FUNNEL_DAYS` 日)。 */
+export type PhaseFunnel = {
+  rows: PhaseFunnelRow[];
+  /** 母数 (到達フェーズの分かる pull 数)。 */
+  pulls: number;
+  /** 範囲 (`YYYY-MM-DD`。最後の練習日から数える)。 */
+  from: string;
+  to: string;
+};
+
+/**
+ * 突破の表を数える日数。ログのある最後の日から数える (今日からではない —
+ * 練習の間が空いても表が空にならないように)。手動の記録の日は入らない
+ * (pull のフェーズが無いため)。
+ */
+export const PHASE_FUNNEL_DAYS = 14;
+
+/** `YYYY-MM-DD` から `days` 日前の日付 (UTC の暦で計算。JST の暦日の文字列に使う)。 */
+function ymdMinusDays(ymd: string, days: number): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - days * 86_400_000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/**
+ * 直近 2 週の「どのフェーズで止まっているか」(2026-12-16、調査 第 5 回)。
+ *
+ * 滞在時間 (どこに時間を使ったか)・初到達 (いつ節目を越えたか) は全期間の
+ * 集計なので、「今どこで止まっているか」が読みにくかった。外のツール
+ * (StaticParse の進度の表・UMAD の By phase) にならい、1 pull を到達した
+ * 最も遠いフェーズにだけ数え、フェーズごとに「到達 / そこで終わり / 次へ」を出す。
+ * 個人は出さない (pull 単位の数だけ)。
+ */
+export function phaseFunnel(
+  pulls: ReadonlyArray<{
+    reachedPhase: number | null;
+    kill: boolean;
+    date: string | null;
+  }>,
+  days: number = PHASE_FUNNEL_DAYS,
+): PhaseFunnel | null {
+  const known = pulls.filter(
+    (p): p is { reachedPhase: number; kill: boolean; date: string } =>
+      p.reachedPhase !== null &&
+      Number.isFinite(p.reachedPhase) &&
+      p.reachedPhase >= 1 &&
+      typeof p.date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(p.date),
+  );
+  if (known.length === 0) return null;
+  const to = known.reduce((a, p) => (p.date > a ? p.date : a), known[0].date);
+  const from = ymdMinusDays(to, days - 1);
+  if (from === null) return null;
+  const inRange = known.filter((p) => p.date >= from && p.date <= to);
+  if (inRange.length === 0) return null;
+  const maxPhase = Math.max(...inRange.map((p) => Math.floor(p.reachedPhase)));
+  const rows: PhaseFunnelRow[] = [];
+  for (let id = 1; id <= maxPhase; id++) {
+    let reached = 0;
+    let endedHere = 0;
+    for (const p of inRange) {
+      const r = Math.floor(p.reachedPhase);
+      if (r < id) continue;
+      reached += 1;
+      if (r === id && !p.kill) endedHere += 1;
+    }
+    if (reached === 0) continue;
+    rows.push({ id, reached, endedHere, advanced: reached - endedHere });
+  }
+  return { rows, pulls: inRange.length, from, to };
+}
 
 function numberOrNull(v: unknown): number | null {
   if (v === null || v === undefined) return null;
@@ -40,6 +131,8 @@ export type PhaseTotalsResult = {
   totals: PhaseTimeTotal[];
   pulls: number;
   firstReach: PhaseFirstReach[];
+  /** 直近 2 週の突破の表 (2026-12-16)。到達フェーズの分かる pull が無ければ null。 */
+  funnel: PhaseFunnel | null;
 };
 
 /**
@@ -64,6 +157,7 @@ export function phaseTotalsFromRows(
     durationMs: number;
     reachedPhase: number | null;
     date: string | null;
+    kill: boolean;
   }> = [];
   for (const r of rows) {
     const startMs = Number(r.start_ms);
@@ -93,6 +187,7 @@ export function phaseTotalsFromRows(
       date:
         normalizeSessionDate(typeof r.session_date === "string" ? r.session_date : null) ??
         jstYmdString(new Date(startMs)),
+      kill: r.kill === true,
     });
   }
   const totals = phaseTimeTotals(spansList);
@@ -101,5 +196,6 @@ export function phaseTotalsFromRows(
     totals,
     pulls: spansList.filter((s) => s !== null).length,
     firstReach: firstPhaseReaches(reaches),
+    funnel: phaseFunnel(reaches),
   };
 }
