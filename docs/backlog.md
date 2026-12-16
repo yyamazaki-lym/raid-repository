@@ -683,6 +683,22 @@ FFLogs の API を直接呼べない。デモは FFLogs につないでいない
 フィールド名で作った検査 (`scripts/check-death-leadup.mjs`) までで、本番の応答そのものでは
 確かめていない。
 
+**2026-12-17 に本番で押した** (絶もうひとつの未来、12-15 の 1 本目・死亡 8 件): ジョブは 8 行とも
+出た。HP・シールドは 8 行とも空。効果は 3 行だけで、どれも本人が自分に掛けたもの (同じ時刻に倒れた
+白魔に賢者の Eukrasian Prognosis が無い、など)。ポイントは 1 点 (`currentRequest` は
+`{ application, user, total }` の形で返った)。
+
+FFLogs の API の説明 (`Report.events` の `limit`) に「同じ問い合わせの互換の events の欄はまとめて
+扱われることがあり、欄ごとに頼んだ数より多くも少なくも返り、続きの時刻を共有する。data が空でも
+`nextPageTimestamp` が null になるまでたどる」とある (手元の Chrome で
+`fflogs.com/v2-api-docs/ff/report.doc.html` を読んだ)。別名で束ねて `data` だけを見ていたのが
+原因と見て、同じ日に直した (`docs/release-notes/v2.19-2026-12-17.md`): events を 1 つずつの
+問い合わせにする・ページをたどる・人で絞らず手元で絞る・重なる窓は 1 つの区間にまとめる。
+
+**残り**: 配った後に同じ pull をもう一度押して、HP・他の人が掛けた効果が出るか。ログの
+`[death-leadup] points` に、問い合わせの回数・読んだイベントの数 (`damageEvents` / `auraEvents`)・
+ポイントの合計が出る。`damageEvents` が 0 なら、被ダメージの取り方をさらに疑う。
+
 ---
 
 ## 実機報告 (2026-10-09)

@@ -232,22 +232,81 @@ try {
     const many = Array.from({ length: 12 }, (_, i) => ({ ts: START + 10_000 * (i + 1), targetId: i + 1, killingAbilityId: null }));
     check("死亡は先の 8 件まで", m.planLeadUpWindows(many, START, END).length, 8);
     check("pull の範囲外の死亡は捨てる", m.planLeadUpWindows([{ ts: 9_000_000, targetId: 1, killingAbilityId: null }], START, END).length, 0);
-    const q = m.buildLeadUpWindowQuery(wins, START, true);
-    check("別名は死亡ごとに 3 本 (被ダメージ・付与・弱体)", (q.match(/\b[dbg][0-9]+: events\(/g) ?? []).length, 6);
-    check("被ダメージは includeResources つき", /d0: events\(dataType: DamageTaken, fightIDs: \[\$fight\], targetID: 5, startTime: 1090000, endTime: 1100500, includeResources: true/.test(q), true);
-    check("付与と弱体は pull の開始から", /b1: events\(dataType: Buffs, fightIDs: \[\$fight\], targetID: 3, startTime: 1000000, endTime: 1200500/.test(q), true);
-    check("ポイントの内訳を取る", /rateLimitData \{ pointsSpentThisHour currentRequest \}/.test(q), true);
-    check("withCost=false では取らない", /rateLimitData/.test(m.buildLeadUpWindowQuery(wins, START, false)), false);
+    console.log("\n[L-25: 区間 (2026-12-17)]");
+    check("離れた窓は別の区間", m.mergeLeadUpSegments(wins).map((s) => [s.start - START, s.end - START]), [[90_000, 100_500], [190_000, 200_500]]);
     {
-      const fq = m.buildLeadUpWindowQuery(m.planLeadUpWindows([{ ts: START + 100_000.6, targetId: 5, killingAbilityId: null }], START + 0.4, END), START + 0.4, false);
-      check("数は整数で埋める (小数の時刻でも小数点が出ない)", /(startTime|endTime|targetID): [0-9]+[.]/.test(fq), false);
-      check("(対照) 丸めた値が入っている", /startTime: 1090001, endTime: 1100501/.test(fq), true);
+      // 全滅: 数秒のうちに続けて倒れると、窓が重なって 1 つの区間になる。
+      const wipe = m.planLeadUpWindows(
+        [
+          { ts: START + 300_000, targetId: 1, killingAbilityId: null },
+          { ts: START + 304_000, targetId: 2, killingAbilityId: null },
+          { ts: START + 310_500, targetId: 3, killingAbilityId: null },
+          { ts: START + 330_000, targetId: 4, killingAbilityId: null },
+        ],
+        START,
+        END,
+      );
+      check("重なる窓・接する窓は 1 つにまとめる", m.mergeLeadUpSegments(wipe).map((s) => [s.start - START, s.end - START]), [[290_000, 311_000], [320_000, 330_500]]);
+      check("並びが逆でもまとめる", m.mergeLeadUpSegments([...wipe].reverse()).length, 2);
     }
+
+    console.log("\n[L-25: 問い合わせ (events は 1 つだけ)]");
+    const qd = m.buildLeadUpEventsQuery("damage", START + 90_000, START + 100_500, true);
+    const qb = m.buildLeadUpEventsQuery("buffs", START, START + 200_500, false);
+    const qg = m.buildLeadUpEventsQuery("debuffs", START, START + 200_500, false);
+    check("1 つの問い合わせに events は 1 つ (別名で束ねない)", [qd, qb, qg].map((q) => (q.match(/events\(/g) ?? []).length), [1, 1, 1]);
+    check("別名を付けない", /\b[a-z][0-9]+: events\(/.test(qd + qb + qg), false);
+    check("人で絞らない (targetID を付けない)", /targetID/.test(qd + qb + qg), false);
+    check("被ダメージは DamageTaken・includeResources つき", /events\(dataType: DamageTaken, fightIDs: \[\$fight\], startTime: 1090000, endTime: 1100500, includeResources: true, limit: 10000\)/.test(qd), true);
+    check("付与と弱体は includeResources なし", [/dataType: Buffs/.test(qb) && !/includeResources/.test(qb), /dataType: Debuffs/.test(qg) && !/includeResources/.test(qg)], [true, true]);
+    check("続きの時刻を取る", [qd, qb, qg].every((q) => /\{ data nextPageTimestamp \}/.test(q)), true);
+    check("ポイントの内訳を取る", /rateLimitData \{ pointsSpentThisHour currentRequest \}/.test(qd), true);
+    check("withCost=false では取らない", /rateLimitData/.test(qb), false);
+    {
+      const fq = m.buildLeadUpEventsQuery("damage", START + 90_000.6, START + 100_500.4, false);
+      check("数は整数で埋める (小数の時刻でも小数点が出ない)", /(startTime|endTime): [0-9]+[.]/.test(fq), false);
+      check("(対照) 丸めた値が入っている", /startTime: 1090001, endTime: 1100500/.test(fq), true);
+    }
+
+    console.log("\n[L-25: ページをたどる]");
+    {
+      const page = (data, next) => ({ ok: true, data: { reportData: { report: { events: { data, nextPageTimestamp: next } } } } });
+      check("1 ページの読み取り", m.readLeadUpEventPage(page([{ timestamp: 1 }, null, 3], 50).data), { events: [{ timestamp: 1 }], next: 50 });
+      check("形が違えば空・続きなし", m.readLeadUpEventPage({ reportData: null }), { events: [], next: null });
+      const run = async (pages, start, end, maxPages) => {
+        const calls = [];
+        const r = await m.collectLeadUpEventPages(
+          async (from) => {
+            calls.push(from);
+            return pages[calls.length - 1] ?? { ok: false, reason: "ページが足りない" };
+          },
+          start,
+          end,
+          maxPages,
+        );
+        return { r, calls };
+      };
+      const a = await run([page([], 150), page([{ timestamp: 160 }], 300), page([{ timestamp: 310 }], null)], 100, 1_000);
+      check("data が空でも続きの時刻があればたどる", [a.calls, a.r.ok, a.r.events.map((e) => e.timestamp), a.r.truncated], [[100, 150, 300], true, [160, 310], false]);
+      const b = await run([page([{ timestamp: 1 }], 1_000)], 100, 1_000);
+      check("続きの時刻が区間の終わり以降なら終える", [b.calls.length, b.r.truncated], [1, false]);
+      const c = await run([page([{ timestamp: 1 }], 100)], 100, 1_000);
+      check("続きの時刻が進まなければ打ち切る", [c.calls.length, c.r.truncated], [1, true]);
+      const d = await run([page([], 200), page([], 300), page([], 400)], 100, 1_000, 2);
+      check("ページの上限で打ち切る", [d.calls, d.r.truncated], [[100, 200], true]);
+      const e = await run([page([{ timestamp: 1 }], 200), { ok: false, reason: "Too many requests" }], 100, 1_000);
+      check("途中で失敗したら理由を返す", [e.r.ok, e.r.reason], [false, "Too many requests"]);
+    }
+    check("ポイントの合計 ({ total } と数)", m.sumLeadUpPoints([{ application: 0, user: 1, total: 1 }, 2, { total: "x" }, null]), 3);
+    check("読めるものが無ければ null", m.sumLeadUpPoints([null, {}]), null);
 
     console.log("\n[L-25: 窓の読み方]");
     const T = START + 200_000;
     const report = {
       d1: { data: [
+        // 窓の外 (区間をまとめると他の死亡の窓の分も入る)。致命の一撃に取らない。
+        { timestamp: T - 11_000, type: "damage", targetID: 3, packetID: 9, amount: 1, targetResources: { hitPoints: 99_999, maxHitPoints: 100_000 } },
+        { timestamp: T + 2_000, type: "damage", targetID: 3, packetID: 12, amount: 7, targetResources: { hitPoints: 1, maxHitPoints: 100_000 } },
         { timestamp: T - 4_000, type: "calculateddamage", targetID: 3, packetID: 10, amount: 30_000, targetResources: { hitPoints: 90_000, maxHitPoints: 100_000, absorb: 0 } },
         { timestamp: T - 3_900, type: "damage", targetID: 3, packetID: 10, abilityGameID: 40_002, amount: 30_000, targetResources: { hitPoints: 60_000, maxHitPoints: 100_000, absorb: 0 } },
         { timestamp: T - 10, type: "calculateddamage", targetID: 3, packetID: 11, amount: 80_000, targetResources: { hitPoints: 52_000, maxHitPoints: 100_000, absorb: 5_000 } },
@@ -268,7 +327,8 @@ try {
         { timestamp: START + 70_000, type: "applydebuff", targetID: 8, abilityGameID: 1_000_777 },
       ] },
     };
-    const d = m.readLeadUpWindow(report, wins[1], master, START);
+    const evs = { damage: report.d1.data, auras: [...report.b1.data, ...report.g1.data] };
+    const d = m.readLeadUpWindow(evs, wins[1], master, START);
     check("時刻は pull 相対", d.t, 200_000);
     check("ジョブは名前の表の subType", d.job, "WhiteMage");
     check("致命技は killingAbilityGameID の名前", d.ability, "Hard Hit");
@@ -287,14 +347,17 @@ try {
     check("詳細あり", m.leadUpHasDetail([d]), true);
 
     // calculateddamage が無いとき: 被弾後の HP + 受けた量で被弾の前を出す。
-    const noCalc = { d1: { data: [report.d1.data[3]] } };
+    const noCalc = { damage: [report.d1.data[5]], auras: [] };
     const d2 = m.readLeadUpWindow(noCalc, wins[1], master, START);
     check("対が無ければ 被弾後の HP + 受けた量", d2.hp, 52_000);
     check("対が無ければ シールドはその一撃で吸った量", d2.shield, 5_000);
     check("付け外しが無ければ効果は空", d2.auras, []);
 
     // 窓が空 (被ダメージが取れなかった) でも、ジョブと致命技は出す。
-    const empty = m.readLeadUpWindow({}, wins[1], master, START);
+    // 区間には他の死亡の窓の被弾も入る。窓より前の被弾しか無ければ、HP は出さない。
+    const outside = m.readLeadUpWindow({ damage: [report.d1.data[0]], auras: [] }, wins[1], master, START);
+    check("窓の外の被弾は読まない (他の死亡の窓の分)", [outside.hp, outside.shield], [null, null]);
+    const empty = m.readLeadUpWindow({ damage: [], auras: [] }, wins[1], master, START);
     check("窓が空: HP・シールドは null、ジョブと致命技は出す", [empty.hp, empty.shield, empty.job, empty.ability], [null, null, "WhiteMage", "Hard Hit"]);
 
     console.log("\n[L-25: ダメージダウンの拾い方]");
@@ -316,8 +379,10 @@ try {
     console.log("\n[L-25: Server Action の作り (静的)]");
     const action = readFileSync("src/lib/server/death-leadup-actions.ts", "utf8").replace(/\r\n/g, "\n");
     check("1 往復目で masterData を取る", /masterData \{\s*abilities \{ gameID name \}\s*actors\(type: "Player"\) \{ id subType \}/.test(action), true);
-    check("2 往復目は buildLeadUpWindowQuery", /buildLeadUpWindowQuery\(/.test(action), true);
-    check("currentRequest が無いと言われたら外して取り直す", /currentRequest/.test(action) && /buildLeadUpWindowQuery\(windows, relStart, false\)/.test(action), true);
+    check("2 段目は events を 1 つずつ (別名で束ねた組み立てを使わない)", [/buildLeadUpEventsQuery\(/.test(action), /buildLeadUpWindowQuery/.test(action)], [true, false]);
+    check("続きの時刻をたどる (collectLeadUpEventPages)", /collectLeadUpEventPages\(/.test(action), true);
+    check("被ダメージは区間ごと・付与と弱体は pull の開始から", /segments\.map\(\(s\) => read\("damage", s\.start, s\.end\)\)/.test(action) && /read\("buffs", relStart, auraEnd\)/.test(action) && /read\("debuffs", relStart, auraEnd\)/.test(action), true);
+    check("currentRequest が無いと言われたら外して取り直す", /currentRequest/.test(action) && /buildLeadUpEventsQuery\(kind, from, end, false\)/.test(action), true);
     check("ポイントは実行時のログに残す (画面には出さない)", /console\.info\(\s*"\[death-leadup\] points"/.test(action), true);
   }
 
