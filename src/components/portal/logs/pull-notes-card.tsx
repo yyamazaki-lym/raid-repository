@@ -7,6 +7,7 @@ import {
   buildPullNotesDigest,
   countPullNoteTags,
   fitTooltipLines,
+  isDiscardTag,
   pullNoteDetailsByTag,
   type PullNote,
   type PullNoteDetail,
@@ -111,7 +112,8 @@ export function PullNotesCard({
   const detailsByTag = useMemo(
     () =>
       pullNoteDetailsByTag(
-        (notes ?? []).filter((n) => n.scope === "team"),
+        // 2026-12-16: 「数えない」の印は傾向に入れない (ミスの理由ではない)。
+        (notes ?? []).filter((n) => n.scope === "team" && !isDiscardTag(n.tag)),
         fights,
         numberedFights,
         duplicateOf,
@@ -122,7 +124,7 @@ export function PullNotesCard({
   // 読み込み中と「0 件」は同じ見た目にしない — 0 件のときは使い方を出す。
   if (notes === null) return null;
 
-  const team = notes.filter((n) => n.scope === "team");
+  const team = notes.filter((n) => n.scope === "team" && !isDiscardTag(n.tag));
   const counts = countPullNoteTags(team);
   const max = counts[0]?.count ?? 1;
 

@@ -15,6 +15,7 @@ import {
 } from "@/lib/server/pull-notes-actions";
 import {
   PULL_NOTE_TAG_IDS,
+  isDiscardTag,
   type PullNote,
   type PullNoteScope,
 } from "@/lib/logs/pull-note-tags";
@@ -502,7 +503,11 @@ function PullNotesBlock({
         <div className="flex flex-wrap items-center gap-1.5">
           <select
             value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            onChange={(e) => {
+              setTag(e.target.value);
+              // 2026-12-16: 「数えない」はチームの帰属だけ (集計から外す印)。
+              if (isDiscardTag(e.target.value)) setScope("team");
+            }}
             disabled={busy}
             aria-label={m.logs.pullNoteTagAria}
             className="h-6 rounded-sm border border-border/50 bg-background/60 px-1 text-[12px] text-foreground"
@@ -519,12 +524,14 @@ function PullNotesBlock({
                 key={sc}
                 type="button"
                 onClick={() => setScope(sc)}
-                disabled={busy}
+                disabled={busy || (sc === "self" && isDiscardTag(tag))}
                 className={
                   "px-1.5 py-0.5 text-[11px] transition-colors " +
                   (scope === sc
                     ? "bg-[var(--neon-cyan)]/15 text-[var(--neon-cyan)]"
-                    : "text-muted-foreground hover:text-foreground")
+                    : sc === "self" && isDiscardTag(tag)
+                      ? "cursor-not-allowed text-muted-foreground/40"
+                      : "text-muted-foreground hover:text-foreground")
                 }
               >
                 {sc === "team"

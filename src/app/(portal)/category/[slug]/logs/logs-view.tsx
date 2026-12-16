@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import type { PullNote } from "@/lib/logs/pull-note-tags";
+import { discardedPullKeys, type PullNote } from "@/lib/logs/pull-note-tags";
 import { useRouter } from "next/navigation";
 import {
   Activity,
@@ -470,28 +470,43 @@ export function LogsView({
     () => pullBreakdown(countedFights, floors, showPhase, locale, manualDays),
     [countedFights, floors, showPhase, locale, manualDays],
   );
+  // 2026-12-16 (調査 第 5 回): ミス注釈の「数えない」(捨て・リセット) の印が
+  // 付いた pull。ワイプ原因の集計 (この下の 3 つと日ごとの上位 3 つ) からだけ
+  // 外す — pull 数・討伐・トレンドには入れたまま (数そのものは事実なので)。
+  // 注釈は新しい 400 件まで (`initialPullNotes.truncated`)。印の反映は再読み込みの後。
+  const discardedPulls = useMemo(
+    () => discardedPullKeys(initialPullNotes?.notes ?? []),
+    [initialPullNotes],
+  );
+  const wipeCountedFights = useMemo(
+    () =>
+      discardedPulls.size === 0
+        ? countedFights
+        : countedFights.filter((f) => !discardedPulls.has(pullKey(f))),
+    [countedFights, discardedPulls],
+  );
   // 2026-09-06 W-1: ワイプ原因 (初死亡の技) の集計。個人名は持たない。
   // 明細が打ち切られている場合は表示中の分だけの集計 (sub に明記)。
   const wipeCauses = useMemo(
-    () => wipeCauseCounts(countedFights.map((f) => f.wipe), 5, locale),
-    [countedFights, locale],
+    () => wipeCauseCounts(wipeCountedFights.map((f) => f.wipe), 5, locale),
+    [wipeCountedFights, locale],
   );
   const wipeCount = useMemo(
-    () => countedFights.filter((f) => f.wipe !== null).length,
-    [countedFights],
+    () => wipeCountedFights.filter((f) => f.wipe !== null).length,
+    [wipeCountedFights],
   );
   // 絶: 初死亡が起きたフェーズの回数 (どのフェーズで崩れているか)。
   const wipePhaseCounts = useMemo(() => {
     if (!showPhase) return [] as Array<{ phase: number; count: number }>;
     const m = new Map<number, number>();
-    for (const f of countedFights) {
+    for (const f of wipeCountedFights) {
       if (f.wipe?.phase == null) continue;
       m.set(f.wipe.phase, (m.get(f.wipe.phase) ?? 0) + 1);
     }
     return [...m.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([phase, count]) => ({ phase, count }));
-  }, [countedFights, showPhase]);
+  }, [wipeCountedFights, showPhase]);
   // 2026-09-06 W-2: フェーズ滞在時間の合計 (絶のみ。零式は phases が null)。
   // 全件集計が server から来ていればそれを優先する (2026-09-07: 打ち切り
   // カテゴリで「表示中の分」だけになっていた)。
@@ -1946,6 +1961,7 @@ export function LogsView({
               floors={floors}
               segmentCount={segmentCount}
               firstPullStartByReport={firstPullStartByReport}
+              discardedPulls={discardedPulls}
               onEditManual={
                 canEdit
                   ? (d) => {

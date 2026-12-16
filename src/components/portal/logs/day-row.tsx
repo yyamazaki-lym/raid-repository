@@ -61,7 +61,13 @@ export function DayRow({
   firstPullStartByReport,
   onEditOffset,
   onEditManual,
+  discardedPulls,
 }: {
+  /**
+   * 2026-12-16: ミス注釈の「数えない」の印が付いた pull (`<report>:<fight>`)。
+   * この日のワイプ原因の上位 3 つからだけ外す。
+   */
+  discardedPulls?: ReadonlySet<string>;
   /** W-7 (2026-09-08): ミス注釈の集計キー。PullRow へ drill する。 */
   categoryId: string | null;
   day: DaySummary;
@@ -198,7 +204,12 @@ export function DayRow({
       showPhase && day.fights.some((f) => f.phases !== null && f.phases.length > 1),
   };
   // 2026-09-06 W-1: この日のワイプ原因 (初死亡の技) 上位 3 つ。
-  const dayWipeCauses = wipeCauseCounts(counted.map((f) => f.wipe), 3, locale);
+  // 2026-12-16: 「数えない」の印の pull は外す (ページ全体のワイプ原因と同じ)。
+  const wipeCounted =
+    discardedPulls && discardedPulls.size > 0
+      ? counted.filter((f) => !discardedPulls.has(pullKey(f)))
+      : counted;
+  const dayWipeCauses = wipeCauseCounts(wipeCounted.map((f) => f.wipe), 3, locale);
   // 2026-09-07 W-3: この日の拘束 / 実戦闘 / 戦闘外 / 平均プル長。
   const daySession = sessionSummary(counted);
 

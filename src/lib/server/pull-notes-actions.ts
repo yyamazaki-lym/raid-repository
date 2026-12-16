@@ -5,6 +5,7 @@ import { requireDiscordMember } from "./auth";
 import { userIsAdmin } from "./admin-roles";
 import { limitDemoGuest } from "./external-fetch-guard";
 import {
+  isDiscardTag,
   isPullNoteScope,
   isPullNoteTagId,
   type PullNote,
@@ -150,6 +151,10 @@ export async function addPullNoteAction(
   }
   if (!isPullNoteScope(input.scope)) {
     return { ok: false, reason: "帰属の指定が不正です" };
+  }
+  // 2026-12-16: 「数えない」はワイプ原因の集計から外す印で、チームの帰属だけ。
+  if (isDiscardTag(input.tag) && input.scope !== "team") {
+    return { ok: false, reason: "「数えない」はチームの注釈として付けてください" };
   }
   const note = (input.note ?? "").trim();
   if (note.length > NOTE_MAX) {

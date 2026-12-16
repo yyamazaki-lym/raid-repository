@@ -192,6 +192,8 @@ export const ja = {
       "call-missed": "コール漏れ",
       downtime: "火力不足 / 時間切れ",
       other: "その他",
+      // 2026-12-16: ミスの理由ではなく、ワイプ原因の集計から外す印。
+      discard: "数えない (捨て・リセット)",
     },
     // 傾向カード + Discord 用の本文。
     pullNoteTrendTitle: "ミス注釈の傾向",
@@ -815,6 +817,7 @@ export const en: LogsMessages = {
       "call-missed": "Missed call",
       downtime: "Damage / timer",
       other: "Other",
+      discard: "Don't count (throwaway / reset)",
     },
     pullNoteTrendTitle: "Mistake notes",
     pullNoteTrendSubtitle: (n) => `${n} team ${plural(n, "note")}`,
