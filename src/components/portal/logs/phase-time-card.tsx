@@ -8,6 +8,7 @@
 "use client";
 
 import { type PhaseFirstReach, formatMs } from "@/lib/fflogs-fight-detail";
+import type { PhaseFunnel } from "@/lib/fflogs-phase-totals";
 import { phaseBarToneClass, phaseTextToneClass } from "@/lib/fflogs-progress";
 import { useMessages } from "@/lib/i18n/client";
 import { PencilLine } from "lucide-react";
@@ -24,6 +25,7 @@ export function PhaseTimeCard({
   truncated,
   allPulls,
   totalPulls,
+  funnel = null,
 }: {
   totals: Array<{ id: number; ms: number; share: number }>;
   /** 各フェーズへの初到達 (2026-09-07)。空なら節ごと出さない。 */
@@ -33,6 +35,8 @@ export function PhaseTimeCard({
   allPulls: number | null;
   /** カテゴリの全 pull 数。母数がこれより少ないときに「情報あり N / 全 M」と出す。 */
   totalPulls: number;
+  /** 直近 2 週の突破の表 (2026-12-16)。null かフェーズが 1 つなら節ごと出さない。 */
+  funnel?: PhaseFunnel | null;
 }) {
   const m = useMessages();
   const totalMs = totals.reduce((acc, t) => acc + t.ms, 0);
@@ -134,6 +138,83 @@ export function PhaseTimeCard({
           </ul>
         </div>
       )}
+      {funnel && funnel.rows.length > 1 && <PhaseFunnelTable funnel={funnel} />}
+    </div>
+  );
+}
+
+/**
+ * 直近 2 週の突破の表 (2026-12-16、調査 第 5 回)。滞在時間・初到達は全期間の
+ * 集計なので、「今どこで止まっているか」をここで出す。数は pull 単位だけ
+ * (個人は出さない)。いちばん多く終わったフェーズの「そこで終了」を目立たせる。
+ *
+ * 列は 4 つ (フェーズ / 到達 / そこで終了 / 次へ)。幅の狭い画面でも数字が
+ * 短いので 1 行に収まる (375px の幅で測った)。
+ */
+function PhaseFunnelTable({ funnel }: { funnel: PhaseFunnel }) {
+  const m = useMessages();
+  const last = funnel.rows[funnel.rows.length - 1]?.id ?? null;
+  const maxEnded = Math.max(...funnel.rows.map((r) => r.endedHere));
+  return (
+    <div className="mt-1 flex flex-col gap-0.5 border-t border-border/30 pt-1">
+      <span
+        className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70 uppercase"
+        title={m.logs.phaseFunnelHint(funnel.from, funnel.to, funnel.pulls)}
+      >
+        {m.logs.phaseFunnelTitle}
+      </span>
+      <table
+        className="w-full max-w-sm border-collapse font-mono text-[12px] tabular-nums"
+        aria-label={m.logs.phaseFunnelAria}
+      >
+        <thead>
+          <tr className="text-[11px] text-muted-foreground/70">
+            <th scope="col" className="py-px pr-2 text-left font-normal">
+              {m.logs.phaseFunnelPhase}
+            </th>
+            <th scope="col" className="py-px pr-2 text-right font-normal">
+              {m.logs.phaseFunnelReached}
+            </th>
+            <th scope="col" className="py-px pr-2 text-right font-normal">
+              {m.logs.phaseFunnelEnded}
+            </th>
+            <th scope="col" className="py-px text-right font-normal">
+              {m.logs.phaseFunnelNext}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {funnel.rows.map((r) => {
+            const isLast = r.id === last;
+            const stuck = maxEnded > 0 && r.endedHere === maxEnded;
+            return (
+              <tr key={r.id}>
+                <th scope="row" className="py-px pr-2 text-left font-normal">
+                  <span className={phaseTextToneClass(r.id)}>P{r.id}</span>
+                </th>
+                <td className="py-px pr-2 text-right text-foreground/80">
+                  {r.reached}
+                </td>
+                <td
+                  className={
+                    "py-px pr-2 text-right " +
+                    (stuck ? "text-amber-200" : "text-muted-foreground")
+                  }
+                >
+                  {r.endedHere}
+                </td>
+                <td className="py-px text-right text-foreground/80">
+                  {isLast
+                    ? r.advanced > 0
+                      ? m.logs.phaseFunnelKills(r.advanced)
+                      : "—"
+                    : `${Math.round((r.advanced / r.reached) * 100)}%`}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

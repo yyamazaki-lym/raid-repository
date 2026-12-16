@@ -269,6 +269,16 @@ export const ja = {
     phaseTimePartialTitle:
       "フェーズ遷移は 2026-09-06 以降に FFLogs v2 (OAuth) 経路で取得した pull にだけ入ります。古い pull は同期の取り直し (1 回 40 レポート) で順に埋まりますが、unlisted / private で v1 経路になったレポートには入りません (同期結果の「経路」を参照)",
     phaseTimeAria: "フェーズごとの滞在時間",
+    // 2026-12-16 (調査 第 5 回): 直近 2 週の「どのフェーズで止まっているか」。
+    phaseFunnelTitle: "直近 2 週の突破",
+    phaseFunnelHint: (from: string, to: string, n: number): string =>
+      `${from} 〜 ${to} の ${n} pull (ログのある最後の日から 2 週。手動の記録は入りません)。1 pull を、到達した最も遠いフェーズにだけ数えます`,
+    phaseFunnelAria: "フェーズごとの到達・そこで終了・次へ進んだ割合",
+    phaseFunnelPhase: "フェーズ",
+    phaseFunnelReached: "到達",
+    phaseFunnelEnded: "そこで終了",
+    phaseFunnelNext: "次へ",
+    phaseFunnelKills: (n: number): string => `討伐 ${n}`,
     phaseSpanAria: (label: string) => `フェーズ滞在: ${label}`,
     // 取り込めていないレポート
     failedTitle: "取り込めていないレポート",
@@ -866,6 +876,15 @@ export const en: LogsMessages = {
     phaseTimePartialTitle:
       "Phase transitions exist only for pulls fetched via the FFLogs v2 (OAuth) route since 2026-09-06. Older pulls fill in as sync re-fetches them (40 reports per run), but reports that fell back to the v1 route (unlisted / private) never get them (see the route breakdown in the sync result)",
     phaseTimeAria: "Time spent per phase",
+    phaseFunnelTitle: "Last 2 weeks by phase",
+    phaseFunnelHint: (from, to, n) =>
+      `${n} pull${n === 1 ? "" : "s"} from ${from} to ${to} (2 weeks back from the last day with logs; manual records are not included). Each pull counts only at the furthest phase it reached`,
+    phaseFunnelAria: "Pulls that reached, ended in, and got past each phase",
+    phaseFunnelPhase: "Phase",
+    phaseFunnelReached: "Reached",
+    phaseFunnelEnded: "Ended here",
+    phaseFunnelNext: "Got past",
+    phaseFunnelKills: (n) => `${n} clear${n === 1 ? "" : "s"}`,
     phaseSpanAria: (label) => `Time in phase: ${label}`,
     failedTitle: "Reports not imported",
     unassigned: "Unassigned",

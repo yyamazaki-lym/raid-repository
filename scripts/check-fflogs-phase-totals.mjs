@@ -162,6 +162,62 @@ try {
     m.phaseTotalsFromRows([detailRow, noTransitions]),
     r1,
   );
+
+  // 2026-12-16 (調査 第 5 回): 直近 2 週の突破の表。
+  console.log("\n[直近 2 週の突破の表]");
+  {
+    const p = (reachedPhase, date, kill = false) => ({ reachedPhase, kill, date });
+    const f = m.phaseFunnel([
+      p(1, "2026-12-10"),
+      p(1, "2026-12-10"),
+      p(2, "2026-12-11"),
+      p(3, "2026-12-12"),
+      p(3, "2026-12-12", true), // 討伐
+      p(2, "2026-11-20"), // 範囲の外 (最後の練習日 12-12 から 14 日より前)
+      p(null, "2026-12-12"), // 到達フェーズ不明
+      p(2, null), // 日付不明
+    ]);
+    check("範囲は最後の練習日から 14 日", [f.from, f.to], ["2026-11-29", "2026-12-12"]);
+    check("母数は範囲の中の到達フェーズの分かる pull", f.pulls, 5);
+    check(
+      "到達 / そこで終了 / 次へ (最後のフェーズの次へ = 討伐)",
+      f.rows.map((r) => [r.id, r.reached, r.endedHere, r.advanced]),
+      [
+        [1, 5, 2, 3],
+        [2, 3, 1, 2],
+        [3, 2, 1, 1],
+      ],
+    );
+    check("到達 = そこで終了 + 次へ", f.rows.every((r) => r.reached === r.endedHere + r.advanced), true);
+    check("範囲の境目 (13 日前は入る)", m.phaseFunnel([p(2, "2026-11-29"), p(1, "2026-12-12")]).pulls, 2);
+    check("範囲の境目 (14 日前は入らない)", m.phaseFunnel([p(2, "2026-11-28"), p(1, "2026-12-12")]).pulls, 1);
+    check("月をまたぐ・年をまたぐ", m.phaseFunnel([p(1, "2027-01-03")]).from, "2026-12-21");
+    check("何も分からなければ null", m.phaseFunnel([p(null, "2026-12-12"), p(2, null)]), null);
+    check("空なら null", m.phaseFunnel([]), null);
+
+    // phaseTotalsFromRows から kill を読んで渡す。
+    const rows = m.phaseTotalsFromRows([
+      { ...withTransitions, session_date: "2026-12-12", kill: true },
+      { ...noTransitions, session_date: "2026-12-12", kill: false },
+    ]);
+    check(
+      "行の kill を読む (討伐の pull は そこで終了 に数えない)",
+      rows.funnel.rows.map((r) => [r.id, r.reached, r.endedHere]),
+      // 討伐の印の pull (P2 止まり) は P2 の「そこで終了」に入らない。
+      [
+        [1, 2, 0],
+        [2, 2, 0],
+        [3, 1, 1],
+      ],
+    );
+    check(
+      "(対照) kill が無ければ そこで終了 に数える",
+      m.phaseTotalsFromRows([
+        { ...withTransitions, session_date: "2026-12-12" },
+      ]).funnel.rows.map((r) => r.endedHere),
+      [0, 1],
+    );
+  }
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }
