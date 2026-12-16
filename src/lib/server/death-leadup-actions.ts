@@ -8,11 +8,13 @@ import {
   collectLeadUpEventPages,
   leadUpHasResources,
   mergeLeadUpSegments,
+  newLeadUpBudget,
   parseDeathLeadUp,
   parseDeathRefs,
   parseLeadUpMaster,
   planLeadUpWindows,
   readLeadUpWindow,
+  runLeadUpLimited,
   sumLeadUpPoints,
   type LeadUpDeath,
   type LeadUpEventKind,
@@ -161,8 +163,11 @@ export async function fetchDeathLeadUpAction(
     // 最後の窓までの付与・弱体。1 つの問い合わせに events は 1 つだけにして、
     // 続きの時刻をたどる。ポイントの内訳 (currentRequest) も取り、本番の
     // スキーマに無い欄だと言われたら、外して取り直す (以後は付けない)。
+    // 1 回の押下の費用は、全部の流れで共有する予算で抑える (問い合わせの回数と
+    // 読むイベントの数)。流れは同時に 3 つまで。
     const segments = mergeLeadUpSegments(windows);
     const auraEnd = Math.max(...windows.map((w) => w.end));
+    const budget = newLeadUpBudget();
     let withCost = true;
     let requests = 0;
     const costs: Rec[] = [];
@@ -192,11 +197,12 @@ export async function fetchDeathLeadUpAction(
         },
         start,
         end,
+        budget,
       );
-    const results = await Promise.all([
-      ...segments.map((s) => read("damage", s.start, s.end)),
-      read("buffs", relStart, auraEnd),
-      read("debuffs", relStart, auraEnd),
+    const results = await runLeadUpLimited([
+      ...segments.map((s) => () => read("damage", s.start, s.end)),
+      () => read("buffs", relStart, auraEnd),
+      () => read("debuffs", relStart, auraEnd),
     ]);
     for (const r of results) if (!r.ok) return r;
     const ok = results.filter(

@@ -258,10 +258,29 @@ export const LEADUP_WINDOW_BEFORE_MS = 10_000;
 export const LEADUP_WINDOW_AFTER_MS = 500;
 /** 1 回の「死亡の直前」で読む死亡の上限 (全滅でも 8 人)。 */
 export const LEADUP_MAX_DEATHS = 8;
-/** events の 1 ページの `limit` (FFLogs の既定と同じ)。 */
-export const LEADUP_PAGE_LIMIT = 10_000;
+/** events の 1 ページの `limit`。 */
+export const LEADUP_PAGE_LIMIT = 5_000;
 /** 1 つの events でたどるページの上限 (進まない・終わらない応答で回り続けない)。 */
-export const LEADUP_MAX_PAGES = 10;
+export const LEADUP_MAX_PAGES = 5;
+/**
+ * 1 回の押下で FFLogs に送る問い合わせ (ページ) の上限と、読むイベントの上限。
+ * 流れ (区間・付与・弱体) ごとではなく**全体で**数える。メンバーの回数制限は
+ * 押下 1 回を 1 回と数えるので、1 回の費用に上限を置いて釣り合わせる
+ * (2026-12-17 の自動のセキュリティレビューの指摘)。ふつうの pull は
+ * 区間 1〜3・付与 1・弱体 1 の数回で収まる。
+ */
+export const LEADUP_MAX_REQUESTS = 16;
+export const LEADUP_MAX_EVENTS = 40_000;
+/** 同時に読む流れの数。 */
+export const LEADUP_CONCURRENCY = 3;
+
+/** 1 回の押下の残りの予算 (`collectLeadUpEventPages` が減らす)。 */
+export type LeadUpBudget = { requests: number; events: number };
+
+/** 1 回の押下の予算を作る。 */
+export function newLeadUpBudget(): LeadUpBudget {
+  return { requests: LEADUP_MAX_REQUESTS, events: LEADUP_MAX_EVENTS };
+}
 
 /** FFLogs の events の 1 件 (生のまま)。 */
 export type LeadUpEvent = Record<string, unknown>;
@@ -450,7 +469,8 @@ export type LeadUpPageResult =
  *
  * - data が空でも、続きの時刻があればたどる (FFLogs の API の説明どおり)
  * - 続きの時刻が区間の終わり以降なら終える
- * - 続きの時刻が進まない、またはページの上限に達したら打ち切る (`truncated`)
+ * - 続きの時刻が進まない、ページの上限に達した、または 1 回の押下の予算
+ *   (`budget`。全部の流れで共有) が尽きたら打ち切る (`truncated`)
  * - 1 ページでも失敗したら、その理由を返す
  *
  * `fetchPage(startTime)` は、その開始時刻で 1 ページを取る (fetch はここでは
@@ -460,6 +480,7 @@ export async function collectLeadUpEventPages(
   fetchPage: (startTime: number) => Promise<LeadUpPageResult>,
   startTime: number,
   endTime: number,
+  budget: LeadUpBudget,
   maxPages: number = LEADUP_MAX_PAGES,
 ): Promise<
   | { ok: true; events: LeadUpEvent[]; truncated: boolean }
@@ -468,9 +489,14 @@ export async function collectLeadUpEventPages(
   const events: LeadUpEvent[] = [];
   let from = startTime;
   for (let page = 0; page < maxPages; page++) {
+    if (budget.requests <= 0 || budget.events <= 0) {
+      return { ok: true, events, truncated: true };
+    }
+    budget.requests -= 1;
     const r = await fetchPage(from);
     if (!r.ok) return r;
     const { events: got, next } = readLeadUpEventPage(r.data);
+    budget.events -= got.length;
     events.push(...got);
     if (next === null || next >= endTime) {
       return { ok: true, events, truncated: false };
@@ -495,6 +521,28 @@ export function sumLeadUpPoints(values: readonly unknown[]): number | null {
     if (n !== null) total = (total ?? 0) + n;
   }
   return total;
+}
+
+/**
+ * 仕事を同時に `limit` 個までで流し、結果を渡した順に返す (`Promise.all` で
+ * 全部を一度に投げない)。
+ */
+export async function runLeadUpLimited<T>(
+  tasks: ReadonlyArray<() => Promise<T>>,
+  limit: number = LEADUP_CONCURRENCY,
+): Promise<T[]> {
+  const out = new Array<T>(tasks.length);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < tasks.length) {
+      const i = nextIndex;
+      nextIndex += 1;
+      out[i] = await tasks[i]!();
+    }
+  };
+  const n = Math.max(1, Math.min(limit, tasks.length));
+  await Promise.all(Array.from({ length: n }, worker));
+  return out;
 }
 
 /**

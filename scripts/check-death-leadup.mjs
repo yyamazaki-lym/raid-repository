@@ -257,7 +257,7 @@ try {
     check("1 つの問い合わせに events は 1 つ (別名で束ねない)", [qd, qb, qg].map((q) => (q.match(/events\(/g) ?? []).length), [1, 1, 1]);
     check("別名を付けない", /\b[a-z][0-9]+: events\(/.test(qd + qb + qg), false);
     check("人で絞らない (targetID を付けない)", /targetID/.test(qd + qb + qg), false);
-    check("被ダメージは DamageTaken・includeResources つき", /events\(dataType: DamageTaken, fightIDs: \[\$fight\], startTime: 1090000, endTime: 1100500, includeResources: true, limit: 10000\)/.test(qd), true);
+    check("被ダメージは DamageTaken・includeResources つき", /events\(dataType: DamageTaken, fightIDs: \[\$fight\], startTime: 1090000, endTime: 1100500, includeResources: true, limit: 5000\)/.test(qd), true);
     check("付与と弱体は includeResources なし", [/dataType: Buffs/.test(qb) && !/includeResources/.test(qb), /dataType: Debuffs/.test(qg) && !/includeResources/.test(qg)], [true, true]);
     check("続きの時刻を取る", [qd, qb, qg].every((q) => /\{ data nextPageTimestamp \}/.test(q)), true);
     check("ポイントの内訳を取る", /rateLimitData \{ pointsSpentThisHour currentRequest \}/.test(qd), true);
@@ -273,7 +273,7 @@ try {
       const page = (data, next) => ({ ok: true, data: { reportData: { report: { events: { data, nextPageTimestamp: next } } } } });
       check("1 ページの読み取り", m.readLeadUpEventPage(page([{ timestamp: 1 }, null, 3], 50).data), { events: [{ timestamp: 1 }], next: 50 });
       check("形が違えば空・続きなし", m.readLeadUpEventPage({ reportData: null }), { events: [], next: null });
-      const run = async (pages, start, end, maxPages) => {
+      const run = async (pages, start, end, maxPages, budget = m.newLeadUpBudget()) => {
         const calls = [];
         const r = await m.collectLeadUpEventPages(
           async (from) => {
@@ -282,9 +282,10 @@ try {
           },
           start,
           end,
+          budget,
           maxPages,
         );
-        return { r, calls };
+        return { r, calls, budget };
       };
       const a = await run([page([], 150), page([{ timestamp: 160 }], 300), page([{ timestamp: 310 }], null)], 100, 1_000);
       check("data が空でも続きの時刻があればたどる", [a.calls, a.r.ok, a.r.events.map((e) => e.timestamp), a.r.truncated], [[100, 150, 300], true, [160, 310], false]);
@@ -296,6 +297,33 @@ try {
       check("ページの上限で打ち切る", [d.calls, d.r.truncated], [[100, 200], true]);
       const e = await run([page([{ timestamp: 1 }], 200), { ok: false, reason: "Too many requests" }], 100, 1_000);
       check("途中で失敗したら理由を返す", [e.r.ok, e.r.reason], [false, "Too many requests"]);
+
+      console.log("\n[L-25: 1 回の押下の予算 (全部の流れで共有)]");
+      check("予算の既定 (問い合わせ 16・イベント 40,000)", m.newLeadUpBudget(), { requests: 16, events: 40_000 });
+      const shared = { requests: 2, events: 999 };
+      const f1 = await run([page([], 200), page([], 300), page([], 400)], 100, 1_000, 5, shared);
+      check("問い合わせの予算が尽きたら打ち切る", [f1.calls, f1.r.truncated, shared.requests], [[100, 200], true, 0]);
+      const f2 = await run([page([{ timestamp: 1 }], null)], 100, 1_000, 5, shared);
+      check("尽きた予算は次の流れでも使えない (1 回も問い合わせない)", [f2.calls.length, f2.r.truncated, f2.r.events.length], [0, true, 0]);
+      const g = await run([page([{ timestamp: 1 }, { timestamp: 2 }], 200), page([{ timestamp: 3 }], null)], 100, 1_000, 5, { requests: 9, events: 1 });
+      check("イベントの予算を超えたら次のページを取らない", [g.calls.length, g.r.truncated, g.r.events.length], [1, true, 2]);
+    }
+
+    console.log("\n[L-25: 同時に流す数]");
+    {
+      let running = 0;
+      let peak = 0;
+      const tasks = [30, 5, 20, 10, 1, 15].map((ms, i) => async () => {
+        running += 1;
+        peak = Math.max(peak, running);
+        await new Promise((r) => setTimeout(r, ms));
+        running -= 1;
+        return i;
+      });
+      const out = await m.runLeadUpLimited(tasks, 3);
+      check("結果は渡した順", out, [0, 1, 2, 3, 4, 5]);
+      check("同時に 3 つまで", peak, 3);
+      check("仕事が 0 個でも返る", await m.runLeadUpLimited([], 3), []);
     }
     check("ポイントの合計 ({ total } と数)", m.sumLeadUpPoints([{ application: 0, user: 1, total: 1 }, 2, { total: "x" }, null]), 3);
     check("読めるものが無ければ null", m.sumLeadUpPoints([null, {}]), null);
@@ -381,7 +409,9 @@ try {
     check("1 往復目で masterData を取る", /masterData \{\s*abilities \{ gameID name \}\s*actors\(type: "Player"\) \{ id subType \}/.test(action), true);
     check("2 段目は events を 1 つずつ (別名で束ねた組み立てを使わない)", [/buildLeadUpEventsQuery\(/.test(action), /buildLeadUpWindowQuery/.test(action)], [true, false]);
     check("続きの時刻をたどる (collectLeadUpEventPages)", /collectLeadUpEventPages\(/.test(action), true);
-    check("被ダメージは区間ごと・付与と弱体は pull の開始から", /segments\.map\(\(s\) => read\("damage", s\.start, s\.end\)\)/.test(action) && /read\("buffs", relStart, auraEnd\)/.test(action) && /read\("debuffs", relStart, auraEnd\)/.test(action), true);
+    check("被ダメージは区間ごと・付与と弱体は pull の開始から", /segments\.map\(\(s\) => \(\) => read\("damage", s\.start, s\.end\)\)/.test(action) && /read\("buffs", relStart, auraEnd\)/.test(action) && /read\("debuffs", relStart, auraEnd\)/.test(action), true);
+    check("流れは同時に絞って流す (Promise.all で全部を投げない)", [/runLeadUpLimited\(\[/.test(action), /Promise\.all\(\[/.test(action)], [true, false]);
+    check("予算は 1 回の押下で 1 つを全部の流れで共有する", (action.match(/newLeadUpBudget\(\)/g) ?? []).length === 1 && /start,\s*end,\s*budget,\s*\)/.test(action), true);
     check("currentRequest が無いと言われたら外して取り直す", /currentRequest/.test(action) && /buildLeadUpEventsQuery\(kind, from, end, false\)/.test(action), true);
     check("ポイントは実行時のログに残す (画面には出さない)", /console\.info\(\s*"\[death-leadup\] points"/.test(action), true);
   }
