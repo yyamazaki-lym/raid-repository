@@ -55,6 +55,25 @@ const TIMEOUT_MS = 6_000;
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** L2 で取り直しを始める古さ。ID → 名前はパッチ単位でしか変わらない。 */
 const FRESH_MS = TTL_MS;
+/**
+ * 2026-12-16: 「シートに無い」(null) を含む束と、プロセス内の null の覚え方。
+ *
+ * パッチの直後 (8.0 の発売の初週など) は、FFLogs が新しい技の ID を返しても
+ * XIVAPI がまだ取り込んでいないことがある (7.0 のときは基盤ごとに当日〜1 か月。
+ * 調査 第 5 回)。null を 7 日覚えると、XIVAPI が追いついた後も最大 7 日、
+ * 新しい技が元の名前のまま出る。null を含む束だけ 6 時間で取り直す
+ * (取り直しは応答の後なので、描画は待たない)。
+ *
+ * Action シートに元から無い ID (FFLogs の guid に混ざるもの) を含む束も 6 時間
+ * ごとに 1 回引き直すことになるが、1 束 1 往復で、描画の締め切りには影響しない。
+ */
+export const XIVAPI_NULL_FRESH_MS = 6 * 60 * 60 * 1000;
+
+/** 束に「シートに無い」(null) が含まれるか。保存先から読んだ値は形を疑う。 */
+export function batchHasMissingName(pairs: unknown): boolean {
+  if (!Array.isArray(pairs)) return false;
+  return pairs.some((p) => Array.isArray(p) && p[1] === null);
+}
 /** L2 の保存先での期限 (秒)。古くなっても返しつつ取り直す時間の保険。 */
 const STORE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const cache = new Map<string, { name: string | null; at: number }>();
@@ -126,6 +145,8 @@ const batchSwr = createRedisSwr<BatchNames>(
       return loadBatch(lang, ids);
     },
     freshMs: FRESH_MS,
+    freshMsFor: (pairs) =>
+      batchHasMissingName(pairs) ? XIVAPI_NULL_FRESH_MS : FRESH_MS,
     ttlSeconds: STORE_TTL_SECONDS,
     timedOutReason: "XIVAPI wait exceeded",
   },
@@ -141,7 +162,8 @@ export async function resolveActionNames(
   const now = Date.now();
   for (const id of new Set(ids)) {
     const hit = cache.get(`${lang}:${id}`);
-    if (hit && now - hit.at < TTL_MS) {
+    // null (シートに無い) は短く覚える (上の XIVAPI_NULL_FRESH_MS と同じ理由)。
+    if (hit && now - hit.at < (hit.name ? TTL_MS : XIVAPI_NULL_FRESH_MS)) {
       if (hit.name) out.set(id, hit.name);
       continue;
     }

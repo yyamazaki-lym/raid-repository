@@ -517,6 +517,8 @@ export const ja = {
     needsCheck: "要確認",
     studioAria: (name: string) => `${name} の配置をブラウザで見る`,
     studioTitle: "ブラウザで配置を見る (Waymark Studio)",
+    xivplanAria: (name: string) => `${name} を XIVPlan で開く`,
+    xivplanTitle: "XIVPlan で開く (外部サイト。描画はゲームと同じではありません)",
     copyAria: (name: string, bodyLabel: string) => `${name} の${bodyLabel}をコピー`,
     copyTitle: (bodyLabel: string) => `${bodyLabel}をコピー`,
     hintStudio:
@@ -1411,6 +1413,8 @@ Lines only in the one in use: ${removed}`,
     needsCheck: "Check",
     studioAria: (name) => `View the placement of ${name} in the browser`,
     studioTitle: "View placement in the browser (Waymark Studio)",
+    xivplanAria: (name) => `Open ${name} in XIVPlan`,
+    xivplanTitle: "Open in XIVPlan (external site; rendering differs from the game)",
     copyAria: (name, bodyLabel) => `Copy the ${bodyLabel} of ${name}`,
     copyTitle: (bodyLabel) => `Copy ${bodyLabel}`,
     hintStudio:

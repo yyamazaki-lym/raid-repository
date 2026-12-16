@@ -328,6 +328,48 @@ async function pureLogic(createRedisSwr) {
     check("印は残らない", swr.stats().inflight, 0);
   }
 
+  // 2026-12-16: 値ごとの新しさ (`freshMsFor`)。技名の束は「シートに無い」を
+  // 含むときだけ短く取り直す (xivapi-action-names.ts)。
+  console.log("(a) 値ごとの新しさ (freshMsFor)");
+  {
+    const byValue = { freshMsFor: (v) => (v === "short" ? 5_000 : 60_000) };
+    const r = rig();
+    r.state.data.set("k:s", { fetchedAt: r.state.t - 10_000, value: "short" });
+    r.state.data.set("k:l", { fetchedAt: r.state.t - 10_000, value: "long" });
+    const swr = make(r, OK("new"), byValue);
+    check("短い値: 古い値を返す", await swr.get("s", far(r)), { ok: true, value: "short" });
+    check("短い値: 取り直しを予約する", r.state.afters.length, 1);
+    check("長い値: そのまま返す", await swr.get("l", far(r)), { ok: true, value: "long" });
+    check("長い値: 予約しない", r.state.afters.length, 1);
+    check("描画中は保存先に書かない", r.state.writesDuringRender, []);
+  }
+  {
+    // 保存先の値の形が崩れていて freshMsFor が投げても、freshMs に倒す。
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 10_000, value: null });
+    const swr = make(r, OK("new"), {
+      freshMsFor: (v) => v.length,
+    });
+    check("投げても値を返す", await swr.get("a", far(r)), { ok: true, value: null });
+    check("投げたら freshMs (60 秒) で新しい扱い", r.state.afters.length, 0);
+  }
+  {
+    // 0・負・NaN は freshMs に倒す (毎回取り直す設定にならない)。
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 10_000, value: "x" });
+    const swr = make(r, OK("new"), { freshMsFor: () => Number.NaN });
+    await swr.get("a", far(r));
+    check("NaN は freshMs で新しい扱い", r.state.afters.length, 0);
+  }
+  {
+    // 負の対照: freshMsFor を渡さなければ従来どおり freshMs だけで決まる。
+    const r = rig();
+    r.state.data.set("k:s", { fetchedAt: r.state.t - 10_000, value: "short" });
+    const swr = make(r, OK("new"));
+    await swr.get("s", far(r));
+    check("freshMsFor なしでは 10 秒前は新しい", r.state.afters.length, 0);
+  }
+
   console.log("(a) 負の対照: 偽の保存先が描画中の書き込みを検出できる");
   {
     const r = rig();
@@ -369,6 +411,14 @@ function staticChecks() {
   ]) {
     check(`${f.split("/").pop()} は redis-swr を使う`, /createRedisSwr</.test(code(read(f))), true);
   }
+  // 2026-12-16: 技名の「シートに無い」を 7 日覚えない (8.0 の初週の備え)。
+  const xivapi = code(read("src/lib/server/xivapi-action-names.ts"));
+  check("xivapi-action-names.ts は束ごとに新しさを変える (freshMsFor)", /freshMsFor:/.test(xivapi), true);
+  check(
+    "xivapi-action-names.ts はプロセス内の null を短く覚える",
+    /hit\.name \? TTL_MS : XIVAPI_NULL_FRESH_MS/.test(xivapi),
+    true,
+  );
   const swr = code(read("src/lib/server/redis-swr.ts"));
   check("redis-swr.ts は何も import しない (偽物を差し込むため)", /^\s*import\s/m.test(swr), false);
   check("redis-swr.ts は after に関数を渡す", /deps\.after\(async \(\) =>/.test(swr), true);
