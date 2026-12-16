@@ -118,6 +118,75 @@ try {
   check("空文字は無視", m.countPullNoteTags([{ tag: "  " }]), []);
   check("空入力", m.countPullNoteTags([]), []);
 
+  // 2026-12-16 (調査 第 5 回): 「数えない」(捨て・リセット) の印。
+  console.log("\n[「数えない」の印]");
+  check("語彙に入っている", m.PULL_NOTE_TAG_IDS.includes("discard"), true);
+  check("前後の空白を落として判定", [m.isDiscardTag(" discard "), m.isDiscardTag("other")], [true, false]);
+  check(
+    "傾向には数えない (ミスの理由ではない)",
+    m.countPullNoteTags([{ tag: "discard" }, { tag: " discard" }, { tag: "aoe-hit" }]),
+    [{ tag: "aoe-hit", count: 1 }],
+  );
+  check(
+    "印の付いた pull の鍵 (チームの帰属だけ・<report>:<fight>)",
+    [
+      ...m.discardedPullKeys([
+        { reportCode: "aaaa1111", fightId: 3, tag: "discard", scope: "team" },
+        { reportCode: "aaaa1111", fightId: 4, tag: "discard", scope: "self" },
+        { reportCode: "aaaa1111", fightId: 5, tag: "aoe-hit", scope: "team" },
+        { reportCode: "bbbb2222", fightId: 1, tag: " discard ", scope: "team" },
+      ]),
+    ],
+    ["aaaa1111:3", "bbbb2222:1"],
+  );
+  {
+    const digest = m.buildPullNotesDigest({
+      header: "H",
+      notes: [
+        { id: "1", reportCode: "aaaa1111", fightId: 3, tag: "discard", scope: "team", note: "開幕の確認", mine: true, createdAt: "2026-12-16T00:00:00Z" },
+        { id: "2", reportCode: "aaaa1111", fightId: 4, tag: "aoe-hit", scope: "team", note: null, mine: true, createdAt: "2026-12-16T00:00:00Z" },
+      ],
+      labelOf: (t) => `<${t}>`,
+      selfLabel: (n) => `self ${n}`,
+      emptyLabel: "empty",
+    });
+    check("振り返りの本文に「数えない」を出さない (一言も)", digest, "H\n- <aoe-hit> ×1");
+  }
+  {
+    // 印だけのときは「チーム帰属の注釈はありません」になる。
+    const digest = m.buildPullNotesDigest({
+      header: "H",
+      notes: [{ id: "1", reportCode: "aaaa1111", fightId: 3, tag: "discard", scope: "team", note: null, mine: true, createdAt: "2026-12-16T00:00:00Z" }],
+      labelOf: (t) => t,
+      selfLabel: (n) => `self ${n}`,
+      emptyLabel: "empty",
+    });
+    check("印だけなら 0 件の扱い", digest, "H\nempty");
+  }
+  {
+    const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    const action = read("src/lib/server/pull-notes-actions.ts");
+    check(
+      "Action は個人の帰属の「数えない」を断る",
+      /if \(isDiscardTag\(input\.tag\) && input\.scope !== "team"\)/.test(action),
+      true,
+    );
+    const view = read("src/app/(portal)/category/[slug]/logs/logs-view.tsx");
+    check(
+      "ワイプ原因は印の pull を外した明細で数える (3 つとも)",
+      [
+        /wipeCauseCounts\(wipeCountedFights\.map/.test(view),
+        /wipeCountedFights\.filter\(\(f\) => f\.wipe !== null\)/.test(view),
+        /for \(const f of wipeCountedFights\)/.test(view),
+      ],
+      [true, true, true],
+    );
+    const day = read("src/components/portal/logs/day-row.tsx");
+    check("日ごとのワイプ原因も外す", /wipeCauseCounts\(wipeCounted\.map/.test(day), true);
+    const dict = read("src/lib/i18n/dict/logs.ts");
+    check("ラベルは日本語・英語の両方", (dict.match(/^\s+discard: "/gm) ?? []).length, 2);
+  }
+
   console.log("\n[Discord 用の本文]");
   const digest = m.buildPullNotesDigest({
     header: "09/08 の振り返り",

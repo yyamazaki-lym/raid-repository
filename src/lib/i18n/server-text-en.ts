@@ -204,6 +204,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Could not parse the gear set",
     "タグの指定が不正です":
       "Invalid tag",
+    "「数えない」はチームの注釈として付けてください":
+      'Add "Don’t count" as a team note',
     "タグは 24 文字以内です":
       "Tags must be 24 characters or fewer",
     "タグを入力してください":

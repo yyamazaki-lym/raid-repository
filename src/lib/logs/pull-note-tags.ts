@@ -42,7 +42,38 @@ export const PULL_NOTE_TAG_IDS = [
   "call-missed",
   "downtime",
   "other",
+  // 2026-12-16 (調査 第 5 回): 「数えない」(捨て・リセット)。ミスの理由では
+  // ないので、傾向・Discord 用の要約には数えず、ワイプ原因の集計から
+  // その pull を外す印として使う (`discardedPullKeys`)。チームの帰属だけ。
+  "discard",
 ] as const;
+
+/**
+ * 「数えない」のタグ (2026-12-16)。開幕の確認やわざとのリセットの pull が、
+ * ワイプ原因の 1 位に化けないようにする (外のツール Pullwise の「捨てた pull を
+ * 手で分けて集計から外す」にならった)。
+ */
+export const DISCARD_PULL_NOTE_TAG = "discard";
+
+/** 「数えない」のタグか (前後の空白は落として比べる)。 */
+export function isDiscardTag(tag: string): boolean {
+  return tag.trim() === DISCARD_PULL_NOTE_TAG;
+}
+
+/**
+ * 「数えない」の印 (チームの帰属) が付いた pull の鍵 (`<report>:<fight>`。
+ * `fflogs-duplicate-pulls.ts` の `pullKey` と同じ形)。個人の帰属の印は数えない
+ * (付けられない作りだが、古い・直接入れた行を拾わないため)。
+ */
+export function discardedPullKeys(
+  notes: ReadonlyArray<Pick<PullNote, "reportCode" | "fightId" | "tag" | "scope">>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const n of notes) {
+    if (n.scope === "team" && isDiscardTag(n.tag)) out.add(`${n.reportCode}:${n.fightId}`);
+  }
+  return out;
+}
 
 export type PullNoteTagId = (typeof PULL_NOTE_TAG_IDS)[number];
 
@@ -93,7 +124,8 @@ export function countPullNoteTags(
   const counts = new Map<string, number>();
   for (const n of notes) {
     const key = n.tag.trim();
-    if (!key) continue;
+    // 2026-12-16: 「数えない」はミスの理由ではないので傾向に入れない。
+    if (!key || key === DISCARD_PULL_NOTE_TAG) continue;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const order = new Map<string, number>(
@@ -253,8 +285,10 @@ export function buildPullNotesDigest({
   /** チーム帰属の注釈が 1 件も無いときの 1 行。 */
   emptyLabel: string;
 }): string {
-  const team = notes.filter((n) => n.scope === "team");
-  const selfCount = notes.length - team.length;
+  // 2026-12-16: 「数えない」の印は振り返りの本文に出さない (ミスの理由ではない)。
+  const counted = notes.filter((n) => !isDiscardTag(n.tag));
+  const team = counted.filter((n) => n.scope === "team");
+  const selfCount = counted.length - team.length;
   const lines: string[] = [header];
   for (const c of countPullNoteTags(team)) {
     lines.push(`- ${labelOf(c.tag)} ×${c.count}`);

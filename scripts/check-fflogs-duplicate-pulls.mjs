@@ -204,7 +204,10 @@ check("画面: 絞り込みの summarize にも同じ表", /summarize\(\s*kept,\
 for (const [name, re] of [
   ["バッジ", /teamBadges\(countedFights,/],
   ["内訳", /pullBreakdown\(countedFights,/],
-  ["ワイプ原因", /wipeCauseCounts\(countedFights\.map/],
+  // 2026-12-16: ワイプ原因は、数える pull から「数えない」の印の pull を外した
+  // 明細 (`wipeCountedFights`) で数える。元は数える pull のまま。
+  ["ワイプ原因", /const wipeCountedFights = useMemo\(\s*\(\) =>\s*discardedPulls\.size === 0\s*\? countedFights\s*: countedFights\.filter/],
+  ["ワイプ原因 (印を外した明細)", /wipeCauseCounts\(wipeCountedFights\.map/],
   ["フェーズ滞在 (表示中の分)", /phaseTimeTotals\(countedFights\.map/],
   // 2026-11-08: 手動の記録を重ねる floorFirstClearsWithManual も同じ pull を渡す。
   ["層ごとの初討伐", /floorFirstClears(?:WithManual)?\(\s*countedFights\.flatMap/],
@@ -222,7 +225,13 @@ check("画面: クリアのタイルは引いた後の数", (view.match(/shownTo
 
 const dayRow = read("src/components/portal/logs/day-row.tsx");
 check("日の行: サマリーは数える pull", /sessionSummary\(counted\)/.test(dayRow), true);
-check("日の行: ワイプ原因は数える pull", /wipeCauseCounts\(counted\.map/.test(dayRow), true);
+// 2026-12-16: 日の行のワイプ原因も、数える pull から「数えない」の印の pull を外したもの。
+check(
+  "日の行: ワイプ原因は数える pull",
+  /const wipeCounted =[\s\S]*?\? counted\.filter\([\s\S]*?: counted;/.test(dayRow) &&
+    /wipeCauseCounts\(wipeCounted\.map/.test(dayRow),
+  true,
+);
 check("日の行: プル箱は数える pull", /<PullBoxRow\s+fights=\{counted\}/.test(dayRow), true);
 check("日の行: pull 一覧は全部の行に印を渡す", /day\.fights\.map\(\(f\) => \(\s*<PullRow[\s\S]*?duplicate=\{day\.duplicateOf\.has\(pullKey\(f\)\)\}/.test(dayRow), true);
 check("日の行: 番号は数える側と同じ", /index=\{numberOf\(f\)\}/.test(dayRow) && /chapterPullLabel\(f, numberOf\(f\),/.test(dayRow), true);
