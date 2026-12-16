@@ -1,0 +1,115 @@
+/**
+ * 軽減表の予習モード (src/lib/mitigation-prep.ts、2026-12-16) の検証。
+ * 実行: `node scripts/check-mitigation-prep.mjs`
+ *
+ * 固定したいのは:
+ *   1. いまのカード = 時刻が t 以下で最も遅いもの / 次 = t より後で最も早いもの
+ *   2. 端末に覚えた設定は形が違えば捨てる (壊れた値で画面を壊さない)
+ *   3. 画面の配線: カードはいまの時刻のものを目立たせるだけでページを動かさず、
+ *      枠の中の一覧は scrollTop で送る。プレーヤーとの通信は origin を確かめる
+ *
+ * ⚠ tsc は `process.execPath` + `node_modules/typescript/bin/tsc` で起動する
+ *   (`npx` 経由は Windows で ENOENT / EINVAL になる)。
+ */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+let failures = 0;
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) console.log(`  ok   ${name}`);
+  else {
+    failures += 1;
+    console.log(`  FAIL ${name}\n       expected: ${e}\n       actual:   ${a}`);
+  }
+}
+const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+
+const outDir = mkdtempSync(join(tmpdir(), "mitigation-prep-check-"));
+try {
+  execFileSync(
+    process.execPath,
+    [
+      "node_modules/typescript/bin/tsc",
+      "src/lib/mitigation-prep.ts",
+      "--outDir", outDir,
+      "--target", "es2022",
+      "--module", "es2022",
+      "--moduleResolution", "bundler",
+      "--strict",
+    ],
+    { stdio: "inherit" },
+  );
+  const m = await import(pathToFileURL(join(outDir, "mitigation-prep.js")).href);
+
+  console.log("\n[いまのカード・次のカード]");
+  const cards = [
+    { seconds: 16 },
+    { seconds: null },
+    { seconds: 28 },
+    { seconds: 28 },
+    { seconds: 45.5 },
+  ];
+  check("最初のカードより前は null", m.activeCardIndex(cards, 10), null);
+  check("ちょうどの時刻はそのカード", m.activeCardIndex(cards, 16), 0);
+  check("間はその前のカード", m.activeCardIndex(cards, 27.9), 0);
+  check("同じ時刻なら先のカード", m.activeCardIndex(cards, 30), 2);
+  check("最後のカードの後は最後", m.activeCardIndex(cards, 999), 4);
+  check("時刻の無いカードは選ばない", m.activeCardIndex([{ seconds: null }], 5), null);
+  check("並びが時刻順でなくても読む", m.activeCardIndex([{ seconds: 30 }, { seconds: 10 }], 20), 1);
+  check("NaN は null", m.activeCardIndex(cards, Number.NaN), null);
+  check("次: 始まる前は最初", m.nextCardIndex(cards, 0), 0);
+  check("次: ちょうどの時刻は次へ (同じ時刻は先の方)", m.nextCardIndex(cards, 16), 2);
+  check("次: 最後の後は null", m.nextCardIndex(cards, 46), null);
+  check("負の時刻 (戦闘開始の前) は いま なし・次は最初", [m.activeCardIndex(cards, -3), m.nextCardIndex(cards, -3)], [null, 0]);
+
+  console.log("\n[端末に覚える設定]");
+  const ok = m.serializePrepSetting({ videoId: "dQw4w9WgXcQ", startSeconds: 12.34 });
+  check("覚えて読み戻す (0.1 秒に丸める)", m.parsePrepSetting(ok), { videoId: "dQw4w9WgXcQ", startSeconds: 12.3 });
+  check("戦闘開始が未設定", m.parsePrepSetting(JSON.stringify({ videoId: "dQw4w9WgXcQ", startSeconds: null })), { videoId: "dQw4w9WgXcQ", startSeconds: null });
+  check(
+    "壊れた値は捨てる (JSON でない・動画 ID の形でない・空)",
+    [m.parsePrepSetting("{"), m.parsePrepSetting(JSON.stringify({ videoId: "x" })), m.parsePrepSetting(null), m.parsePrepSetting("")],
+    [null, null, null, null],
+  );
+  check(
+    "おかしな秒は未設定に倒す (負・12 時間超え・文字)",
+    ["-1", 50_000, "12"].map((s) => m.parsePrepSetting(JSON.stringify({ videoId: "dQw4w9WgXcQ", startSeconds: s === "-1" ? -1 : s }))?.startSeconds),
+    [null, null, null],
+  );
+  check("ずらし: 0 未満にしない・0.1 秒に丸める", [m.nudgeStart(0.4, -1), m.nudgeStart(10, 1), m.nudgeStart(10.06, 0)], [0, 11, 10.1]);
+
+  console.log("\n[時刻の書式]");
+  check(
+    "m:ss / h:mm:ss / 負",
+    [m.formatPrepClock(0), m.formatPrepClock(75.9), m.formatPrepClock(3723), m.formatPrepClock(-4.2)],
+    ["0:00", "1:15", "1:02:03", "-0:04"],
+  );
+
+  console.log("\n[画面の配線 (静的)]");
+  const page = read("src/app/(portal)/category/[slug]/mitigation/page.tsx");
+  check("軽減表のページは予習モードの枠でカードを包む", /<MitigationPrep\s+categoryId=\{category\.id\}/.test(page) && /<\/MitigationPrep>/.test(page), true);
+  check("動画は動画タブと同じ一覧 (YouTube だけ)", /fetchCategoryLinks\(category\.id, "video"\)/.test(page) && /parseYouTubeId\(v\.url\)/.test(page), true);
+  check("時刻の一覧は全部の列で作る (絞り込みに左右されない)", /table\.table\.headers\.map\(\(_, i\) => i\)/.test(page), true);
+  const cardsSrc = read("src/components/portal/sheet-cards.tsx");
+  check("カードはいまの時刻のものを目立たせる", /activeCardIndex\(shown, prepSeconds\)/.test(cardsSrc) && /aria-current=\{prepNow \? "true" : undefined\}/.test(cardsSrc), true);
+  check("カードの側でページを動かさない", /scrollIntoView/.test(cardsSrc), false);
+  const panel = read("src/components/portal/mitigation-prep.tsx");
+  check("枠の中の一覧は scrollTop で送る (scrollIntoView はページも動かす)", /list\.scrollTop = /.test(panel) && !/\.scrollIntoView\(/.test(panel), true);
+  check("受け取るメッセージの origin を確かめる", /if \(!isYoutubePlayerOrigin\(e\.origin\)\) return;/.test(panel), true);
+  check("送り先は埋め込みの host 固定 (\"*\" を使わない)", /PLAYER_TARGET_ORIGIN = "https:\/\/www\.youtube-nocookie\.com"/.test(panel) && !/postMessage\([^)]*"\*"/.test(panel), true);
+  check("動画か時刻のあるカードが無ければ枠を出さない", /if \(videos\.length === 0 \|\| timeline\.length === 0\) return <>\{children\}<\/>;/.test(panel), true);
+  check("既定は閉じる", /const \[open, setOpen\] = useState\(false\);/.test(panel), true);
+} finally {
+  rmSync(outDir, { recursive: true, force: true });
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("\nall checks passed");

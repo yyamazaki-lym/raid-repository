@@ -151,6 +151,31 @@ export const ja = {
     templateGuide: "使い方 (note)",
     register: "URL を登録",
   },
+  /**
+   * 軽減表の予習モード (2026-12-16、調査 第 5 回)。動画タブの YouTube を
+   * 再生しながら、シートの時刻に当たる軽減のカードを目立たせる。
+   */
+  mitigationPrep: {
+    toggle: "予習モード — 動画に合わせて軽減を追う",
+    intro:
+      "動画タブの YouTube 動画を再生すると、シートの時刻 (0:16 のような列) に当たるカードを目立たせます。動画の中で戦闘が始まる場面に合わせてください (この端末にだけ覚えます)。",
+    videoLabel: "動画",
+    fight: (t: string) => `戦闘 ${t}`,
+    notSet: "戦闘開始が未設定",
+    setStart: "いまを戦闘開始に",
+    setStartTitle: "動画のいまの位置を、戦闘が始まった時刻として覚えます",
+    nudge: (sec: number) => (sec > 0 ? `+${sec} 秒` : `${sec} 秒`),
+    nudgeAria: (sec: number) => `戦闘開始を ${sec > 0 ? "遅く" : "早く"} ${Math.abs(sec)} 秒ずらす`,
+    waiting: "動画の再生位置を読んでいます…",
+    noPlayer:
+      "動画の再生位置をまだ読めていません。動画を再生してください (再生しても変わらないときは、埋め込みが許可されていない動画かもしれません)",
+    now: "いま",
+    next: "次",
+    inSeconds: (n: number) => `あと ${n} 秒`,
+    listAria: "時刻のある軽減の一覧 (押すと動画がその時刻へ移ります)",
+    seekTitle: (t: string) => `動画を ${t} へ移す`,
+    activeCard: "動画のいまの時刻のカード",
+  },
   /** シートの読み取り専用カード表示。 */
   sheetCards: {
     rows: (n: number) => `${n} 行`,
@@ -1051,6 +1076,27 @@ export const en: ContentMessages = {
     templateSource: "Source sheet",
     templateGuide: "Guide (note)",
     register: "Register URL",
+  },
+  mitigationPrep: {
+    toggle: "Prep mode — follow the mitigations with a video",
+    intro:
+      "Play a YouTube video from the Videos tab and the card at that sheet time (a column like 0:16) is highlighted. Line it up with where the fight starts in the video (remembered on this device only).",
+    videoLabel: "Video",
+    fight: (t) => `Fight ${t}`,
+    notSet: "Fight start not set",
+    setStart: "Fight starts now",
+    setStartTitle: "Remember the current video position as the moment the fight started",
+    nudge: (sec) => (sec > 0 ? `+${sec}s` : `${sec}s`),
+    nudgeAria: (sec) => `Move the fight start ${Math.abs(sec)} second${Math.abs(sec) === 1 ? "" : "s"} ${sec > 0 ? "later" : "earlier"}`,
+    waiting: "Reading the video position…",
+    noPlayer:
+      "The video position has not been read yet. Play the video (if nothing changes, the video may not allow embedding)",
+    now: "Now",
+    next: "Next",
+    inSeconds: (n) => `in ${n}s`,
+    listAria: "Mitigations with a time (click to move the video there)",
+    seekTitle: (t) => `Move the video to ${t}`,
+    activeCard: "Card at the current video time",
   },
   sheetCards: {
     rows: (n) => `${n} row${n === 1 ? "" : "s"}`,
