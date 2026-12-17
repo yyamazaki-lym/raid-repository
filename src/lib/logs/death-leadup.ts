@@ -45,7 +45,10 @@ export type LeadUpDeath = {
   /** 死亡時点の HP (取れなければ null)。 */
   hp: number | null;
   maxHp: number | null;
-  /** 死亡時点のシールド量 (absorb)。0 は「シールド無し」。 */
+  /**
+   * 致命の一撃の前のシールド。**最大 HP に対する %** (FFLogs の `absorb`。
+   * 2026-12-17 に本番で % と確かめた)。0 は「シールド無し」。
+   */
   shield: number | null;
   /** 死亡時点でかかっていた効果 (名前のまま)。 */
   auras: LeadUpAura[];
@@ -229,10 +232,12 @@ export function formatLeadUpHp(hp: number | null, maxHp: number | null): string 
 //   - HP = その一撃と対になる `calculateddamage` (同じ `packetID`) の
 //     `targetResources.hitPoints` (= 被弾の前)。無ければ `damage` の
 //     被弾後の HP + 受けた量
-//   - シールド = 被弾の前の `targetResources.absorb`。無ければその一撃で
-//     シールドが吸った量 (`absorbed`)
-//   - 効果 = 付け外しを死亡の時刻の**手前まで**再生した集合 (死亡と同じ時刻に
-//     出る一斉の解除で消さない)。名前は `masterData.abilities` の `gameID`
+//   - シールド = 被弾の前の `targetResources.absorb` (**最大 HP に対する %**)。
+//     無ければその一撃でシールドが吸った量 (`absorbed`) を % に直す
+//   - 効果 = 付け外しを**致命の一撃の時刻の手前まで**再生した集合 + その一撃の
+//     `buffs` の ID。死亡の記録の時刻まで再生すると、HP が 0 になった瞬間の
+//     一斉の解除で全部消える (2026-12-17 の本番)。名前は `masterData.abilities`
+//     の `gameID`
 
 /**
  * ダメージダウンとして扱う効果の ID (2026-12-16)。
@@ -546,20 +551,26 @@ export async function runLeadUpLimited<T>(
 }
 
 /**
- * 効果の付け外しを、死亡の時刻の**手前まで**再生した集合。死亡と同じ時刻に
- * 出る一斉の解除で消さないため、時刻が死亡と同じか後のものは見ない。
+ * 効果の付け外しを、`untilTs` の**手前まで**再生した集合。`untilTs` と同じか
+ * 後のものは見ない。
+ *
+ * `untilTs` は致命の一撃の時刻 (2026-12-17)。死亡の記録の時刻まで再生すると、
+ * 本番では効果が全部外れていた: FFLogs では、HP が 0 になった瞬間に効果が
+ * 一斉に外れ、「死亡」の記録はその約 2 秒後に出る (12-15 の BRD: Troubadour の
+ * 解除 12:22.081、致命の一撃 12:22.0 ごろ、死亡の記録 12:24)。蘇生待ちの
+ * Raise も、致命の一撃の後・死亡の記録の前に掛かる。
  */
 function replayAuras(
   events: readonly Rec[],
   targetId: number,
-  deathTs: number,
+  untilTs: number,
   names: Map<number, string>,
 ): LeadUpAura[] {
   const rows = events
     .map((e) => ({ e, ts: num(e["timestamp"]) }))
     .filter(
       (x): x is { e: Rec; ts: number } =>
-        x.ts !== null && x.ts < deathTs && int(x.e["targetID"]) === targetId,
+        x.ts !== null && x.ts < untilTs && int(x.e["targetID"]) === targetId,
     )
     .sort((a, b) => a.ts - b.ts);
   const active = new Map<number, number | null>();
@@ -645,12 +656,34 @@ export function readLeadUpWindow(
       hp = maxHp !== null ? Math.min(maxHp, left + took) : left + took;
     }
   }
+  // シールドは最大 HP に対する % (FFLogs の `absorb`。ゲームが % で送る)。
+  // 2026-12-17 に本番で確かめた: BRD の致命の一撃を Tempera Grassa が 16,219
+  // 吸収し、最大 HP 162,194 のちょうど 10% だった (`absorb` は 9)。対の
+  // `calculateddamage` が無いときは、その一撃で吸った量を % に直す。
   let shield = num(before?.["absorb"]);
   if (shield === null && kill) {
     const absorbed = num(kill["absorbed"]);
-    shield = absorbed !== null && absorbed > 0 ? absorbed : num(after?.["absorb"]);
+    shield =
+      absorbed !== null && absorbed > 0 && maxHp !== null && maxHp > 0
+        ? Math.round((absorbed / maxHp) * 100)
+        : num(after?.["absorb"]);
   }
-  const auras = replayAuras(events.auras, x, deathTs, master.abilities);
+  // 効果は致命の一撃の時刻の手前まで (対の calculateddamage があればその時刻 =
+  // 軽減が乗る時点)。一撃が取れなければ死亡の記録の時刻まで。
+  const hitTs =
+    num(calc?.["timestamp"]) ?? num(kill?.["timestamp"]) ?? deathTs;
+  const replayed = replayAuras(events.auras, x, hitTs, master.abilities);
+  // その一撃が持つ `buffs` (そのとき掛かっていた効果の ID をピリオドで
+  // つないだ文字列。FFLogs の画面の被弾の行のアイコンの元) も合わせる。
+  // pull の前から掛かっている効果 (食事など) は付け外しの再生では拾えない。
+  const fromHit = parseHitBuffs(calc?.["buffs"] ?? kill?.["buffs"]);
+  const seen = new Set(replayed.map((a) => a.id));
+  const auras = [
+    ...replayed,
+    ...fromHit
+      .filter((id) => !seen.has(id))
+      .map((id) => ({ id, name: master.abilities.get(id) ?? null, stacks: null })),
+  ];
   const abilityId = w.ref.killingAbilityId ?? int(kill?.["abilityGameID"]);
   return {
     t: Math.max(0, Math.round(deathTs - fightStartMs)),
@@ -662,6 +695,21 @@ export function readLeadUpWindow(
     auras,
     damageDown: auras.some(isDamageDownAura),
   };
+}
+
+/**
+ * 被弾のイベントの `buffs` (`"1001191.1001362."` の形) を効果の ID の列にする。
+ * 形が違えば空。同じ ID は 1 つにする。
+ */
+export function parseHitBuffs(v: unknown): number[] {
+  if (typeof v !== "string") return [];
+  const out: number[] = [];
+  for (const part of v.split(".")) {
+    if (!/^[0-9]+$/.test(part)) continue;
+    const id = Number(part);
+    if (Number.isSafeInteger(id) && id > 0 && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 /** 死亡イベントそのものに資源が入っていたか (以前の想定の形。互換のため)。 */
