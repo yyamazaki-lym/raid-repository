@@ -24,6 +24,8 @@ import { MitigationDraftPanel } from "./mitigation-draft-panel";
 import {
   formatLeadUpHp,
   leadUpHasDetail,
+  splitLeadUpAuras,
+  type LeadUpAura,
   type LeadUpDeath,
 } from "@/lib/logs/death-leadup";
 import { formatMs, jobAbbr } from "@/lib/fflogs-fight-detail";
@@ -299,6 +301,9 @@ function LeadUpBlock({
     | { kind: "ready"; deaths: LeadUpDeath[] };
   onLoad: () => void;
 }) {
+  // 2026-12-17: 既定は軽減・防御と弱体だけ。攻撃用のバフ・食事などは数だけ出し、
+  // 切り替えで全部を見られる (防御の一覧から漏れた効果も見えるように)。
+  const [showAll, setShowAll] = useState(false);
   if (leadUp.kind === "idle") {
     return (
       <button
@@ -377,23 +382,74 @@ function LeadUpBlock({
                   {m.logs.leadUpDamageDown}
                 </span>
               )}
-              {d.auras.length > 0 && (
-                <span className="min-w-0 break-words text-muted-foreground/85">
-                  {m.logs.leadUpAuras(
-                    d.auras
-                      .map((a) => a.name ?? `#${a.id ?? "?"}`)
-                      .join(" / "),
-                  )}
-                </span>
+              {showAll ? (
+                d.auras.length > 0 && (
+                  <span className="min-w-0 break-words text-muted-foreground/85">
+                    {m.logs.leadUpAuras(auraNames(d.auras))}
+                  </span>
+                )
+              ) : (
+                <LeadUpAuraGroups m={m} auras={d.auras} />
               )}
             </span>
           </li>
         );
       })}
-      <li className="text-[11px] leading-snug text-muted-foreground/70">
-        {m.logs.leadUpNote}
+      <li className="flex flex-wrap items-baseline gap-x-2 text-[11px] leading-snug text-muted-foreground/70">
+        <span>{showAll ? m.logs.leadUpNoteAll : m.logs.leadUpNote}</span>
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          aria-pressed={showAll}
+          className="rounded-sm text-sky-200/80 underline decoration-dotted underline-offset-2 hover:text-sky-100"
+        >
+          {showAll ? m.logs.leadUpShowDefense : m.logs.leadUpShowAll}
+        </button>
       </li>
     </ol>
+  );
+}
+
+function auraNames(auras: readonly LeadUpAura[]): string {
+  return auras.map((a) => a.name ?? `#${a.id ?? "?"}`).join(" / ");
+}
+
+/**
+ * 効果を「軽減・防御」「弱体」に分けて出し、ほか (攻撃用のバフ・食事など) は
+ * 数だけにする (2026-12-17)。ほかの名前はマウスを載せると出る。
+ */
+function LeadUpAuraGroups({
+  m,
+  auras,
+}: {
+  m: Messages;
+  auras: readonly LeadUpAura[];
+}) {
+  const { defense, debuffs, others } = splitLeadUpAuras(auras);
+  return (
+    <>
+      {defense.length > 0 && (
+        <span className="min-w-0 break-words text-emerald-200/85">
+          {m.logs.leadUpDefense(auraNames(defense))}
+        </span>
+      )}
+      {debuffs.length > 0 && (
+        <span className="min-w-0 break-words text-rose-200/80">
+          {m.logs.leadUpDebuffs(auraNames(debuffs))}
+        </span>
+      )}
+      {defense.length === 0 && debuffs.length === 0 && (
+        <span className="text-muted-foreground/70">{m.logs.leadUpNoDefense}</span>
+      )}
+      {others.length > 0 && (
+        <span
+          className="whitespace-nowrap text-muted-foreground/60"
+          title={auraNames(others)}
+        >
+          {m.logs.leadUpOthers(others.length)}
+        </span>
+      )}
+    </>
   );
 }
 

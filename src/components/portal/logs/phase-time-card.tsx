@@ -4,6 +4,11 @@
  *
  * 2026-09-07 に `logs-view.tsx` から切り出した (#20)。分割の経緯と依存の
  * 向きは `./README.md` を参照。
+ *
+ * 2026-12-17 (利用者の要望「2 行に折り返して美しくない」): 滞在時間の凡例と
+ * 初到達の並びを、フェーズごとの 1 つの表 (滞在・割合・初到達まで) にまとめた。
+ * 見出しの横の母数の文も、合計だけを残して下の 1 行へ移し、手動の記録の
+ * pull 数 (フェーズが無いので数えない) を出すようにした。
  */
 "use client";
 
@@ -14,9 +19,13 @@ import { useMessages } from "@/lib/i18n/client";
 import { PencilLine } from "lucide-react";
 import type { ManualMark } from "@/lib/practice-log-manual-merge";
 
+/** 表の見出しのセル・本文のセルの共通の形 (直近 2 週の表とそろえる)。 */
+const TH = "py-px pr-2 text-right font-normal";
+const TD = "py-px pr-2 text-right";
+
 /**
  * フェーズ滞在時間カード (2026-09-06 W-2、絶のみ)。取得済み pull の各
- * フェーズ滞在時間を合計し、積み上げバー + 凡例で出す。「P3 に時間の
+ * フェーズ滞在時間を合計し、積み上げバー + 表で出す。「P3 に時間の
  * 何割を使っているか」がそのまま練習の重心になる。
  */
 export function PhaseTimeCard({
@@ -25,45 +34,53 @@ export function PhaseTimeCard({
   truncated,
   allPulls,
   totalPulls,
+  manualPulls = 0,
   funnel = null,
+  funnelManualPulls = 0,
 }: {
   totals: Array<{ id: number; ms: number; share: number }>;
-  /** 各フェーズへの初到達 (2026-09-07)。空なら節ごと出さない。 */
+  /** 各フェーズへの初到達 (2026-09-07)。空なら列を「—」にする。 */
   firstReach: Array<PhaseFirstReach & { manual?: ManualMark }>;
   truncated: boolean;
   /** 全件集計のときの母数 (pull 数)。null なら表示中の明細からの集計。 */
   allPulls: number | null;
-  /** カテゴリの全 pull 数。母数がこれより少ないときに「情報あり N / 全 M」と出す。 */
+  /** カテゴリの全 pull 数 (手動の記録の pull を含む)。 */
   totalPulls: number;
+  /** 手動の記録の pull 数 (2026-12-17)。フェーズが無いので集計に入らない。 */
+  manualPulls?: number;
   /** 直近 2 週の突破の表 (2026-12-16)。null かフェーズが 1 つなら節ごと出さない。 */
   funnel?: PhaseFunnel | null;
+  /** 直近 2 週の範囲にある手動の記録の pull 数 (2026-12-17)。 */
+  funnelManualPulls?: number;
 }) {
   const m = useMessages();
   const totalMs = totals.reduce((acc, t) => acc + t.ms, 0);
   // 2026-09-07: フェーズ遷移は 2026-09-06 以降に取得した pull にしか無く、
-  // 古い pull は同期の取り直し (1 回 40 レポート) で順に埋まる。母数が全 pull
-  // より少ない間は、それが分かる表記にする (実機: 「P7 が 12 分は短すぎる」)。
-  const partial = allPulls !== null && allPulls < totalPulls;
+  // 古い pull は同期の取り直し (1 回 40 レポート) で順に埋まる。手動の記録の
+  // pull にもフェーズは無い。どちらも数えていないことが分かる表記にする。
+  const missing =
+    allPulls !== null ? Math.max(0, totalPulls - manualPulls - allPulls) : 0;
+  const reachById = new Map(firstReach.map((r) => [r.id, r]));
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
+    <div className="flex h-full flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
           {m.logs.phaseTimeTitle}
         </span>
-        <span
-          className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70"
-          title={partial ? m.logs.phaseTimePartialTitle : undefined}
-        >
+        <span className="font-mono text-[11px] tracking-[0.12em] whitespace-nowrap text-muted-foreground/70 tabular-nums">
           {m.logs.phaseTimeTotal(formatMs(totalMs))}
-          {allPulls !== null
-            ? partial
-              ? m.logs.phaseTimePartial(allPulls, totalPulls)
-              : m.logs.phaseTimeAll(allPulls)
-            : truncated
-              ? m.logs.shownOnly
-              : ""}
         </span>
       </div>
+      <p
+        className="font-mono text-[11px] leading-snug text-muted-foreground/70"
+        title={missing > 0 ? m.logs.phaseTimePartialTitle : undefined}
+      >
+        {allPulls !== null
+          ? m.logs.phaseTimeCoverage(allPulls, manualPulls, missing)
+          : truncated
+            ? m.logs.shownOnly.trim()
+            : null}
+      </p>
       <div
         className="flex h-2 w-full overflow-hidden rounded-sm bg-secondary/50"
         role="img"
@@ -80,65 +97,78 @@ export function PhaseTimeCard({
           />
         ))}
       </div>
-      <ul className="flex flex-wrap gap-x-2 gap-y-0.5" aria-label={m.logs.phaseTimeAria}>
-        {totals.map((t) => (
-          <li
-            key={t.id}
-            className="inline-flex items-baseline gap-1 whitespace-nowrap font-mono text-[12px] tabular-nums"
-          >
-            <span className={phaseTextToneClass(t.id)}>
-              P{t.id}
-            </span>
-            <span className="text-foreground/80">{Math.round(t.share * 100)}%</span>
-            <span className="text-muted-foreground">{formatMs(t.ms)}</span>
-          </li>
-        ))}
-      </ul>
-      {/* 2026-09-07 実機要望: 各フェーズに初めて到達するまでの累計戦闘時間。
-          滞在時間 (どこで時間を使ったか) の下に、進捗の節目を並べる。 */}
-      {firstReach.length > 0 && (
-        <div className="mt-1 flex flex-col gap-0.5 border-t border-border/30 pt-1">
-          <span
-            className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70 uppercase"
-            title={m.logs.phaseFirstReachHint}
-          >
-            {m.logs.phaseFirstReachTitle}
-          </span>
-          <ul
-            className="flex flex-wrap gap-x-2 gap-y-0.5"
-            aria-label={m.logs.phaseFirstReachAria}
-          >
-            {firstReach.map((r) => (
-              <li
-                key={r.id}
-                className="inline-flex items-baseline gap-1 whitespace-nowrap font-mono text-[12px] tabular-nums"
-                title={
-                  // 2026-11-08: 手動の記録の日に初到達 / 手動の pull を含む。
-                  r.manual === "first"
-                    ? m.logsManual.milestoneFirstTitle(r.date ?? "")
-                    : r.manual === "partial"
-                      ? `${r.date ?? ""} / ${m.logsManual.milestonePartialTitle}`
-                      : (r.date ?? undefined)
-                }
-              >
-                <span className={phaseTextToneClass(r.id)}>
-                  P{r.id}
-                </span>
-                <span className="text-foreground/80">
-                  {r.manual === "first" ? "—" : formatMs(r.ms)}
-                </span>
-                {r.manual && (
-                  <PencilLine className="h-2.5 w-2.5 shrink-0 self-center text-amber-200/80" aria-label={m.logsManual.badge} />
-                )}
-                <span className="text-muted-foreground/80">
-                  ({m.logs.pulls(r.pulls)})
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      <table
+        className="w-full border-collapse font-mono text-[12px] tabular-nums"
+        aria-label={m.logs.phaseTimeAria}
+      >
+        <thead>
+          <tr className="text-[11px] text-muted-foreground/70">
+            <th scope="col" className="py-px pr-2 text-left font-normal">
+              {m.logs.phaseFunnelPhase}
+            </th>
+            <th scope="col" className={TH}>
+              {m.logs.phaseTimeStay}
+            </th>
+            <th scope="col" className={TH}>
+              {m.logs.phaseTimeShare}
+            </th>
+            <th scope="col" className={TH + " pr-0"} title={m.logs.phaseFirstReachHint}>
+              {m.logs.phaseFirstReachTitle}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {totals.map((t) => {
+            const r = reachById.get(t.id) ?? null;
+            return (
+              <tr key={t.id}>
+                <th scope="row" className="py-px pr-2 text-left font-normal">
+                  <span className={phaseTextToneClass(t.id)}>P{t.id}</span>
+                </th>
+                <td className={TD + " text-foreground/80"}>{formatMs(t.ms)}</td>
+                <td className={TD + " text-muted-foreground"}>
+                  {Math.round(t.share * 100)}%
+                </td>
+                <td
+                  className={TD + " pr-0 whitespace-nowrap"}
+                  title={
+                    r === null
+                      ? undefined
+                      : // 2026-11-08: 手動の記録の日に初到達 / 手動の pull を含む。
+                        r.manual === "first"
+                        ? m.logsManual.milestoneFirstTitle(r.date ?? "")
+                        : r.manual === "partial"
+                          ? `${r.date ?? ""} / ${m.logsManual.milestonePartialTitle}`
+                          : (r.date ?? undefined)
+                  }
+                >
+                  {r === null ? (
+                    <span className="text-muted-foreground/60">—</span>
+                  ) : (
+                    <span className="inline-flex items-baseline justify-end gap-1">
+                      <span className="text-foreground/80">
+                        {r.manual === "first" ? "—" : formatMs(r.ms)}
+                      </span>
+                      {r.manual && (
+                        <PencilLine
+                          className="h-2.5 w-2.5 shrink-0 self-center text-amber-200/80"
+                          aria-label={m.logsManual.badge}
+                        />
+                      )}
+                      <span className="text-muted-foreground/80">
+                        ({m.logs.pulls(r.pulls)})
+                      </span>
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {funnel && funnel.rows.length > 1 && (
+        <PhaseFunnelTable funnel={funnel} manualPulls={funnelManualPulls} />
       )}
-      {funnel && funnel.rows.length > 1 && <PhaseFunnelTable funnel={funnel} />}
     </div>
   );
 }
@@ -146,39 +176,63 @@ export function PhaseTimeCard({
 /**
  * 直近 2 週の突破の表 (2026-12-16、調査 第 5 回)。滞在時間・初到達は全期間の
  * 集計なので、「今どこで止まっているか」をここで出す。数は pull 単位だけ
- * (個人は出さない)。いちばん多く終わったフェーズの「そこで終了」を目立たせる。
+ * (個人は出さない)。いちばん多く終わったフェーズの「ここで全滅」を目立たせる。
  *
- * 列は 4 つ (フェーズ / 到達 / そこで終了 / 次へ)。幅の狭い画面でも数字が
- * 短いので 1 行に収まる (375px の幅で測った)。
+ * 列は 4 つ (フェーズ / 到達 / ここで全滅 / 突破率)。2026-12-17 に、列の名前を
+ * 「そこで終了 / 次へ」から直し (利用者の要望「直感的でない」)、範囲と pull 数を
+ * マウスを載せなくても見える形にした。
  */
-function PhaseFunnelTable({ funnel }: { funnel: PhaseFunnel }) {
+function PhaseFunnelTable({
+  funnel,
+  manualPulls,
+}: {
+  funnel: PhaseFunnel;
+  manualPulls: number;
+}) {
   const m = useMessages();
   const last = funnel.rows[funnel.rows.length - 1]?.id ?? null;
   const maxEnded = Math.max(...funnel.rows.map((r) => r.endedHere));
   return (
-    <div className="mt-1 flex flex-col gap-0.5 border-t border-border/30 pt-1">
-      <span
-        className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70 uppercase"
-        title={m.logs.phaseFunnelHint(funnel.from, funnel.to, funnel.pulls)}
-      >
-        {m.logs.phaseFunnelTitle}
-      </span>
+    // `mt-auto`: 隣のワイプ原因のカードの方が高いとき、空きを表の間に置き、
+    // 下端の表の位置を左右でそろえる (2026-12-17)。
+    <div className="mt-auto flex flex-col gap-0.5 border-t border-border/30 pt-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <span
+          className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70 uppercase"
+          title={m.logs.phaseFunnelHint}
+        >
+          {m.logs.phaseFunnelTitle}
+        </span>
+        <span className="font-mono text-[11px] whitespace-nowrap text-muted-foreground/70 tabular-nums">
+          {m.logs.phaseFunnelRange(
+            funnel.from.slice(5),
+            funnel.to.slice(5),
+            funnel.pulls,
+          )}
+        </span>
+      </div>
+      {manualPulls > 0 && (
+        <p className="font-mono text-[11px] leading-snug text-muted-foreground/70">
+          {m.logs.manualPullsExcluded(manualPulls)}
+        </p>
+      )}
       <table
-        className="w-full max-w-sm border-collapse font-mono text-[12px] tabular-nums"
+        className="w-full border-collapse font-mono text-[12px] tabular-nums"
         aria-label={m.logs.phaseFunnelAria}
+        title={m.logs.phaseFunnelHint}
       >
         <thead>
           <tr className="text-[11px] text-muted-foreground/70">
             <th scope="col" className="py-px pr-2 text-left font-normal">
               {m.logs.phaseFunnelPhase}
             </th>
-            <th scope="col" className="py-px pr-2 text-right font-normal">
+            <th scope="col" className={TH}>
               {m.logs.phaseFunnelReached}
             </th>
-            <th scope="col" className="py-px pr-2 text-right font-normal">
+            <th scope="col" className={TH}>
               {m.logs.phaseFunnelEnded}
             </th>
-            <th scope="col" className="py-px text-right font-normal">
+            <th scope="col" className={TH + " pr-0"}>
               {m.logs.phaseFunnelNext}
             </th>
           </tr>
@@ -192,18 +246,11 @@ function PhaseFunnelTable({ funnel }: { funnel: PhaseFunnel }) {
                 <th scope="row" className="py-px pr-2 text-left font-normal">
                   <span className={phaseTextToneClass(r.id)}>P{r.id}</span>
                 </th>
-                <td className="py-px pr-2 text-right text-foreground/80">
-                  {r.reached}
-                </td>
-                <td
-                  className={
-                    "py-px pr-2 text-right " +
-                    (stuck ? "text-amber-200" : "text-muted-foreground")
-                  }
-                >
+                <td className={TD + " text-foreground/80"}>{r.reached}</td>
+                <td className={TD + " " + (stuck ? "text-amber-200" : "text-muted-foreground")}>
                   {r.endedHere}
                 </td>
-                <td className="py-px text-right text-foreground/80">
+                <td className={TD + " pr-0 text-foreground/80"}>
                   {isLast
                     ? r.advanced > 0
                       ? m.logs.phaseFunnelKills(r.advanced)

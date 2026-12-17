@@ -34,6 +34,11 @@ export type LeadUpAura = {
   id: number | null;
   /** 重ねがけの数 (無ければ null)。 */
   stacks: number | null;
+  /**
+   * 付け外しの再生で分かった種類 (2026-12-17)。`applydebuff` 系なら弱体、
+   * `applybuff` 系なら付与。被弾の `buffs` の列からだけ来たものは分からない (null)。
+   */
+  kind?: "buff" | "debuff" | null;
 };
 
 export type LeadUpDeath = {
@@ -574,10 +579,15 @@ function replayAuras(
     )
     .sort((a, b) => a.ts - b.ts);
   const active = new Map<number, number | null>();
+  const kinds = new Map<number, "buff" | "debuff">();
   for (const { e } of rows) {
     const id = int(e["abilityGameID"]);
     if (id === null) continue;
-    switch (e["type"]) {
+    const type = e["type"];
+    if (typeof type === "string" && /^(apply|refresh)(de)?buff/.test(type)) {
+      kinds.set(id, type.includes("debuff") ? "debuff" : "buff");
+    }
+    switch (type) {
       case "applybuff":
       case "applydebuff":
       case "refreshbuff":
@@ -602,7 +612,91 @@ function replayAuras(
     id,
     name: names.get(id) ?? null,
     stacks,
+    kind: kinds.get(id) ?? null,
   }));
+}
+
+/**
+ * 軽減・防御の効果の名前 (2026-12-17。利用者の要望「死亡の直前は防御に関係する
+ * 効果だけ出したい (攻撃用のバフを除く)」)。
+ *
+ * FFLogs が返す英名 (7.x) で持つ。自分・味方に付く軽減・シールド・無敵・最大 HP の
+ * 上昇と、敵に付けて被ダメージを下げるもの (リプライザル・アドル・牽制・
+ * ディスマントル)。回復 (リジェネ・回復量アップ)・食事・攻撃用のバフは入れない。
+ *
+ * ⚠ パッチで名前・効果が変わる (8.0 の初週に見直す)。漏れても、画面の
+ * 「ほかの効果も出す」で全部を見られるので、致命的な取りこぼしにはならない。
+ */
+export const DEFENSIVE_AURA_NAMES: ReadonlySet<string> = new Set(
+  [
+    // ロール
+    "Rampart", "Reprisal", "Addle", "Feint", "Dismantle", "Dismantled",
+    // ナイト
+    "Sentinel", "Guardian", "Guardian's Will", "Hallowed Ground", "Bulwark",
+    "Sheltron", "Holy Sheltron", "Knight's Resolve", "Knight's Benediction",
+    "Intervention", "Cover", "Covered", "Divine Veil", "Passage of Arms",
+    // 戦士
+    "Vengeance", "Damnation", "Primeval Impulse", "Holmgang", "Thrill of Battle",
+    "Raw Intuition", "Bloodwhetting", "Stem the Flow", "Stem the Tide",
+    "Nascent Flash", "Nascent Glint", "Shake It Off",
+    // 暗黒騎士
+    "Shadow Wall", "Shadowed Vigil", "Vigilant", "Living Dead", "Walking Dead",
+    "Dark Mind", "Blackest Night", "The Blackest Night", "Oblation",
+    "Dark Missionary",
+    // ガンブレイカー
+    "Nebula", "Great Nebula", "Camouflage", "Superbolide", "Heart of Stone",
+    "Heart of Corundum", "Clarity of Corundum", "Catharsis of Corundum",
+    "Brutal Shell", "Heart of Light",
+    // 白魔道士
+    "Temperance", "Divine Benison", "Aquaveil", "Divine Caress",
+    // 学者
+    "Galvanize", "Catalyze", "Sacred Soil", "Fey Illumination",
+    "Seraphic Illumination", "Desperate Measures", "Protraction", "Seraphic Veil",
+    // 占星術師
+    "Collective Unconscious", "Neutral Sect", "Exaltation", "Intersection",
+    "Sun Sign", "The Bole", "The Spire",
+    // 賢者
+    "Kerachole", "Holos", "Holosakos", "Panhaima", "Panhaimatinon", "Haima",
+    "Haimatinon", "Taurochole", "Eukrasian Diagnosis", "Differential Diagnosis",
+    "Eukrasian Prognosis",
+    // DPS
+    "Shield Samba", "Improvised Finish", "Troubadour", "Tactician",
+    "Magick Barrier", "Radiant Aegis", "Manaward", "Tempera Coat",
+    "Tempera Grassa", "Arcane Crest", "Crest of Time Borrowed", "Third Eye",
+    "Tengentsu", "Riddle of Earth", "Earth's Resolve", "Shade Shift",
+    // 蘇生直後の無敵
+    "Transcendent",
+  ].map((n) => n.toLowerCase()),
+);
+
+/** 軽減・防御の効果か (名前で見る。前後の空白と大文字小文字は問わない)。 */
+export function isDefensiveAura(a: Pick<LeadUpAura, "name">): boolean {
+  return a.name !== null && DEFENSIVE_AURA_NAMES.has(a.name.trim().toLowerCase());
+}
+
+/**
+ * 効果を「軽減・防御」「弱体」「ほか」に分ける (2026-12-17)。
+ *
+ * - 軽減・防御: `isDefensiveAura`
+ * - 弱体: 付け外しの再生で弱体と分かったもの (被ダメージ上昇・衰弱・ギミックの
+ *   印など)。ダメージダウンは画面が別の印で出すので入れない
+ * - ほか: 攻撃用のバフ・食事・回復・構え・名前の無いものなど (既定では数だけ出す)
+ */
+export function splitLeadUpAuras(auras: readonly LeadUpAura[]): {
+  defense: LeadUpAura[];
+  debuffs: LeadUpAura[];
+  others: LeadUpAura[];
+} {
+  const defense: LeadUpAura[] = [];
+  const debuffs: LeadUpAura[] = [];
+  const others: LeadUpAura[] = [];
+  for (const a of auras) {
+    if (isDefensiveAura(a)) defense.push(a);
+    else if (isDamageDownAura(a)) continue;
+    else if (a.kind === "debuff") debuffs.push(a);
+    else others.push(a);
+  }
+  return { defense, debuffs, others };
 }
 
 /** 集めたイベント (被ダメージは区間をまとめたもの、効果は付与 + 弱体)。 */
@@ -688,7 +782,7 @@ export function readLeadUpWindow(
   for (const id of fromHit) {
     if (seen.has(id)) continue;
     seen.add(id);
-    auras.push({ id, name: master.abilities.get(id) ?? null, stacks: null });
+    auras.push({ id, name: master.abilities.get(id) ?? null, stacks: null, kind: null });
   }
   const abilityId = w.ref.killingAbilityId ?? int(kill?.["abilityGameID"]);
   return {
