@@ -388,6 +388,40 @@ try {
       ],
     );
     check("計算 (calculateddamage) の buffs にだけある効果も出す", d.auras.some((a) => a.id === 1_000_082), true);
+    check(
+      "付け外しの再生で付与と弱体を見分ける (buffs の列からだけのものは null)",
+      [1_001_191, 1_000_062, 1_000_999, 1_000_049].map((id) => d.auras.find((a) => a.id === id)?.kind),
+      ["buff", "debuff", "debuff", null],
+    );
+
+    console.log("\n[2026-12-17: 軽減・防御と弱体だけを出す]");
+    check(
+      "防御の効果の名前 (大文字小文字・前後の空白は問わない)",
+      [
+        m.isDefensiveAura({ name: "Rampart" }),
+        m.isDefensiveAura({ name: " kerachole " }),
+        m.isDefensiveAura({ name: "Reprisal" }),
+        m.isDefensiveAura({ name: "Fight or Flight" }),
+        m.isDefensiveAura({ name: "Well Fed" }),
+        m.isDefensiveAura({ name: null }),
+      ],
+      [true, true, true, false, false, false],
+    );
+    {
+      const split = m.splitLeadUpAuras([
+        { id: 1, name: "Rampart", stacks: null, kind: "buff" },
+        { id: 2, name: "Reprisal", stacks: null, kind: null },
+        { id: 1_000_062, name: "Damage Down", stacks: null, kind: "debuff" },
+        { id: 4, name: "Vulnerability Up", stacks: 2, kind: "debuff" },
+        { id: 5, name: "Fight or Flight", stacks: null, kind: "buff" },
+        { id: 6, name: "Well Fed", stacks: null, kind: null },
+        { id: 7, name: null, stacks: null, kind: null },
+      ]);
+      check("軽減・防御", split.defense.map((a) => a.id), [1, 2]);
+      check("弱体 (ダメージダウンは別の印で出すので入れない)", split.debuffs.map((a) => a.id), [4]);
+      check("ほか (攻撃用のバフ・食事・名前の無いもの)", split.others.map((a) => a.id), [5, 6, 7]);
+      check("どれにも入らない効果は無い (ダメージダウン以外は 3 つのどれか)", split.defense.length + split.debuffs.length + split.others.length, 6);
+    }
     check("当たり (damage) の buffs にだけある効果も出す (FFLogs の被弾の行のアイコン)", d.auras.some((a) => a.id === 1_001_934), true);
     check("計算と当たりの両方にある効果は 1 つ", d.auras.filter((a) => a.id === 1_000_049).length, 1);
     check("一撃の計算と当たりの間に外れた効果も出す (計算の時刻まで再生)", d.auras.some((a) => a.id === 1_001_999), true);

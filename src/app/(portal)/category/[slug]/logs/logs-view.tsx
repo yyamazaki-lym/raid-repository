@@ -487,8 +487,9 @@ export function LogsView({
   );
   // 2026-09-06 W-1: ワイプ原因 (初死亡の技) の集計。個人名は持たない。
   // 明細が打ち切られている場合は表示中の分だけの集計 (sub に明記)。
+  // 2026-12-17: 5 → 8 件 (隣のフェーズ滞在時間のカードと高さがそろい、下が空かない)。
   const wipeCauses = useMemo(
-    () => wipeCauseCounts(wipeCountedFights.map((f) => f.wipe), 5, locale),
+    () => wipeCauseCounts(wipeCountedFights.map((f) => f.wipe), 8, locale),
     [wipeCountedFights, locale],
   );
   const wipeCount = useMemo(
@@ -760,6 +761,16 @@ export function LogsView({
       manualDays,
     );
   }, [phaseTotalsAll, showPhase, truncated, manualDays, countedFights]);
+
+  // 2026-12-17: 直近 2 週の範囲にある手動の記録の pull 数 (表の集計には入らない
+  // ので、数だけ添える)。日付は `YYYY-MM-DD` どうしの文字列で比べる。
+  const funnelManualPulls = useMemo(() => {
+    const f = phaseTotalsAll?.funnel ?? null;
+    if (!f) return 0;
+    return manualDays
+      .filter((d) => d.date >= f.from && d.date <= f.to)
+      .reduce((acc, d) => acc + manualDayPulls(d), 0);
+  }, [phaseTotalsAll, manualDays]);
 
   // 絞り込み適用後の日リスト。pull が 1 つも残らない日は出さない
   // (その層に挑んでいない日を空行で並べても意味が無い)。
@@ -1725,6 +1736,7 @@ export function LogsView({
               wipeCount={wipeCount}
               phaseCounts={wipePhaseCounts}
               truncated={truncated}
+              manualPulls={manualTotals.pulls}
             />
           )}
           {phaseTotals.length > 1 && (
@@ -1734,7 +1746,9 @@ export function LogsView({
               truncated={truncated}
               allPulls={phaseTotalsAll?.pulls ?? null}
               totalPulls={shownTotalPulls}
+              manualPulls={manualTotals.pulls}
               funnel={phaseTotalsAll?.funnel ?? null}
+              funnelManualPulls={funnelManualPulls}
             />
           )}
           {/* L-1 (2026-09-08): 零式の各層の初討伐。絶で `PhaseTimeCard` が

@@ -168,7 +168,16 @@ export const ja = {
     leadUpShield: (n: number): string => `シールド ${n}%`,
     leadUpDamageDown: "ダメージダウン",
     leadUpAuras: (names: string): string => `効果: ${names}`,
+    // 2026-12-17: 既定は軽減・防御と弱体だけ。ほか (攻撃用のバフ・食事など) は数だけ。
+    leadUpDefense: (names: string): string => `軽減: ${names}`,
+    leadUpDebuffs: (names: string): string => `弱体: ${names}`,
+    leadUpNoDefense: "軽減なし",
+    leadUpOthers: (n: number): string => `ほか ${n}`,
+    leadUpShowAll: "攻撃用などの効果も出す",
+    leadUpShowDefense: "軽減と弱体だけにする",
     leadUpNote:
+      "致命の一撃を受けたときの、軽減・防御の効果と弱体だけを出しています (攻撃用のバフ・食事などは「ほか」の数だけ。名前はマウスを載せると出ます)。軽減率の計算はしていません。シールドは最大 HP に対する割合です。",
+    leadUpNoteAll:
       "軽減率の計算はしていません (パッチごとに変わるため)。致命の一撃を受けたときにかかっていた効果をそのまま並べています。シールドは最大 HP に対する割合です。",
     // W-7 (2026-09-08): ミス注釈 (pull ごとの「なぜ崩れたか」)。
     pullNoteEmpty: "注釈なし",
@@ -262,24 +271,37 @@ export const ja = {
     wipeCausesAria: "ワイプ原因の内訳",
     wipePhaseAria: "初死亡が起きたフェーズ",
     wipePhaseTitle: "最初の死亡が起きたフェーズごとの wipe 数",
+    // 2026-12-17: 初死亡のフェーズを、右のカードと同じ形の表にした。
+    wipePhaseSection: "初死亡のフェーズ",
+    wipePhaseCount: "wipe",
+    // 2026-12-17: 手動の記録の pull はフェーズ・死亡が無いので数えない (母数に出す)。
+    manualPullsExcluded: (n: number): string => `手動の記録 ${n} pull は含まない`,
     // フェーズ滞在時間カード
     phaseTimeTitle: "フェーズ滞在時間",
     phaseTimeTotal: (t: string) => `合計 ${t}`,
-    phaseTimeAll: (n: number) => ` (登録ログ全 ${n} pull)`,
-    phaseTimePartial: (n: number, total: number) =>
-      ` (フェーズ情報のある ${n} / 全 ${total} pull)`,
+    // 2026-12-17: 見出しの横から下の 1 行へ移した (2 行に折り返していた)。
+    phaseTimeCoverage: (n: number, manual: number, missing: number): string =>
+      `${n} pull の集計` +
+      (manual > 0 ? ` · 手動の記録 ${manual} pull は含まない` : "") +
+      (missing > 0 ? ` · フェーズの分からない ${missing} pull を除く` : ""),
+    phaseTimeStay: "滞在",
+    phaseTimeShare: "割合",
     phaseTimePartialTitle:
       "フェーズ遷移は 2026-09-06 以降に FFLogs v2 (OAuth) 経路で取得した pull にだけ入ります。古い pull は同期の取り直し (1 回 40 レポート) で順に埋まりますが、unlisted / private で v1 経路になったレポートには入りません (同期結果の「経路」を参照)",
     phaseTimeAria: "フェーズごとの滞在時間",
     // 2026-12-16 (調査 第 5 回): 直近 2 週の「どのフェーズで止まっているか」。
     phaseFunnelTitle: "直近 2 週の突破",
-    phaseFunnelHint: (from: string, to: string, n: number): string =>
-      `${from} 〜 ${to} の ${n} pull (ログのある最後の日から 2 週。手動の記録は入りません)。1 pull を、到達した最も遠いフェーズにだけ数えます`,
-    phaseFunnelAria: "フェーズごとの到達・そこで終了・次へ進んだ割合",
+    // 2026-12-17: 列の名前を直し (「そこで終了 / 次へ」が直感的でない)、範囲は
+    // マウスを載せなくても見える形 (`phaseFunnelRange`) にした。
+    phaseFunnelHint:
+      "ログのある最後の日から 2 週の pull を、到達した最も遠いフェーズで数えます (手動の記録は入りません)。到達 = そのフェーズまで来た pull / ここで全滅 = そのフェーズで終わった pull / 突破率 = 到達のうち次のフェーズへ進んだ割合 (最後のフェーズは討伐の数)",
+    phaseFunnelRange: (from: string, to: string, n: number): string =>
+      `${from}〜${to} · ${n} pull`,
+    phaseFunnelAria: "フェーズごとの到達・ここで全滅・突破率",
     phaseFunnelPhase: "フェーズ",
     phaseFunnelReached: "到達",
-    phaseFunnelEnded: "そこで終了",
-    phaseFunnelNext: "次へ",
+    phaseFunnelEnded: "ここで全滅",
+    phaseFunnelNext: "突破率",
     phaseFunnelKills: (n: number): string => `討伐 ${n}`,
     phaseSpanAria: (label: string) => `フェーズ滞在: ${label}`,
     // 取り込めていないレポート
@@ -431,15 +453,16 @@ export const ja = {
   /** W-3 セッションサマリー (2026-09-07)。 */
   sessionSummary: {
     label: "セッション",
-    // 2026-10-07: 拘束は pull の時間 + 休憩 (1 回 60 分まで)。ログ合計と同じ数え方。
+    // 2026-10-07: 練習の時間は pull の時間 + 休憩 (1 回 60 分まで)。ログ合計と同じ数え方。
+    // 2026-12-17: 「拘束」を「練習」に、「平均」を「1 pull 平均」に (分かりにくいとの声)。
     title:
-      "この日の拘束時間・実戦闘時間・平均プル長 (拘束 = pull の時間と pull の間の休憩の合計。休憩は 1 回 60 分まで数える)",
-    span: (dur: string) => `拘束 ${dur}`,
+      "この日の練習の時間・実戦闘時間・1 pull の平均の長さ (練習 = 最初の pull から最後の pull まで。pull の間の休憩は 1 回 60 分まで数える)",
+    span: (dur: string) => `練習 ${dur}`,
     fight: (dur: string) => `戦闘 ${dur}`,
     downtime: (dur: string, pct: number) => `戦闘外 ${dur} (${pct}%)`,
     downtimeTitle:
-      "拘束時間から実戦闘時間を引いた値です。休憩・解説・作戦会議・リセット待ちを含みます (「無駄な時間」ではありません)。",
-    avgPull: (dur: string) => `平均 ${dur}`,
+      "練習の時間から実戦闘時間を引いた値です。休憩・解説・作戦会議・リセット待ちを含みます (「無駄な時間」ではありません)。",
+    avgPull: (dur: string) => `1 pull 平均 ${dur}`,
     killWipe: (kills: number, wipes: number) => `討伐 ${kills} / ワイプ ${wipes}`,
   },
   /** W-31 チーム実績バッジ (2026-09-07)。 */
@@ -794,7 +817,15 @@ export const en: LogsMessages = {
     leadUpShield: (n) => `Shield ${n}%`,
     leadUpDamageDown: "Damage down",
     leadUpAuras: (names) => `Effects: ${names}`,
+    leadUpDefense: (names) => `Mitigation: ${names}`,
+    leadUpDebuffs: (names) => `Debuffs: ${names}`,
+    leadUpNoDefense: "No mitigation",
+    leadUpOthers: (n) => `${n} other${n === 1 ? "" : "s"}`,
+    leadUpShowAll: "Also show offensive and other effects",
+    leadUpShowDefense: "Show mitigation and debuffs only",
     leadUpNote:
+      "Only mitigation / defensive effects and debuffs active when the fatal hit landed are shown (offensive buffs, food and the like are counted under “others”; hover to see their names). Mitigation percentages are not computed. Shields are shown as a percentage of max HP.",
+    leadUpNoteAll:
       "Mitigation percentages are not computed (they change every patch). The effects active when the fatal hit landed are listed as-is. Shields are shown as a percentage of max HP.",
     pullNoteEmpty: "No notes",
     pullNoteAdd: "Note",
@@ -872,21 +903,30 @@ export const en: LogsMessages = {
     wipeCausesAria: "Wipe cause breakdown",
     wipePhaseAria: "Phase of the first death",
     wipePhaseTitle: "Wipes per phase in which the first death happened",
+    wipePhaseSection: "Phase of first death",
+    wipePhaseCount: "Wipes",
+    manualPullsExcluded: (n) =>
+      `${n} manual ${plural(n, "pull", "pulls")} not included`,
     phaseTimeTitle: "Time in phase",
     phaseTimeTotal: (t) => `Total ${t}`,
-    phaseTimeAll: (n) => ` (all ${n} logged pulls)`,
-    phaseTimePartial: (n, total) => ` (${n} of ${total} pulls have phase data)`,
+    phaseTimeCoverage: (n, manual, missing) =>
+      `${n} ${plural(n, "pull", "pulls")}` +
+      (manual > 0 ? ` · ${manual} manual ${plural(manual, "pull", "pulls")} not included` : "") +
+      (missing > 0 ? ` · ${missing} without phase data excluded` : ""),
+    phaseTimeStay: "Time",
+    phaseTimeShare: "Share",
     phaseTimePartialTitle:
       "Phase transitions exist only for pulls fetched via the FFLogs v2 (OAuth) route since 2026-09-06. Older pulls fill in as sync re-fetches them (40 reports per run), but reports that fell back to the v1 route (unlisted / private) never get them (see the route breakdown in the sync result)",
     phaseTimeAria: "Time spent per phase",
     phaseFunnelTitle: "Last 2 weeks by phase",
-    phaseFunnelHint: (from, to, n) =>
-      `${n} pull${n === 1 ? "" : "s"} from ${from} to ${to} (2 weeks back from the last day with logs; manual records are not included). Each pull counts only at the furthest phase it reached`,
-    phaseFunnelAria: "Pulls that reached, ended in, and got past each phase",
+    phaseFunnelHint:
+      "Pulls from the 2 weeks before the last day with logs, counted at the furthest phase each reached (manual records are not included). Reached = pulls that got to the phase / Wiped here = pulls that ended in it / Pass rate = share of those that reached it and moved on (the last phase shows clears)",
+    phaseFunnelRange: (from, to, n) => `${from}–${to} · ${n} ${plural(n, "pull", "pulls")}`,
+    phaseFunnelAria: "Reached, wiped here and pass rate per phase",
     phaseFunnelPhase: "Phase",
     phaseFunnelReached: "Reached",
-    phaseFunnelEnded: "Ended here",
-    phaseFunnelNext: "Got past",
+    phaseFunnelEnded: "Wiped here",
+    phaseFunnelNext: "Pass rate",
     phaseFunnelKills: (n) => `${n} clear${n === 1 ? "" : "s"}`,
     phaseSpanAria: (label) => `Time in phase: ${label}`,
     failedTitle: "Reports not imported",
@@ -1025,13 +1065,13 @@ export const en: LogsMessages = {
   sessionSummary: {
     label: "Session",
     title:
-      "Time on task, time in combat and average pull length for this day (time on task = pulls plus the breaks between them; each break counts up to 60 minutes)",
-    span: (dur) => `On task ${dur}`,
+      "Practice time, time in combat and average pull length for this day (practice = from the first pull to the last; each break between pulls counts up to 60 minutes)",
+    span: (dur) => `Practice ${dur}`,
     fight: (dur) => `Combat ${dur}`,
     downtime: (dur, pct) => `Out of combat ${dur} (${pct}%)`,
     downtimeTitle:
-      "Time on task minus time in combat. Includes breaks, explanations, planning and waiting for resets — it is not “wasted” time.",
-    avgPull: (dur) => `Avg ${dur}`,
+      "Practice time minus time in combat. Includes breaks, explanations, planning and waiting for resets — it is not “wasted” time.",
+    avgPull: (dur) => `Avg pull ${dur}`,
     killWipe: (kills, wipes) => `${kills} kill / ${wipes} wipe`,
   },
   teamBadges: {

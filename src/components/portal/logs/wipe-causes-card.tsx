@@ -3,6 +3,11 @@
  *
  * 2026-09-07 に `logs-view.tsx` から切り出した (#20)。分割の経緯と依存の
  * 向きは `./README.md` を参照。
+ *
+ * 2026-12-17 (利用者の要望「右の欄に合わせて縦に伸びて見える」): 隣の
+ * フェーズ滞在時間のカードと同じ高さに引き伸ばされ、下が空いていた。
+ * 技を 8 つまで出し、初死亡のフェーズを右のカードと同じ形の表にして
+ * カードの下端にそろえる (`mt-auto`)。手動の記録の pull 数も母数に出す。
  */
 "use client";
 
@@ -21,27 +26,36 @@ export function WipeCausesCard({
   wipeCount,
   phaseCounts,
   truncated,
+  manualPulls = 0,
 }: {
   causes: WipeCauseCount[];
   wipeCount: number;
   phaseCounts: Array<{ phase: number; count: number }>;
   truncated: boolean;
+  /** 手動の記録の pull 数 (2026-12-17)。死亡が無いので数えない。 */
+  manualPulls?: number;
 }) {
   const m = useMessages();
+  const phaseTotal = phaseCounts.reduce((acc, p) => acc + p.count, 0);
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
+    <div className="flex h-full flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
           {m.logs.wipeCauses}
         </span>
         <span
-          className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70"
+          className="font-mono text-[11px] tracking-[0.12em] whitespace-nowrap text-muted-foreground/70"
           title={m.logs.wipeCausesHint}
         >
           {m.logs.wipeCausesSub(wipeCount)}
           {truncated ? m.logs.shownOnly : ""}
         </span>
       </div>
+      {manualPulls > 0 && (
+        <p className="font-mono text-[11px] leading-snug text-muted-foreground/70">
+          {m.logs.manualPullsExcluded(manualPulls)}
+        </p>
+      )}
       <ul className="flex flex-col gap-0.5" aria-label={m.logs.wipeCausesAria}>
         {causes.map((c) => (
           <li
@@ -67,23 +81,45 @@ export function WipeCausesCard({
         ))}
       </ul>
       {phaseCounts.length > 0 && (
-        <ul
-          className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5"
-          aria-label={m.logs.wipePhaseAria}
-          title={m.logs.wipePhaseTitle}
-        >
-          {phaseCounts.map((p) => (
-            <li
-              key={p.phase}
-              className="inline-flex items-baseline gap-1 whitespace-nowrap font-mono text-[12px] tabular-nums"
-            >
-              <span className={phaseTextToneClass(p.phase)}>
-                P{p.phase}
-              </span>
-              <span className="text-muted-foreground">{p.count}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-auto flex flex-col gap-0.5 border-t border-border/30 pt-1">
+          <span
+            className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70 uppercase"
+            title={m.logs.wipePhaseTitle}
+          >
+            {m.logs.wipePhaseSection}
+          </span>
+          <table
+            className="w-full border-collapse font-mono text-[12px] tabular-nums"
+            aria-label={m.logs.wipePhaseAria}
+          >
+            <thead>
+              <tr className="text-[11px] text-muted-foreground/70">
+                <th scope="col" className="py-px pr-2 text-left font-normal">
+                  {m.logs.phaseFunnelPhase}
+                </th>
+                <th scope="col" className="py-px pr-2 text-right font-normal">
+                  {m.logs.wipePhaseCount}
+                </th>
+                <th scope="col" className="py-px text-right font-normal">
+                  {m.logs.phaseTimeShare}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {phaseCounts.map((p) => (
+                <tr key={p.phase}>
+                  <th scope="row" className="py-px pr-2 text-left font-normal">
+                    <span className={phaseTextToneClass(p.phase)}>P{p.phase}</span>
+                  </th>
+                  <td className="py-px pr-2 text-right text-foreground/80">{p.count}</td>
+                  <td className="py-px text-right text-muted-foreground">
+                    {Math.round((p.count / Math.max(1, phaseTotal)) * 100)}%
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
