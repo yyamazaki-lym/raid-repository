@@ -44,5 +44,5 @@
  */
 export const LATEST_RELEASE_META: { version: string; date: string } = {
   version: "2.19",
-  date: "2026-12-16",
+  date: "2026-12-17",
 };

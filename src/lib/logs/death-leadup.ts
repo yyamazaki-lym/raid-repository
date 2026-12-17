@@ -203,14 +203,26 @@ export function formatLeadUpHp(hp: number | null, maxHp: number | null): string 
 // かかっていた効果は、そもそも死亡イベントに入らない (2026-12-15 の本番の
 // 観測と、調査 第 5 回の実物の応答 JSON で確かめた)。
 //
-// そこで 2 往復で取る:
+// そこで 2 段で取る:
 //   1. 死亡の一覧 + レポートの名前の表 (`masterData`: 技・効果の名前、
 //      プレイヤーのジョブ)
-//   2. 死亡ごとに、その人の
+//   2. 次の events を、**1 つの問い合わせに 1 つずつ**読む
 //      - 直前 10 秒〜死亡の 0.5 秒後の被ダメージ (`DamageTaken`、
-//        `includeResources: true` で HP・シールド)
-//      - pull の開始から死亡までの効果の付け外し (`Buffs` / `Debuffs`)
-//      を別名で束ねた 1 本の問い合わせ
+//        `includeResources: true` で HP・シールド)。重なる窓は 1 つの区間に
+//        まとめる (全滅で続けて倒れても往復を増やさない)
+//      - pull の開始から最後の死亡までの効果の付け外し (`Buffs` / `Debuffs`)
+//
+// ⚠ 2026-12-16 の作りは、死亡ごとの 3 本 (被ダメージ・付与・弱体) を別名で
+// 束ねて 1 本で読み、`data` だけを見ていた。本番 (2026-12-17) では、被ダメージが
+// 8 行とも空で、効果は本人が自分に掛けたものしか出なかった。FFLogs の API の
+// 説明 (`limit`) には「同じ問い合わせの互換の events の欄はまとめて扱われる
+// ことがあり、欄ごとに頼んだ数より多くも少なくも返り、続きの時刻を共有する。
+// data が空でも nextPageTimestamp が null になるまでたどる」とある。なので:
+//   - 1 つの問い合わせに events は 1 つだけ
+//   - `nextPageTimestamp` が null になるまでたどる (`collectLeadUpEventPages`)
+//   - 人では絞らない (`targetID` を付けない)。受けた人 (`targetID` の欄) で手元で
+//     絞る。`DamageTaken` / `Buffs` での `targetID` の引数の意味が、生の
+//     イベントの `targetID` と同じかは確かめられていないため
 //
 // 読み方 (公開の実装 2 つと同じ形。コードは転用していない):
 //   - 致命の一撃 = 窓の中の最後の `damage`
@@ -244,11 +256,34 @@ export function isDamageDownAura(a: Pick<LeadUpAura, "id" | "name">): boolean {
 /** 窓の幅: 死亡の 10 秒前から 0.5 秒後まで。 */
 export const LEADUP_WINDOW_BEFORE_MS = 10_000;
 export const LEADUP_WINDOW_AFTER_MS = 500;
-/** 1 回の問い合わせで読む死亡の上限 (全滅でも 8 人)。 */
+/** 1 回の「死亡の直前」で読む死亡の上限 (全滅でも 8 人)。 */
 export const LEADUP_MAX_DEATHS = 8;
-/** 窓の被ダメージ・効果の付け外しの `limit`。 */
-export const LEADUP_DAMAGE_LIMIT = 200;
-export const LEADUP_AURA_LIMIT = 1000;
+/** events の 1 ページの `limit`。 */
+export const LEADUP_PAGE_LIMIT = 5_000;
+/** 1 つの events でたどるページの上限 (進まない・終わらない応答で回り続けない)。 */
+export const LEADUP_MAX_PAGES = 5;
+/**
+ * 1 回の押下で FFLogs に送る問い合わせ (ページ) の上限と、読むイベントの上限。
+ * 流れ (区間・付与・弱体) ごとではなく**全体で**数える。メンバーの回数制限は
+ * 押下 1 回を 1 回と数えるので、1 回の費用に上限を置いて釣り合わせる
+ * (2026-12-17 の自動のセキュリティレビューの指摘)。ふつうの pull は
+ * 区間 1〜3・付与 1・弱体 1 の数回で収まる。
+ */
+export const LEADUP_MAX_REQUESTS = 16;
+export const LEADUP_MAX_EVENTS = 40_000;
+/** 同時に読む流れの数。 */
+export const LEADUP_CONCURRENCY = 3;
+
+/** 1 回の押下の残りの予算 (`collectLeadUpEventPages` が減らす)。 */
+export type LeadUpBudget = { requests: number; events: number };
+
+/** 1 回の押下の予算を作る。 */
+export function newLeadUpBudget(): LeadUpBudget {
+  return { requests: LEADUP_MAX_REQUESTS, events: LEADUP_MAX_EVENTS };
+}
+
+/** FFLogs の events の 1 件 (生のまま)。 */
+export type LeadUpEvent = Record<string, unknown>;
 
 /** 死亡の一覧の 1 件 (レポート相対の時刻)。 */
 export type DeathRef = {
@@ -347,47 +382,167 @@ export function planLeadUpWindows(
   return out;
 }
 
+/** 被ダメージを読む区間 (重なる窓をまとめたもの)。時刻はレポート相対の ms。 */
+export type LeadUpSegment = { start: number; end: number };
+
 /**
- * 窓を別名で束ねた問い合わせ。数はどれも整数に直してから埋める
- * (`planLeadUpWindows` / `parseDeathRefs` を通った値だけを渡す)。
- *
- * `withCost` のときは `rateLimitData { currentRequest }` (その問い合わせの
- * ポイントの内訳) も取る。2026-10 のスキーマの写しにある欄で、本番に無ければ
- * 呼び出し側が外して取り直す。
+ * 重なる (接する) 窓を 1 つの区間にまとめる。全滅では 8 人が数秒のうちに
+ * 倒れるので、窓ごとに読むと同じ時間帯を何度も取ることになる。
  */
-export function buildLeadUpWindowQuery(
+export function mergeLeadUpSegments(
   windows: readonly LeadUpWindow[],
-  fightStartMs: number,
+): LeadUpSegment[] {
+  const sorted = [...windows].sort((a, b) => a.start - b.start);
+  const out: LeadUpSegment[] = [];
+  for (const w of sorted) {
+    const last = out[out.length - 1];
+    if (last && w.start <= last.end) {
+      last.end = Math.max(last.end, w.end);
+    } else {
+      out.push({ start: w.start, end: w.end });
+    }
+  }
+  return out;
+}
+
+/** 読む events の種類。 */
+export type LeadUpEventKind = "damage" | "buffs" | "debuffs";
+
+const KIND_DATA_TYPE: Record<LeadUpEventKind, string> = {
+  damage: "DamageTaken",
+  buffs: "Buffs",
+  debuffs: "Debuffs",
+};
+
+/**
+ * events を **1 つだけ**入れた問い合わせ (2026-12-17)。数はどれも整数に
+ * 直してから埋める。人では絞らない (`targetID` を付けない。上の ⚠ の節)。
+ *
+ * `withCost` のときは `rateLimitData { pointsSpentThisHour currentRequest }`
+ * (その問い合わせのポイントの内訳) も取る。本番では返ることを 2026-12-16 に
+ * 確かめた (`currentRequest` は `{ application, user, total }` の形)。無いと
+ * 言われたら呼び出し側が外して取り直す。
+ */
+export function buildLeadUpEventsQuery(
+  kind: LeadUpEventKind,
+  startTime: number,
+  endTime: number,
   withCost: boolean,
 ): string {
-  const from = Math.round(fightStartMs);
   const n = (v: number) => String(Math.round(v));
-  const parts: string[] = [];
-  for (const w of windows) {
-    const t = n(w.ref.targetId);
-    parts.push(
-      `d${w.index}: events(dataType: DamageTaken, fightIDs: [$fight], targetID: ${t}, startTime: ${n(w.start)}, endTime: ${n(w.end)}, includeResources: true, limit: ${LEADUP_DAMAGE_LIMIT}) { data }`,
-      `b${w.index}: events(dataType: Buffs, fightIDs: [$fight], targetID: ${t}, startTime: ${n(from)}, endTime: ${n(w.end)}, limit: ${LEADUP_AURA_LIMIT}) { data }`,
-      `g${w.index}: events(dataType: Debuffs, fightIDs: [$fight], targetID: ${t}, startTime: ${n(from)}, endTime: ${n(w.end)}, limit: ${LEADUP_AURA_LIMIT}) { data }`,
-    );
-  }
+  const resources = kind === "damage" ? ", includeResources: true" : "";
   const cost = withCost
     ? "\n  rateLimitData { pointsSpentThisHour currentRequest }"
     : "";
   return `query ($code: String!, $fight: Int!) {
   reportData {
     report(code: $code) {
-      ${parts.join("\n      ")}
+      events(dataType: ${KIND_DATA_TYPE[kind]}, fightIDs: [$fight], startTime: ${n(startTime)}, endTime: ${n(endTime)}${resources}, limit: ${LEADUP_PAGE_LIMIT}) { data nextPageTimestamp }
     }
   }${cost}
 }`;
 }
 
-function aliasData(report: unknown, alias: string): Rec[] {
-  if (!report || typeof report !== "object") return [];
-  const v = (report as Rec)[alias];
-  const arr = pickEventArray(v);
-  return (arr ?? []).filter((e): e is Rec => !!e && typeof e === "object");
+/** 1 ページの応答の `data` から、イベントと続きの時刻 (無ければ null) を取る。 */
+export function readLeadUpEventPage(data: unknown): {
+  events: LeadUpEvent[];
+  next: number | null;
+} {
+  const reportData = (data as Rec | null | undefined)?.["reportData"] as
+    | Rec
+    | undefined;
+  const report = reportData?.["report"] as Rec | undefined;
+  const ev = report?.["events"] as Rec | undefined;
+  const events = (pickEventArray(ev ?? null) ?? []).filter(
+    (e): e is LeadUpEvent => !!e && typeof e === "object",
+  );
+  return { events, next: num(ev?.["nextPageTimestamp"]) };
+}
+
+/** 1 ページの取得の結果 (`postFflogs` と同じ形)。 */
+export type LeadUpPageResult =
+  | { ok: true; data: unknown }
+  | { ok: false; reason: string };
+
+/**
+ * `nextPageTimestamp` が null になるまでページをたどって、イベントを集める。
+ *
+ * - data が空でも、続きの時刻があればたどる (FFLogs の API の説明どおり)
+ * - 続きの時刻が区間の終わり以降なら終える
+ * - 続きの時刻が進まない、ページの上限に達した、または 1 回の押下の予算
+ *   (`budget`。全部の流れで共有) が尽きたら打ち切る (`truncated`)
+ * - 1 ページでも失敗したら、その理由を返す
+ *
+ * `fetchPage(startTime)` は、その開始時刻で 1 ページを取る (fetch はここでは
+ * しない。検査で偽のページを渡せるように)。
+ */
+export async function collectLeadUpEventPages(
+  fetchPage: (startTime: number) => Promise<LeadUpPageResult>,
+  startTime: number,
+  endTime: number,
+  budget: LeadUpBudget,
+  maxPages: number = LEADUP_MAX_PAGES,
+): Promise<
+  | { ok: true; events: LeadUpEvent[]; truncated: boolean }
+  | { ok: false; reason: string }
+> {
+  const events: LeadUpEvent[] = [];
+  let from = startTime;
+  for (let page = 0; page < maxPages; page++) {
+    if (budget.requests <= 0 || budget.events <= 0) {
+      return { ok: true, events, truncated: true };
+    }
+    budget.requests -= 1;
+    const r = await fetchPage(from);
+    if (!r.ok) return r;
+    const { events: got, next } = readLeadUpEventPage(r.data);
+    budget.events -= got.length;
+    events.push(...got);
+    if (next === null || next >= endTime) {
+      return { ok: true, events, truncated: false };
+    }
+    if (next <= from) return { ok: true, events, truncated: true };
+    from = next;
+  }
+  return { ok: true, events, truncated: true };
+}
+
+/**
+ * `rateLimitData.currentRequest` を足し合わせる。数か `{ total }` の形を読み、
+ * 読めるものが 1 つも無ければ null。
+ */
+export function sumLeadUpPoints(values: readonly unknown[]): number | null {
+  let total: number | null = null;
+  for (const v of values) {
+    const n =
+      v !== null && typeof v === "object"
+        ? num((v as Rec)["total"])
+        : num(v);
+    if (n !== null) total = (total ?? 0) + n;
+  }
+  return total;
+}
+
+/**
+ * 仕事を同時に `limit` 個までで流し、結果を渡した順に返す (`Promise.all` で
+ * 全部を一度に投げない)。
+ */
+export async function runLeadUpLimited<T>(
+  tasks: ReadonlyArray<() => Promise<T>>,
+  limit: number = LEADUP_CONCURRENCY,
+): Promise<T[]> {
+  const out = new Array<T>(tasks.length);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < tasks.length) {
+      const i = nextIndex;
+      nextIndex += 1;
+      out[i] = await tasks[i]!();
+    }
+  };
+  const n = Math.max(1, Math.min(limit, tasks.length));
+  await Promise.all(Array.from({ length: n }, worker));
+  return out;
 }
 
 /**
@@ -439,18 +594,29 @@ function replayAuras(
   }));
 }
 
-/** 窓 1 つの応答を、画面に出す 1 行にする。 */
+/** 集めたイベント (被ダメージは区間をまとめたもの、効果は付与 + 弱体)。 */
+export type LeadUpEvents = {
+  damage: readonly LeadUpEvent[];
+  auras: readonly LeadUpEvent[];
+};
+
+/**
+ * 死亡 1 件を、画面に出す 1 行にする。被ダメージは、その人が受けたもので
+ * その窓の中のものだけを読む (区間には他の人・他の死亡の窓のものも入る)。
+ */
 export function readLeadUpWindow(
-  report: unknown,
+  events: LeadUpEvents,
   w: LeadUpWindow,
   master: LeadUpMaster,
   fightStartMs: number,
 ): LeadUpDeath {
   const x = w.ref.targetId;
   const deathTs = w.ref.ts;
-  const dmg = aliasData(report, `d${w.index}`).filter(
-    (e) => int(e["targetID"]) === x,
-  );
+  const dmg = events.damage.filter((e) => {
+    if (int(e["targetID"]) !== x) return false;
+    const ts = num(e["timestamp"]);
+    return ts !== null && ts >= w.start && ts <= w.end;
+  });
   const hits = dmg
     .filter((e) => e["type"] === "damage")
     .map((e) => ({ e, ts: num(e["timestamp"]) }))
@@ -484,15 +650,7 @@ export function readLeadUpWindow(
     const absorbed = num(kill["absorbed"]);
     shield = absorbed !== null && absorbed > 0 ? absorbed : num(after?.["absorb"]);
   }
-  const auras = replayAuras(
-    [
-      ...aliasData(report, `b${w.index}`),
-      ...aliasData(report, `g${w.index}`),
-    ],
-    x,
-    deathTs,
-    master.abilities,
-  );
+  const auras = replayAuras(events.auras, x, deathTs, master.abilities);
   const abilityId = w.ref.killingAbilityId ?? int(kill?.["abilityGameID"]);
   return {
     t: Math.max(0, Math.round(deathTs - fightStartMs)),

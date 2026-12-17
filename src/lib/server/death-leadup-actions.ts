@@ -4,14 +4,21 @@ import { createClient } from "@/lib/supabase/server";
 import { guardExternalFetch } from "./external-fetch-guard";
 import { getValidFflogsOAuthToken } from "./fflogs-oauth";
 import {
-  buildLeadUpWindowQuery,
+  buildLeadUpEventsQuery,
+  collectLeadUpEventPages,
   leadUpHasResources,
+  mergeLeadUpSegments,
+  newLeadUpBudget,
   parseDeathLeadUp,
   parseDeathRefs,
   parseLeadUpMaster,
   planLeadUpWindows,
   readLeadUpWindow,
+  runLeadUpLimited,
+  sumLeadUpPoints,
   type LeadUpDeath,
+  type LeadUpEventKind,
+  type LeadUpPageResult,
 } from "@/lib/logs/death-leadup";
 
 /**
@@ -24,9 +31,11 @@ import {
  * 毎晩この重いクエリが走る (時間予算を食って pull の取り込み自体が
  * 遅れる) ので、**押されたときだけ 1 pull 分を取りに行く**。
  *
- * 2026-12-16 (L-25) から 2 往復: 死亡の一覧 + 名前の表 → 死亡ごとの直前の窓
- * (最大 8 件を別名で束ねた 1 本)。1 回に使ったポイントは実行時のログに
- * `[death-leadup] points` で残す (画面には出さない)。
+ * 2026-12-16 (L-25) から 2 段: 死亡の一覧 + 名前の表 → 直前の窓の被ダメージと
+ * 効果の付け外し。2026-12-17 から 2 段目は、events を 1 つずつ別の問い合わせに
+ * して `nextPageTimestamp` をたどる (別名で束ねた 1 本では、本番で被ダメージが
+ * 空になった。`lib/logs/death-leadup.ts` の ⚠ の節)。1 回に使ったポイントは
+ * 実行時のログに `[death-leadup] points` で残す (画面には出さない)。
  *
  * 保存もしない。振り返りの最中に 1 回見る値で、溜めておく意味が薄く、
  * 「その瞬間に何がかかっていたか」を DB に持つと **個人の立ち回りの記録**
@@ -150,37 +159,83 @@ export async function fetchDeathLeadUpAction(
     );
     if (windows.length === 0) return { ok: true, deaths: [] };
 
-    // 2 往復目 = 死亡ごとの窓。ポイントの内訳 (currentRequest) も取る。
-    // 本番のスキーマに無い欄だったら、外して 1 回だけ取り直す。
-    let second = await postFflogs(
-      token,
-      buildLeadUpWindowQuery(windows, relStart, true),
-      { code, fight: fightId },
+    // 2 段目 = 被ダメージ (重なる窓をまとめた区間ごと) と、pull の開始から
+    // 最後の窓までの付与・弱体。1 つの問い合わせに events は 1 つだけにして、
+    // 続きの時刻をたどる。ポイントの内訳 (currentRequest) も取り、本番の
+    // スキーマに無い欄だと言われたら、外して取り直す (以後は付けない)。
+    // 1 回の押下の費用は、全部の流れで共有する予算で抑える (問い合わせの回数と
+    // 読むイベントの数)。流れは同時に 3 つまで。
+    const segments = mergeLeadUpSegments(windows);
+    const auraEnd = Math.max(...windows.map((w) => w.end));
+    const budget = newLeadUpBudget();
+    let withCost = true;
+    let requests = 0;
+    const costs: Rec[] = [];
+    const vars = { code, fight: fightId };
+    const read = (kind: LeadUpEventKind, start: number, end: number) =>
+      collectLeadUpEventPages(
+        async (from): Promise<LeadUpPageResult> => {
+          requests += 1;
+          let r = await postFflogs(
+            token,
+            buildLeadUpEventsQuery(kind, from, end, withCost),
+            vars,
+          );
+          if (!r.ok && withCost && /currentRequest/.test(r.reason)) {
+            withCost = false;
+            requests += 1;
+            r = await postFflogs(
+              token,
+              buildLeadUpEventsQuery(kind, from, end, false),
+              vars,
+            );
+          }
+          if (!r.ok) return r;
+          const cost = r.data?.rateLimitData as Rec | undefined;
+          if (cost) costs.push(cost);
+          return { ok: true, data: r.data };
+        },
+        start,
+        end,
+        budget,
+      );
+    const results = await runLeadUpLimited([
+      ...segments.map((s) => () => read("damage", s.start, s.end)),
+      () => read("buffs", relStart, auraEnd),
+      () => read("debuffs", relStart, auraEnd),
+    ]);
+    for (const r of results) if (!r.ok) return r;
+    const ok = results.filter(
+      (r): r is Extract<(typeof results)[number], { ok: true }> => r.ok,
     );
-    if (!second.ok && /currentRequest/.test(second.reason)) {
-      second = await postFflogs(
-        token,
-        buildLeadUpWindowQuery(windows, relStart, false),
-        { code, fight: fightId },
-      );
-    }
-    if (!second.ok) return second;
-    const cost = (second.data?.rateLimitData as Rec | undefined) ?? null;
-    if (cost) {
-      // 1 回の「死亡の直前」で使ったポイント (画面には出さない)。費用を実測で
-      // 決めるための記録 (調査 第 5 回の候補 2)。
-      console.info(
-        "[death-leadup] points",
-        JSON.stringify({
-          deaths: windows.length,
-          currentRequest: cost.currentRequest ?? null,
-          pointsSpentThisHour: cost.pointsSpentThisHour ?? null,
-        }),
-      );
-    }
-    const windowReport = (second.data?.reportData as Rec | undefined)?.report;
+    const damageParts = ok.slice(0, segments.length);
+    const auraParts = ok.slice(segments.length);
+    // 1 回の「死亡の直前」で使ったポイント (画面には出さない)。費用を実測で
+    // 決めるための記録 (調査 第 5 回の候補 2)。
+    console.info(
+      "[death-leadup] points",
+      JSON.stringify({
+        deaths: windows.length,
+        segments: segments.length,
+        requests,
+        truncated: ok.some((r) => r.truncated),
+        damageEvents: damageParts.reduce((a, r) => a + r.events.length, 0),
+        auraEvents: auraParts.reduce((a, r) => a + r.events.length, 0),
+        points: sumLeadUpPoints(costs.map((c) => c.currentRequest)),
+        pointsSpentThisHour: costs.reduce<number | null>((a, c) => {
+          const v = c.pointsSpentThisHour;
+          return typeof v === "number" && Number.isFinite(v)
+            ? Math.max(a ?? 0, v)
+            : a;
+        }, null),
+      }),
+    );
+    const events = {
+      damage: damageParts.flatMap((r) => r.events),
+      auras: auraParts.flatMap((r) => r.events),
+    };
     const deaths = windows.map((w) =>
-      readLeadUpWindow(windowReport, w, master, relStart),
+      readLeadUpWindow(events, w, master, relStart),
     );
     return { ok: true, deaths };
   } catch (e) {
