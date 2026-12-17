@@ -339,8 +339,9 @@ try {
         { timestamp: T - 3_900, type: "damage", targetID: 3, packetID: 10, abilityGameID: 40_002, amount: 30_000, targetResources: { hitPoints: 60_000, maxHitPoints: 100_000, absorb: 0 } },
         // 致命の一撃は「死亡」の記録の約 2 秒前 (2026-12-17 の本番の FFLogs の形)。
         // absorb は最大 HP に対する % (5 = 5%)。buffs はそのときの効果の ID の列。
-        { timestamp: T - 2_100, type: "calculateddamage", targetID: 3, packetID: 11, amount: 80_000, buffs: "1001191.1000049.1000049.", targetResources: { hitPoints: 52_000, maxHitPoints: 100_000, absorb: 5 } },
-        { timestamp: T - 2_000, type: "damage", targetID: 3, packetID: 11, abilityGameID: 40_001, amount: 52_000, absorbed: 5_000, overkill: 23_000, targetResources: { hitPoints: 0, maxHitPoints: 100_000, absorb: 0 } },
+        { timestamp: T - 2_100, type: "calculateddamage", targetID: 3, packetID: 11, amount: 80_000, buffs: "1001191.1000082.1000049.1000049.", targetResources: { hitPoints: 52_000, maxHitPoints: 100_000, absorb: 5 } },
+        // 当たりの buffs には、計算の後に掛かった効果 (1001934) も入る。1000049 は両方にある。
+        { timestamp: T - 2_000, type: "damage", targetID: 3, packetID: 11, abilityGameID: 40_001, amount: 52_000, absorbed: 5_000, overkill: 23_000, buffs: "1000049.1001934.", targetResources: { hitPoints: 0, maxHitPoints: 100_000, absorb: 0 } },
         // 別の人への被ダメージ (混ざっても読まない)。
         { timestamp: T, type: "damage", targetID: 4, packetID: 11, amount: 1, targetResources: { hitPoints: 1, maxHitPoints: 2 } },
       ] },
@@ -381,9 +382,14 @@ try {
         [1_000_999, "Vulnerability Up", 2],
         [1_001_362, null, null],
         [1_001_999, null, null],
+        [1_000_082, null, null],
         [1_000_049, null, null],
+        [1_001_934, null, null],
       ],
     );
+    check("計算 (calculateddamage) の buffs にだけある効果も出す", d.auras.some((a) => a.id === 1_000_082), true);
+    check("当たり (damage) の buffs にだけある効果も出す (FFLogs の被弾の行のアイコン)", d.auras.some((a) => a.id === 1_001_934), true);
+    check("計算と当たりの両方にある効果は 1 つ", d.auras.filter((a) => a.id === 1_000_049).length, 1);
     check("一撃の計算と当たりの間に外れた効果も出す (計算の時刻まで再生)", d.auras.some((a) => a.id === 1_001_999), true);
     check("一撃の後・死亡の記録の前に外れた効果も出す", d.auras.some((a) => a.id === 1_001_362), true);
     check("一撃の後に掛かった蘇生待ちは出さない", d.auras.some((a) => a.id === 1_000_148), false);
@@ -397,7 +403,7 @@ try {
     const d2 = m.readLeadUpWindow(noCalc, wins[1], master, START);
     check("対が無ければ 被弾後の HP + 受けた量", d2.hp, 52_000);
     check("対が無ければ シールドはその一撃で吸った量を % に直す", d2.shield, 5);
-    check("付け外しが無ければ効果は空", d2.auras, []);
+    check("付け外しも計算も無ければ、効果は当たりの buffs だけ", d2.auras.map((a) => a.id), [1_000_049, 1_001_934]);
 
     // 窓が空 (被ダメージが取れなかった) でも、ジョブと致命技は出す。
     // 区間には他の死亡の窓の被弾も入る。窓より前の被弾しか無ければ、HP は出さない。

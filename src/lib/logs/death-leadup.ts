@@ -674,16 +674,22 @@ export function readLeadUpWindow(
     num(calc?.["timestamp"]) ?? num(kill?.["timestamp"]) ?? deathTs;
   const replayed = replayAuras(events.auras, x, hitTs, master.abilities);
   // その一撃が持つ `buffs` (そのとき掛かっていた効果の ID をピリオドで
-  // つないだ文字列。FFLogs の画面の被弾の行のアイコンの元) も合わせる。
-  // pull の前から掛かっている効果 (食事など) は付け外しの再生では拾えない。
-  const fromHit = parseHitBuffs(calc?.["buffs"] ?? kill?.["buffs"]);
-  const seen = new Set(replayed.map((a) => a.id));
-  const auras = [
-    ...replayed,
-    ...fromHit
-      .filter((id) => !seen.has(id))
-      .map((id) => ({ id, name: master.abilities.get(id) ?? null, stacks: null })),
+  // つないだ文字列) も合わせる。pull の前から掛かっている効果 (食事など) は
+  // 付け外しの再生では拾えない。計算 (calculateddamage) と当たり (damage) の
+  // **両方**を読む: FFLogs の画面の被弾の行のアイコンは当たりの方の `buffs` で、
+  // 計算の後・当たりの前に掛かった効果は計算の方に無い (2026-12-17 の本番。
+  // 12-15 の BRD の Troubadour は 12:21.279 に掛かり、計算の時刻より後だった)。
+  const fromHit = [
+    ...parseHitBuffs(calc?.["buffs"]),
+    ...parseHitBuffs(kill?.["buffs"]),
   ];
+  const seen = new Set(replayed.map((a) => a.id));
+  const auras = [...replayed];
+  for (const id of fromHit) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    auras.push({ id, name: master.abilities.get(id) ?? null, stacks: null });
+  }
   const abilityId = w.ref.killingAbilityId ?? int(kill?.["abilityGameID"]);
   return {
     t: Math.max(0, Math.round(deathTs - fightStartMs)),
