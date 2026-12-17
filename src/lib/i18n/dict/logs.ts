@@ -165,11 +165,11 @@ export const ja = {
     leadUpTimeOnly:
       "FFLogs からは死亡の時刻しか返りませんでした。HP・シールド・かかっていた効果は取れていません (時刻は上の一覧のとおりです)。",
     leadUpHp: (hp: string): string => `HP ${hp}`,
-    leadUpShield: (n: number): string => `シールド ${n}`,
+    leadUpShield: (n: number): string => `シールド ${n}%`,
     leadUpDamageDown: "ダメージダウン",
     leadUpAuras: (names: string): string => `効果: ${names}`,
     leadUpNote:
-      "軽減率の計算はしていません (パッチごとに変わるため)。かかっていた効果をそのまま並べています。",
+      "軽減率の計算はしていません (パッチごとに変わるため)。致命の一撃を受けたときにかかっていた効果をそのまま並べています。シールドは最大 HP に対する割合です。",
     // W-7 (2026-09-08): ミス注釈 (pull ごとの「なぜ崩れたか」)。
     pullNoteEmpty: "注釈なし",
     pullNoteAdd: "注釈",
@@ -791,11 +791,11 @@ export const en: LogsMessages = {
     leadUpTimeOnly:
       "FFLogs returned only the time of each death. HP, shield and active effects could not be read (the times are in the list above).",
     leadUpHp: (hp) => `HP ${hp}`,
-    leadUpShield: (n) => `Shield ${n}`,
+    leadUpShield: (n) => `Shield ${n}%`,
     leadUpDamageDown: "Damage down",
     leadUpAuras: (names) => `Effects: ${names}`,
     leadUpNote:
-      "Mitigation percentages are not computed (they change every patch). The active effects are listed as-is.",
+      "Mitigation percentages are not computed (they change every patch). The effects active when the fatal hit landed are listed as-is. Shields are shown as a percentage of max HP.",
     pullNoteEmpty: "No notes",
     pullNoteAdd: "Note",
     pullNoteDelete: "Delete this note",

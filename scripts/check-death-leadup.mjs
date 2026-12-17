@@ -337,8 +337,10 @@ try {
         { timestamp: T + 2_000, type: "damage", targetID: 3, packetID: 12, amount: 7, targetResources: { hitPoints: 1, maxHitPoints: 100_000 } },
         { timestamp: T - 4_000, type: "calculateddamage", targetID: 3, packetID: 10, amount: 30_000, targetResources: { hitPoints: 90_000, maxHitPoints: 100_000, absorb: 0 } },
         { timestamp: T - 3_900, type: "damage", targetID: 3, packetID: 10, abilityGameID: 40_002, amount: 30_000, targetResources: { hitPoints: 60_000, maxHitPoints: 100_000, absorb: 0 } },
-        { timestamp: T - 10, type: "calculateddamage", targetID: 3, packetID: 11, amount: 80_000, targetResources: { hitPoints: 52_000, maxHitPoints: 100_000, absorb: 5_000 } },
-        { timestamp: T + 20, type: "damage", targetID: 3, packetID: 11, abilityGameID: 40_001, amount: 52_000, absorbed: 5_000, overkill: 23_000, targetResources: { hitPoints: 0, maxHitPoints: 100_000, absorb: 0 } },
+        // 致命の一撃は「死亡」の記録の約 2 秒前 (2026-12-17 の本番の FFLogs の形)。
+        // absorb は最大 HP に対する % (5 = 5%)。buffs はそのときの効果の ID の列。
+        { timestamp: T - 2_100, type: "calculateddamage", targetID: 3, packetID: 11, amount: 80_000, buffs: "1001191.1000049.1000049.", targetResources: { hitPoints: 52_000, maxHitPoints: 100_000, absorb: 5 } },
+        { timestamp: T - 2_000, type: "damage", targetID: 3, packetID: 11, abilityGameID: 40_001, amount: 52_000, absorbed: 5_000, overkill: 23_000, targetResources: { hitPoints: 0, maxHitPoints: 100_000, absorb: 0 } },
         // 別の人への被ダメージ (混ざっても読まない)。
         { timestamp: T, type: "damage", targetID: 4, packetID: 11, amount: 1, targetResources: { hitPoints: 1, maxHitPoints: 2 } },
       ] },
@@ -346,7 +348,15 @@ try {
         { timestamp: START + 1_000, type: "applybuff", targetID: 3, abilityGameID: 1_001_191 },
         { timestamp: START + 5_000, type: "applybuff", targetID: 3, abilityGameID: 1_001_500 },
         { timestamp: START + 9_000, type: "removebuff", targetID: 3, abilityGameID: 1_001_500 },
-        // 死亡と同じ時刻の一斉の解除では消さない。
+        // HP が 0 になった瞬間の一斉の解除 (致命の一撃の後・死亡の記録の前) では消さない。
+        { timestamp: START + 100_000, type: "applybuff", targetID: 3, abilityGameID: 1_001_362 },
+        { timestamp: T - 1_900, type: "removebuff", targetID: 3, abilityGameID: 1_001_362 },
+        // 一撃の計算 (calculateddamage) と当たり (damage) の間に外れた効果は出す
+        // (軽減は計算の時点で乗る)。
+        { timestamp: START + 110_000, type: "applybuff", targetID: 3, abilityGameID: 1_001_999 },
+        { timestamp: T - 2_050, type: "removebuff", targetID: 3, abilityGameID: 1_001_999 },
+        // 致命の一撃の後に掛かる蘇生待ち (Raise) は出さない。
+        { timestamp: T - 1_500, type: "applybuff", targetID: 3, abilityGameID: 1_000_148 },
         { timestamp: T, type: "removebuff", targetID: 3, abilityGameID: 1_001_191 },
       ] },
       g1: { data: [
@@ -361,16 +371,24 @@ try {
     check("ジョブは名前の表の subType", d.job, "WhiteMage");
     check("致命技は killingAbilityGameID の名前", d.ability, "Hard Hit");
     check("HP は致命の一撃の前 (対の calculateddamage)", [d.hp, d.maxHp], [52_000, 100_000]);
-    check("シールドは一撃の前の absorb", d.shield, 5_000);
+    check("シールドは一撃の前の absorb (最大 HP に対する %)", d.shield, 5);
     check(
-      "効果は死亡の手前まで再生 (外れたもの・他人のものは入らない)",
+      "効果は致命の一撃の手前まで再生 + 一撃の buffs (外れたもの・他人のもの・一撃の後のものは入らない)",
       d.auras.map((a) => [a.id, a.name, a.stacks]),
       [
         [1_001_191, "Rampart", null],
         [1_000_062, "Damage Down", null],
         [1_000_999, "Vulnerability Up", 2],
+        [1_001_362, null, null],
+        [1_001_999, null, null],
+        [1_000_049, null, null],
       ],
     );
+    check("一撃の計算と当たりの間に外れた効果も出す (計算の時刻まで再生)", d.auras.some((a) => a.id === 1_001_999), true);
+    check("一撃の後・死亡の記録の前に外れた効果も出す", d.auras.some((a) => a.id === 1_001_362), true);
+    check("一撃の後に掛かった蘇生待ちは出さない", d.auras.some((a) => a.id === 1_000_148), false);
+    check("一撃の buffs の重なりは 1 つにする", d.auras.filter((a) => a.id === 1_001_191).length, 1);
+    check("一撃の buffs の読み方", [m.parseHitBuffs("1001191.1000049.1000049."), m.parseHitBuffs("x..12.-3."), m.parseHitBuffs(null)], [[1_001_191, 1_000_049], [12], []]);
     check("ダメージダウン (汎用の 1000062)", d.damageDown, true);
     check("詳細あり", m.leadUpHasDetail([d]), true);
 
@@ -378,7 +396,7 @@ try {
     const noCalc = { damage: [report.d1.data[5]], auras: [] };
     const d2 = m.readLeadUpWindow(noCalc, wins[1], master, START);
     check("対が無ければ 被弾後の HP + 受けた量", d2.hp, 52_000);
-    check("対が無ければ シールドはその一撃で吸った量", d2.shield, 5_000);
+    check("対が無ければ シールドはその一撃で吸った量を % に直す", d2.shield, 5);
     check("付け外しが無ければ効果は空", d2.auras, []);
 
     // 窓が空 (被ダメージが取れなかった) でも、ジョブと致命技は出す。
