@@ -266,7 +266,7 @@ export function FflogsSyncSection({
     <CollapsibleSection
       id="fflogs-sync"
       icon={<BarChart3 className="h-3.5 w-3.5 text-amber-300" aria-hidden />}
-      title="FFLogs Sync"
+      title={m.fflogsSync.title}
     >
       {canEdit && (
         <>

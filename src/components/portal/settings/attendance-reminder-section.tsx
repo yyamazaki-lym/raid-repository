@@ -33,6 +33,7 @@ import {
 } from "@/lib/schedule/attendance-reminder-keys";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
+import { withWeekday } from "@/lib/schedule/attendance-times";
 import {
   CollapsibleSection,
   SectionBadge,
@@ -629,9 +630,12 @@ export function AttendanceReminderSection({
                 </p>
               )}
               <p>
-                {/* 2026-12-14: 英語表示では曜日を英語にする (表示だけ)。 */}
-                <strong>{localizeDateLabel(preview.rawDate, locale)}</strong>{" "}
-                {localizeDateLabel(`(${preview.dayOfWeek})`, locale)}{" "}
+                {/* 2026-12-14: 英語表示では曜日を英語にする (表示だけ)。
+                    2026-12-18: 日付の文字は曜日を含むので、曜日は無いときだけ足す
+                    (以前は「(土) 21:30~0:00 (土)」と 2 回出ていた)。 */}
+                <strong>
+                  {localizeDateLabel(withWeekday(preview.rawDate, preview.dayOfWeek), locale)}
+                </strong>{" "}
                 {m.attendanceReminder.previewAnswered(
                   preview.answered,
                   preview.total,

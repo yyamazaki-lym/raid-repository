@@ -82,6 +82,18 @@ Accessible par l'icône de personne dans l'en-tête. Elle n'affiche **que vos pr
 - **Thèmes** — sept thèmes d'extension, chacun avec son fond
 - **Une seule échelle de cinq couleurs partout** (`src/lib/perf-tone.ts`) — bon = emerald → lime → amber → orange → rose = mauvais. La même échelle sert aux PV restants, aux morts, aux barres de progression, aux symboles de présence et aux verrous hebdomadaires. ⚠ **La couleur ne porte jamais le sens à elle seule** (un chiffre ou un symbole l'accompagne toujours)
 
+### Pour les administrateurs
+
+Dans les paramètres (⚙️) et dans le menu de maintenance de la liste des contenus. Seuls les administrateurs les voient.
+
+- **État des tâches automatiques** — dernière exécution et résultat des tâches quotidiennes et horaires (import Discord, synchro FFLogs, instantané du planning, rappels de présence, avis de séance confirmée). La première exécution qui passe en échec peut être signalée sur Discord
+- **Journal des écrans d'erreur** — quand l'écran d'erreur s'affiche, la page, l'erreur et les pages ouvertes juste avant sont conservées, des plus récentes aux plus anciennes, 30 entrées au plus pendant 30 jours (on ne garde pas de qui venait l'écran)
+- **Textes des notifications** — écrivez vos propres textes pour les rappels et les avis de séance (avec la liste des variables ; vider le champ rétablit le texte par défaut)
+- **Export et import** — exportez chaque type de données en JSON. Avant l'import, voyez combien de lignes seraient ajoutées / modifiées / déjà identiques ; les lignes identiques ne sont pas réécrites
+- **Réinitialiser toutes les données** — choisissez d'abord s'il faut aussi effacer les paramètres ainsi que les rapports exclus et les rapprochements de présence (il faut taper `INITIALIZE`)
+- **Menu de maintenance** — lancez sur-le-champ l'import Discord, la récupération des infos vidéo, le recalcul des dates de clear, la récupération des miniatures et l'import de playlists YouTube
+- **Import manuel de rapports FFLogs** — collez une URL et attribuez-la à un contenu. Les rapports indésirables peuvent être exclus, et l'exclusion peut être levée plus tard
+
 ---
 
 ## Installation (résumé, 20–40 minutes)

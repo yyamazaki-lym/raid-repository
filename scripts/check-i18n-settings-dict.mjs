@@ -247,6 +247,28 @@ console.log("\n[分離の前提]");
   }
 }
 
+// 2026-12-18: 同じ節に名前が 2 つあった (ダイアログの見出しは直書きの「FFLogs Sync」、
+// コマンドパレットと文書は「FFLogs 連携」)。見出しは辞書から読み、パレットの名前と同じにする。
+console.log("\n[節の見出しとコマンドパレットの名前]");
+{
+  const coreSrc = readFileSync("src/lib/i18n/dict/core.ts", "utf8");
+  const sectionSrc = readFileSync("src/components/portal/settings/fflogs-sync-section.tsx", "utf8");
+  const titles = [...settingsSrc.matchAll(/fflogsSync: \{\s*(?:\/\/[^\n]*\n\s*)*title: "([^"]+)"/g)].map((m) => m[1]);
+  const palette = [...coreSrc.matchAll(/fflogsSync: "([^"]+)"/g)].map((m) => m[1]);
+  if (titles.length !== 2 || palette.length !== 2) {
+    fail(`FFLogs 連携の見出し (${titles.length} 個) かパレットの名前 (${palette.length} 個) を ja / en の 2 つずつ読めなかった`);
+  } else if (titles[0] !== palette[0] || titles[1] !== palette[1]) {
+    fail(`FFLogs 連携の見出し (${titles.join(" / ")}) とパレットの名前 (${palette.join(" / ")}) が違う`);
+  } else {
+    ok(`FFLogs 連携の見出しとパレットの名前が同じ (${titles.join(" / ")})`);
+  }
+  if (/title=\{m\.fflogsSync\.title\}/.test(sectionSrc) && !/title="FFLogs Sync"/.test(sectionSrc)) {
+    ok("FFLogs 連携の節は見出しを辞書から読む");
+  } else {
+    fail("fflogs-sync-section.tsx の見出しが辞書 (m.fflogsSync.title) を通っていない");
+  }
+}
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);

@@ -421,7 +421,7 @@ Settings for the practice-logs tab (the practice-log summary).
    4. Make sure `SECRET_ENCRYPTION_KEY` is set
       (tokens are stored encrypted with this key; without it they cannot be saved)
 3. Set them in both `.env.local` and Vercel, then create a new deployment (step 6-3)
-4. In the portal, ⚙️ → the **FFLogs** integration section: set the FFLogs user name and,
+4. In the portal, ⚙️ → the **FFLogs integration** section: set the FFLogs user name and,
    if you use OAuth, authorize with the connect button (one admin, once)
 
 ---

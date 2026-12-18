@@ -197,9 +197,13 @@ export function parseReminderMarkers(stored: string | null | undefined): string[
  * 表示名だけの列、`{date}` `{day}` `{time_start}` `{time_end}` は対象日、
  * `{site_url}` は portal の URL。`{schedule_block}` はスケジュールが 2 つ以上
  * あるときだけ `【スケジュール名】` (2026-10-02)。
+ *
+ * 2026-12-18: `{date}` (`raw_date`) は `2026/12/19(土) 21:30~0:00` の形で曜日を
+ * 含むので、既定の文面からは ` ({day})` を外した (曜日が 2 回出ていた)。
+ * `{day}` は自分で書く文面のために残す。
  */
 export const REMINDER_DEFAULT_TEMPLATE = `{mentions}
-⏰ {schedule_block}{date} ({day}) の出欠が未入力です
+⏰ {schedule_block}{date} の出欠が未入力です
 
 🕘 {time_start} 〜 {time_end}
 {site_url}`;
