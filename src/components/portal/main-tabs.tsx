@@ -18,6 +18,7 @@ export function MainTabs({
   initialCategories,
   userRoleIds,
   scheduleSourceMode,
+  canEdit,
 }: {
   initialCategories: Category[];
   /**
@@ -35,6 +36,11 @@ export function MainTabs({
    * dialog から sync/native に戻したら tab も自動復活する。
    */
   scheduleSourceMode: ScheduleSourceMode;
+  /**
+   * 2026-12-18: 管理者か (コマンドパレットが、管理者だけに出る設定の節を
+   * 候補に出すかを決める。表示だけで、書き込みの可否はサーバーが決める)。
+   */
+  canEdit: boolean;
 }) {
   const pathname = usePathname();
   const m = useMessages();
@@ -120,6 +126,7 @@ export function MainTabs({
             <CommandPalette
               categories={initialCategories}
               scheduleSourceMode={scheduleSourceMode}
+              canEdit={canEdit}
             />
           </div>
         </div>

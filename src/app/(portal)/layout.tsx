@@ -4,7 +4,7 @@ import { SiteHeader } from "@/components/portal/site-header";
 import { MainTabs } from "@/components/portal/main-tabs";
 import { MainActionSlotProvider } from "@/components/portal/action-slot";
 import { fetchCategories } from "@/lib/supabase/categories";
-import { getAuthorizedUserRoles } from "@/lib/server/auth";
+import { getAuthorizedUserRoles, getCurrentUserCanEdit } from "@/lib/server/auth";
 import { filterVisibleCategories } from "@/lib/category-visibility";
 import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
 
@@ -45,10 +45,14 @@ export default async function PortalLayout({
   // TODO #79: scheduleSourceMode を MainTabs に渡してスケジュール tab の
   // 出し分け (disabled モード時は非表示) を行う。getScheduleSourceMode は
   // React.cache 済なので page.tsx 側で再度呼ばれても DB クエリは 1 回。
-  const [result, userRoles, scheduleSourceMode] = await Promise.all([
+  // 2026-12-18: canEdit はコマンドパレットが管理者だけの設定の節を出し分けるため
+  // (表示だけ。書き込みは各 Server Action が管理者かを確かめる)。
+  // `requireDiscordMember` が cache 済みなので、ヘッダーと合わせても認証の解決は 1 回。
+  const [result, userRoles, scheduleSourceMode, canEdit] = await Promise.all([
     fetchCategories(),
     getAuthorizedUserRoles(),
     getScheduleSourceMode(),
+    getCurrentUserCanEdit(),
   ]);
   const visible = result.ok
     ? filterVisibleCategories(result.categories, userRoles)
@@ -67,6 +71,7 @@ export default async function PortalLayout({
           initialCategories={visible}
           userRoleIds={userRoles}
           scheduleSourceMode={scheduleSourceMode}
+          canEdit={canEdit}
         />
         {/* 1.9.30: max-width を 6xl (1152px) → 5xl (1024px) に絞る。
             PC 横幅が広すぎてカードや表が間延びして見える、という
