@@ -61,9 +61,12 @@ type CommandItem = {
 export function CommandPalette({
   categories,
   scheduleSourceMode,
+  canEdit,
 }: {
   categories: Category[];
   scheduleSourceMode: ScheduleSourceMode;
+  /** 管理者か (管理者だけに出る設定の節を候補に出すか。表示だけ)。 */
+  canEdit: boolean;
 }) {
   const router = useRouter();
   const m = useMessages();
@@ -79,8 +82,8 @@ export function CommandPalette({
   const optionId = (index: number) => `${listId}-option-${index}`;
 
   const items = useMemo(
-    () => buildItems({ categories, scheduleSourceMode, router, m, locale }),
-    [categories, scheduleSourceMode, router, m, locale],
+    () => buildItems({ categories, scheduleSourceMode, canEdit, router, m, locale }),
+    [categories, scheduleSourceMode, canEdit, router, m, locale],
   );
 
   const filtered = useMemo(() => {
@@ -315,37 +318,41 @@ function normalize(s: string): string {
  * `modes` は節が出るスケジュールの方式 (`settings-dialog.tsx` の出し分けと同じ。
  * 省略はどの方式でも出る節)。2026-12-18: 前は方式を見ずに 11 個とも出していて、
  * 同期式で「Discord 通知」などを選ぶと、ダイアログは開くが節が無かった。
+ * `adminOnly` は管理者にだけ出る節 (ダイアログが `canEdit &&` で出し分けるか、
+ * 節の部品が `if (!canEdit) return null` で何も描かない)。同じ日の 2 回目の変更で足した
+ * (前は権限を受け取っておらず、管理者でない人にも 6 つが候補に出て、選ぶとダイアログだけが開いた)。
  * 出し分けが合っているかは `scripts/check-i18n-settings-dict.mjs` が確かめる。
- * ⚠ 管理者だけに出る節 (過去の活動・データの初期化) は、パレットが権限を
- * 受け取っていないので、管理者でなくても候補に出る (選ぶとダイアログだけが開く)。
  */
 const SETTINGS_SECTIONS: Array<{
   id: string;
   key: keyof Messages["commandPalette"]["sections"];
   modes?: ScheduleSourceMode[];
+  adminOnly?: true;
 }> = [
   { id: "native-members", key: "members" },
   { id: "native-discord-notify", key: "discordNotify", modes: ["native"] },
-  { id: "attendance-reminder", key: "attendanceReminder", modes: ["sync", "native"] },
+  { id: "attendance-reminder", key: "attendanceReminder", modes: ["sync", "native"], adminOnly: true },
   { id: "native-choice-values", key: "choiceValues", modes: ["native"] },
   { id: "native-cancelled-sessions", key: "cancelledSessions", modes: ["native"] },
   { id: "fflogs-sync", key: "fflogsSync" },
-  { id: "logs-notify", key: "logsNotify" },
-  { id: "loot-window", key: "lootWindow" },
-  { id: "past-sessions", key: "pastSessions", modes: ["sync"] },
-  { id: "maintenance", key: "maintenance" },
-  { id: "danger-zone", key: "dangerZone" },
+  { id: "logs-notify", key: "logsNotify", adminOnly: true },
+  { id: "loot-window", key: "lootWindow", adminOnly: true },
+  { id: "past-sessions", key: "pastSessions", modes: ["sync"], adminOnly: true },
+  { id: "maintenance", key: "maintenance", adminOnly: true },
+  { id: "danger-zone", key: "dangerZone", adminOnly: true },
 ];
 
 function buildItems({
   categories,
   scheduleSourceMode,
+  canEdit,
   router,
   m,
   locale,
 }: {
   categories: Category[];
   scheduleSourceMode: ScheduleSourceMode;
+  canEdit: boolean;
   router: ReturnType<typeof useRouter>;
   m: Messages;
   locale: Locale;
@@ -417,6 +424,8 @@ function buildItems({
   for (const s of SETTINGS_SECTIONS) {
     // 今の方式では設定に出ない節は候補に出さない (選んでも開く節が無い)。
     if (s.modes && !s.modes.includes(scheduleSourceMode)) continue;
+    // 管理者でない人には、管理者だけの節を候補に出さない (同じく開く節が無い)。
+    if (s.adminOnly && !canEdit) continue;
     out.push({
       id: `settings:${s.id}`,
       label: `${m.commandPalette.openSettings} / ${m.commandPalette.sections[s.key]}`,

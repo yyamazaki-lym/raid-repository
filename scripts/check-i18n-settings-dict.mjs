@@ -263,14 +263,19 @@ console.log("\n[節の見出しとコマンドパレットの名前]");
     .filter((n) => n.endsWith(".tsx"))
     .map((n) => [`${sectionDir}/${n}`, read(`${sectionDir}/${n}`)]);
 
-  // パレットの節の一覧 (飛び先の id・名前のキー・出る方式)。
+  // パレットの節の一覧 (飛び先の id・名前のキー・出る方式・管理者だけか)。
   const listStart = paletteSrc.indexOf("const SETTINGS_SECTIONS");
   const listEnd = paletteSrc.indexOf("];", paletteSrc.indexOf("= [", listStart));
   const entries = [
     ...paletteSrc
       .slice(listStart, listEnd)
-      .matchAll(/\{ id: "([a-z-]+)", key: "([A-Za-z]+)"(?:, modes: \[([^\]]*)\])? \}/g),
-  ].map((x) => ({ id: x[1], key: x[2], modes: x[3] === undefined ? null : [...x[3].matchAll(/"([a-z]+)"/g)].map((y) => y[1]) }));
+      .matchAll(/\{ id: "([a-z-]+)", key: "([A-Za-z]+)"(?:, modes: \[([^\]]*)\])?(, adminOnly: true)? \}/g),
+  ].map((x) => ({
+    id: x[1],
+    key: x[2],
+    modes: x[3] === undefined ? null : [...x[3].matchAll(/"([a-z]+)"/g)].map((y) => y[1]),
+    adminOnly: x[4] !== undefined,
+  }));
 
   // パレットの名前 (ja・en の順に 2 つの表)。
   const names = [...coreSrc.matchAll(/\n {4}sections: \{([\s\S]*?)\n {4}\}/g)].map((x) =>
@@ -347,10 +352,18 @@ console.log("\n[節の見出しとコマンドパレットの名前]");
     const ALL = "disabled,native,sync";
     /** 部品の名前 → 節の id。 */
     const idOf = new Map();
+    /** 節の id → 部品が管理者でないと何も描かないか (`if (!canEdit) return null`)。 */
+    const selfHidden = new Map();
     for (const x of dialogSrc.matchAll(/import \{ (\w+Section) \} from "\.\/settings\/([a-z-]+)";/g)) {
-      const id = /<CollapsibleSection\s+id="([a-z-]+)"/.exec(read(`${sectionDir}/${x[2]}.tsx`));
-      if (id) idOf.set(x[1], id[1]);
+      const src = read(`${sectionDir}/${x[2]}.tsx`);
+      const id = /<CollapsibleSection\s+id="([a-z-]+)"/.exec(src);
+      if (id) {
+        idOf.set(x[1], id[1]);
+        selfHidden.set(id[1], /if \(!canEdit\) return null;/.test(src));
+      }
     }
+    /** 節の id → 管理者だけに出るか (ダイアログの条件に canEdit があるか、部品が自分で隠すか)。 */
+    const adminOf = new Map();
     /** 節の id → 出る方式 (ダイアログの直前の `{… && (` の条件から。条件が無ければ全部)。 */
     const shownIn = new Map();
     for (const x of dialogSrc.matchAll(/<(\w+Section)\b/g)) {
@@ -358,6 +371,7 @@ console.log("\n[節の見出しとコマンドパレットの名前]");
       if (!id) continue;
       const cond = /\{([^{}]*?)&&\s*\(\s*$/.exec(dialogSrc.slice(0, x.index));
       const c = cond ? cond[1] : "";
+      adminOf.set(id, /\bcanEdit\b/.test(c) || selfHidden.get(id) === true);
       shownIn.set(
         id,
         /mode === "native"/.test(c) ? "native"
@@ -386,6 +400,27 @@ console.log("\n[節の見出しとコマンドパレットの名前]");
       ok("パレットは今の方式で出ない節を候補から外す");
     } else {
       fail("command-palette.tsx の候補の組み立てが modes を見ていない (方式で出ない節も候補に出る)");
+    }
+    // 管理者だけに出る節 (同じ日の 2 回目。前は管理者でない人にも 6 つが候補に出た)。
+    let sameAdmin = 0;
+    for (const { id, adminOnly } of entries) {
+      const want = adminOf.get(id);
+      if (want === undefined) continue; // 節が見つからないことは上で落としている
+      if (want !== adminOnly) {
+        fail(`${id} の adminOnly (${adminOnly}) が、設定で管理者だけに出るか (${want}) と違う`);
+      } else {
+        sameAdmin += 1;
+      }
+    }
+    if (entries.length > 0 && sameAdmin === entries.length) {
+      const n = entries.filter((e) => e.adminOnly).length;
+      ok(`パレットの ${sameAdmin} 節とも、管理者だけか (${n} 節) が設定の出し分けと同じ`);
+    }
+    if (!entries.some((e) => e.adminOnly)) fail("adminOnly の節を 1 つも読めなかった (検査が壊れている)");
+    if (/if \(s\.adminOnly && !canEdit\) continue;/.test(paletteSrc)) {
+      ok("パレットは管理者でない人に管理者だけの節を出さない");
+    } else {
+      fail("command-palette.tsx の候補の組み立てが adminOnly を見ていない (管理者でない人にも出る)");
     }
   }
 
