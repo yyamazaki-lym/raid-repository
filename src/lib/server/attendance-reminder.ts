@@ -1,7 +1,7 @@
 import "server-only";
 import { discordFetch } from "@/lib/server/discord-api";
 import {
-  rawDateWithTimes,
+  dateLabelWithTimes,
   sessionStartUnixSeconds,
 } from "@/lib/schedule/attendance-times";
 
@@ -466,7 +466,8 @@ export async function buildReminderMessage(
     targets: preview.targets,
     // 文面の日付だけ、いまの時刻に合わせる (2026-12-10)。送信済みの印や
     // ボタンのキーは `preview.rawDate` (保存値) のまま使う。
-    rawDate: rawDateWithTimes(preview.rawDate, preview.startTime, preview.endTime),
+    // 2026-12-18: 既定の文面は時刻を {date} だけで出すので、時刻の無い形にも足す。
+    rawDate: dateLabelWithTimes(preview.rawDate, preview.startTime, preview.endTime),
     dayOfWeek: preview.dayOfWeek,
     startTime: preview.startTime,
     endTime: preview.endTime,

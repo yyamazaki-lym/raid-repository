@@ -26,6 +26,10 @@ import { recordCronRun } from "@/lib/server/cron-status";
  * `app_settings.native_schedule_discord_notify_enabled='false'` の
  * ときは早期 return (`{ ok: true, skipped: "disabled" }`) で Discord 投稿 0。
  *
+ * 2026-12-18 (監査 RG-5): スケジュールの方式が自前作成式でないとき (同期式・
+ * 使わない) は何も送らず、自動処理の記録に `mode not native` を残す。方式を
+ * 読めなかったときは失敗として記録する (`dispatchNoonNotifyForToday`)。
+ *
  * 2.x (2026-06-09): maxDuration を 60 → 300 に揃える (1 投稿あたりは軽量
  * だが、対象セッション数 × Discord API レイテンシで稀にスパイクする)。
  */
@@ -44,7 +48,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: result.reason }, { status: 503 });
   }
   // 毎時呼ばれ、通知時刻以外の回は投稿 0 (= skipped)。
-  await recordCronRun("notify-native-schedule", result.posted > 0 ? "ok" : "skipped");
+  // 2026-12-18 (RG-5): 方式が自前作成式でないときは理由 (`mode not native`) も残す
+  // (設定の「自動処理」で、方式で止めているのか送る予定が無いだけなのかが分かる)。
+  await recordCronRun(
+    "notify-native-schedule",
+    result.posted > 0 ? "ok" : "skipped",
+    result.skippedReason,
+  );
   return NextResponse.json({
     ok: true,
     posted: result.posted,

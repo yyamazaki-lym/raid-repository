@@ -201,11 +201,14 @@ export function parseReminderMarkers(stored: string | null | undefined): string[
  * 2026-12-18: `{date}` (`raw_date`) は `2026/12/19(土) 21:30~0:00` の形で曜日を
  * 含むので、既定の文面からは ` ({day})` を外した (曜日が 2 回出ていた)。
  * `{day}` は自分で書く文面のために残す。
+ *
+ * 同じ日に、時刻も `{date}` の 1 回だけにした (以前は次の「🕘 {time_start} 〜 {time_end}」の
+ * 行でもう一度出ていた)。`{date}` は時刻の無い古い形にも時刻を足して渡す
+ * (`dateLabelWithTimes`)。`{time_start}` / `{time_end}` は自分で書く文面のために残す。
  */
 export const REMINDER_DEFAULT_TEMPLATE = `{mentions}
 ⏰ {schedule_block}{date} の出欠が未入力です
 
-🕘 {time_start} 〜 {time_end}
 {site_url}`;
 
 /**

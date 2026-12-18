@@ -130,6 +130,34 @@ export function rawDateWithTimes(
   return same ? rawDate : `${m[1]} ${start}~${end}`;
 }
 
+/**
+ * Discord の文面に出す日付 (`{date}`) を、**時刻を必ず含む形**で返す (2026-12-18)。
+ *
+ * 時刻の付いた形は `rawDateWithTimes` と同じ (いまの時刻に合わせる)。時刻の
+ * 付いていない形 (古い行・手で入れた行) には、開始〜終了を ` 21:00~23:00` の形で
+ * 足す。時刻が解釈できなければ日付の文字のまま。
+ *
+ * 既定の文面は、時刻を `{date}` の 1 か所だけで出す (以前は「📅 … 21:30~0:00」の
+ * 次に「🕘 21:30 〜 0:00」の行もあり、時刻が 2 回出ていた)。時刻の無い形でも
+ * 時刻が消えないよう、この関数を通す。
+ */
+export function dateLabelWithTimes(
+  rawDate: string,
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
+): string {
+  if (TIME_RANGE_AT_END_RE.test(rawDate.trim())) {
+    return rawDateWithTimes(rawDate, startTime, endTime);
+  }
+  const start = normalizeAttendanceTime(startTime);
+  const end = normalizeAttendanceTime(endTime);
+  if (!start || !end) return rawDate;
+  return `${rawDate.trim()} ${start}~${end}`;
+}
+
+/** 日付の文字の末尾に `21:30~0:00` の形の時刻があるか (`rawDateWithTimes` と同じ形)。 */
+const TIME_RANGE_AT_END_RE = /^(.*\S)\s+(\d{1,2}:\d{2})\s*[~〜]\s*(\d{1,2}:\d{2})$/;
+
 /** 日付の文字に、括弧つきの曜日 (`(土)`・`（土）`・英語表示の `(Sat)`) が入っているか。 */
 const WEEKDAY_IN_PARENS_RE = /[(（](?:[月火水木金土日]|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[)）]/;
 
