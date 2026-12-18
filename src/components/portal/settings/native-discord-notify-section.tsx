@@ -263,7 +263,7 @@ export function NativeDiscordNotifySection({
     <CollapsibleSection
       id="native-discord-notify"
       icon={<Bell className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />}
-      title="Native Schedule Discord Notify"
+      title={m.nativeDiscordNotify.title}
       badge={
         <SectionBadge state={!loaded ? "loading" : enabled ? "on" : "off"}>
           {!loaded ? "…" : enabled ? "ON" : "OFF"}

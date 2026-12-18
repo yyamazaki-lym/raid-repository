@@ -46,7 +46,7 @@ export function DangerZoneSection({
         id="danger-zone"
         tone="danger"
         icon={<AlertTriangle className="h-3.5 w-3.5" aria-hidden />}
-        title="Danger Zone"
+        title={m.dangerZone.title}
       >
         {/* 全 logs URL クリア — FflogsSyncSection から集約 (2026-07-01)。
             全データ初期化ほど破壊的ではないので outline ボタンで軽めに。 */}

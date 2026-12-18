@@ -102,7 +102,7 @@ export function ScheduleSourceModeSection({
           aria-hidden
         />
         <span className="font-mono text-[11px] tracking-[0.22em] text-muted-foreground uppercase">
-          Schedule Source Mode
+          {m.scheduleSourceMode.title}
         </span>
       </header>
 

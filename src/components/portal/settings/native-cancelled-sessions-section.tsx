@@ -101,7 +101,7 @@ export function NativeCancelledSessionsSection({
       icon={
         <Archive className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
       }
-      title="Native Schedule Cancelled Sessions"
+      title={m.nativeCancelled.title}
     >
       <p className="text-[12px] leading-relaxed text-muted-foreground">
         {m.nativeCancelled.description}

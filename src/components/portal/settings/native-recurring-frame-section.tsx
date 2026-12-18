@@ -82,7 +82,7 @@ export function NativeRecurringFrameSection({
       <header className="flex items-center gap-2 border-b border-border/30 pb-2">
         <CalendarRange className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
         <span className="font-mono text-[11px] tracking-[0.22em] text-muted-foreground uppercase">
-          Recurring Slot
+          {m.nativeRecurring.title}
         </span>
       </header>
 

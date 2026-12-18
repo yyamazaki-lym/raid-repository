@@ -289,7 +289,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
       icon={
         <History className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
       }
-      title="Past Sessions from Discord"
+      title={m.pastSessions.title}
     >
       <div className="flex flex-col gap-2">
         <Label

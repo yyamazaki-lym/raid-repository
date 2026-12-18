@@ -247,25 +247,174 @@ console.log("\n[分離の前提]");
   }
 }
 
-// 2026-12-18: 同じ節に名前が 2 つあった (ダイアログの見出しは直書きの「FFLogs Sync」、
-// コマンドパレットと文書は「FFLogs 連携」)。見出しは辞書から読み、パレットの名前と同じにする。
+// 2026-12-18: 同じ節に名前が 2 つあった。ダイアログの見出しは直書きの英語 (「FFLogs Sync」
+// 「Members」「Danger Zone」ほか、日本語の表示でも英語のまま)、コマンドパレットと文書は
+// 「FFLogs 連携」「メンバー一覧」「データの初期化」ほか。辞書の見出しとパレットの名前が
+// 少し違う節もあった (「週制限の消化ウィンドウ」と「週制限のウィンドウ」)。
+// パレットに載る節はどれも、見出しを辞書から読み、その日本語・英語がパレットの名前と同じにする。
 console.log("\n[節の見出しとコマンドパレットの名前]");
 {
-  const coreSrc = readFileSync("src/lib/i18n/dict/core.ts", "utf8");
-  const sectionSrc = readFileSync("src/components/portal/settings/fflogs-sync-section.tsx", "utf8");
-  const titles = [...settingsSrc.matchAll(/fflogsSync: \{\s*(?:\/\/[^\n]*\n\s*)*title: "([^"]+)"/g)].map((m) => m[1]);
-  const palette = [...coreSrc.matchAll(/fflogsSync: "([^"]+)"/g)].map((m) => m[1]);
-  if (titles.length !== 2 || palette.length !== 2) {
-    fail(`FFLogs 連携の見出し (${titles.length} 個) かパレットの名前 (${palette.length} 個) を ja / en の 2 つずつ読めなかった`);
-  } else if (titles[0] !== palette[0] || titles[1] !== palette[1]) {
-    fail(`FFLogs 連携の見出し (${titles.join(" / ")}) とパレットの名前 (${palette.join(" / ")}) が違う`);
-  } else {
-    ok(`FFLogs 連携の見出しとパレットの名前が同じ (${titles.join(" / ")})`);
+  const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const coreSrc = read("src/lib/i18n/dict/core.ts");
+  const paletteSrc = read("src/components/portal/command-palette.tsx");
+  const dictSrcs = ["settings", "content", "core", "logs"].map((f) => read(`src/lib/i18n/dict/${f}.ts`));
+  const sectionDir = "src/components/portal/settings";
+  const sectionSrcs = readdirSync(sectionDir)
+    .filter((n) => n.endsWith(".tsx"))
+    .map((n) => [`${sectionDir}/${n}`, read(`${sectionDir}/${n}`)]);
+
+  // パレットの節の一覧 (飛び先の id・名前のキー・出る方式)。
+  const listStart = paletteSrc.indexOf("const SETTINGS_SECTIONS");
+  const listEnd = paletteSrc.indexOf("];", paletteSrc.indexOf("= [", listStart));
+  const entries = [
+    ...paletteSrc
+      .slice(listStart, listEnd)
+      .matchAll(/\{ id: "([a-z-]+)", key: "([A-Za-z]+)"(?:, modes: \[([^\]]*)\])? \}/g),
+  ].map((x) => ({ id: x[1], key: x[2], modes: x[3] === undefined ? null : [...x[3].matchAll(/"([a-z]+)"/g)].map((y) => y[1]) }));
+
+  // パレットの名前 (ja・en の順に 2 つの表)。
+  const names = [...coreSrc.matchAll(/\n {4}sections: \{([\s\S]*?)\n {4}\}/g)].map((x) =>
+    Object.fromEntries([...x[1].matchAll(/\n {6}([A-Za-z]+): "([^"]+)"/g)].map((y) => [y[1], y[2]])),
+  );
+
+  /** `<CollapsibleSection id="…" … title=…>` の見出しの式 (無ければ null)。 */
+  function titleExpr(id) {
+    for (const [f, src] of sectionSrcs) {
+      const hit = new RegExp(`<CollapsibleSection\\s+id="${id}"[\\s\\S]*?\\btitle=(\\{[^}\\n]*\\}|"[^"\\n]*")`).exec(src);
+      if (hit) return { file: f, expr: hit[1] };
+    }
+    return null;
   }
-  if (/title=\{m\.fflogsSync\.title\}/.test(sectionSrc) && !/title="FFLogs Sync"/.test(sectionSrc)) {
-    ok("FFLogs 連携の節は見出しを辞書から読む");
+
+  /** 辞書の節の直下の `title:` (ja・en の順)。 */
+  function dictTitles(sec) {
+    const out = [];
+    for (const src of dictSrcs) {
+      let from = 0;
+      for (;;) {
+        const start = src.indexOf(`\n  ${sec}: {`, from);
+        if (start < 0) break;
+        const end = src.indexOf("\n  },", start);
+        const t = /\n {4}title: "([^"]+)"/.exec(src.slice(start, end < 0 ? undefined : end));
+        if (t) out.push(t[1]);
+        from = start + 1;
+      }
+    }
+    return out;
+  }
+
+  if (entries.length < 11 || names.length !== 2) {
+    fail(`パレットの節 (${entries.length} 個) か名前の表 (${names.length} 個) を読めなかった (検査が壊れている)`);
   } else {
-    fail("fflogs-sync-section.tsx の見出しが辞書 (m.fflogsSync.title) を通っていない");
+    const keys = entries.map((e) => e.key).sort().join(",");
+    for (const [i, lang] of [[0, "ja"], [1, "en"]]) {
+      if (Object.keys(names[i]).sort().join(",") !== keys) {
+        fail(`パレットの名前の表 (${lang}) のキーが節の一覧と違う`);
+      }
+    }
+    let same = 0;
+    for (const { id, key } of entries) {
+      const t = titleExpr(id);
+      if (!t) {
+        fail(`パレットの「${names[0][key]}」(${id}) の節が見つからない (CollapsibleSection の id が違う)`);
+        continue;
+      }
+      const ref = /^\{m\.([A-Za-z]+)\.title\}$/.exec(t.expr);
+      if (!ref) {
+        fail(`${t.file} の見出し ${t.expr} が辞書の title を通っていない (直書きは日本語の表示でもそのまま出る)`);
+        continue;
+      }
+      const titles = dictTitles(ref[1]);
+      if (titles.length !== 2) {
+        fail(`辞書の ${ref[1]}.title を ja / en の 2 つ読めなかった (${titles.length} 個)`);
+      } else if (titles[0] !== names[0][key] || titles[1] !== names[1][key]) {
+        fail(
+          `${id} の見出し (${titles.join(" / ")}) とパレットの名前 (${names[0][key]} / ${names[1][key]}) が違う`,
+        );
+      } else {
+        same += 1;
+      }
+    }
+    if (same === entries.length) {
+      ok(`パレットに載る ${same} 節とも、見出しを辞書から読み、パレットの名前と同じ`);
+    }
+  }
+
+  // パレットの出し分け (`modes`) が、設定のダイアログの出し分け (`mode === …` の条件) と同じか。
+  // 違うと、選んでもダイアログに節が無い候補が出る (2026-12-18 まで、同期式で「Discord 通知」など)。
+  {
+    const dialogSrc = read("src/components/portal/settings-dialog.tsx");
+    const ALL = "disabled,native,sync";
+    /** 部品の名前 → 節の id。 */
+    const idOf = new Map();
+    for (const x of dialogSrc.matchAll(/import \{ (\w+Section) \} from "\.\/settings\/([a-z-]+)";/g)) {
+      const id = /<CollapsibleSection\s+id="([a-z-]+)"/.exec(read(`${sectionDir}/${x[2]}.tsx`));
+      if (id) idOf.set(x[1], id[1]);
+    }
+    /** 節の id → 出る方式 (ダイアログの直前の `{… && (` の条件から。条件が無ければ全部)。 */
+    const shownIn = new Map();
+    for (const x of dialogSrc.matchAll(/<(\w+Section)\b/g)) {
+      const id = idOf.get(x[1]);
+      if (!id) continue;
+      const cond = /\{([^{}]*?)&&\s*\(\s*$/.exec(dialogSrc.slice(0, x.index));
+      const c = cond ? cond[1] : "";
+      shownIn.set(
+        id,
+        /mode === "native"/.test(c) ? "native"
+          : /mode === "sync"/.test(c) ? "sync"
+            : /mode !== "disabled"/.test(c) ? "native,sync"
+              : /\bmode\b/.test(c) ? `読めない条件 (${c.trim()})`
+                : ALL,
+      );
+    }
+    let sameModes = 0;
+    for (const { id, modes } of entries) {
+      const want = shownIn.get(id);
+      const have = modes === null ? ALL : [...modes].sort().join(",");
+      if (want === undefined) {
+        fail(`設定のダイアログに ${id} の節が見つからない`);
+      } else if (want !== have) {
+        fail(`${id} がパレットに出る方式 (${have}) と設定に出る方式 (${want}) が違う`);
+      } else {
+        sameModes += 1;
+      }
+    }
+    if (entries.length > 0 && sameModes === entries.length) {
+      ok(`パレットの ${sameModes} 節とも、候補に出る方式が設定のダイアログの出し分けと同じ`);
+    }
+    if (/if \(s\.modes && !s\.modes\.includes\(scheduleSourceMode\)\) continue;/.test(paletteSrc)) {
+      ok("パレットは今の方式で出ない節を候補から外す");
+    } else {
+      fail("command-palette.tsx の候補の組み立てが modes を見ていない (方式で出ない節も候補に出る)");
+    }
+  }
+
+  // パレットに載らない節も、見出しの直書きはしない (日本語の表示で英語のまま出る)。
+  // 節ごとに、開きタグの後の最初の title= を見る (同じファイルの次の節を飛ばさないように)。
+  const literal = [];
+  let seen = 0;
+  for (const [f, src] of sectionSrcs) {
+    for (const x of src.matchAll(/<CollapsibleSection\s+id="([a-z-]+)"/g)) {
+      seen += 1;
+      const first = /\btitle=(["{])([^"\n]*)/.exec(src.slice(x.index));
+      if (first && first[1] === '"') literal.push(`${f} (${x[1]}: ${first[2]})`);
+    }
+  }
+  if (seen < 11) fail(`設定の節を ${seen} 個しか読めなかった (検査が壊れている)`);
+  // 畳めない節 (`<header>` の中の見出し) も同じ。2026-12-18 まで「Schedule Source Mode」
+  // 「Native Schedules」「Recurring Slot」ほか 5 つが直書きの英語だった。
+  let headers = 0;
+  for (const [f, src] of sectionSrcs) {
+    for (const x of src.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
+      headers += 1;
+      for (const t of x[0].matchAll(/>\s*([^<>{}\s][^<>{}]*?)\s*</g)) literal.push(`${f} (見出し: ${t[1]})`);
+    }
+  }
+  if (headers < 5) fail(`畳めない節の見出しを ${headers} 個しか読めなかった (検査が壊れている)`);
+  if (literal.length === 0) {
+    ok("設定の節の見出しに直書きの文字は無い");
+  } else {
+    for (const l of literal) fail(`見出しが直書き: ${l}`);
   }
 }
 

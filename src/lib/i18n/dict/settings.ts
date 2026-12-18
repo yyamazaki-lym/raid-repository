@@ -33,7 +33,10 @@ export const ja = {
   },
   // ---- schedule-source-mode-section.tsx ----
   scheduleSourceMode: {
-    legend: "スケジュールソースモード",
+    // 2026-12-18: 節の見出し (前は「Schedule Source Mode」を直書き)。読み上げ用の legend も同じ名前にした
+    // (前は「スケジュールソースモード」)。`docs/setup.md` の手順 7-1 の呼び方と同じ。
+    title: "スケジュールの方式",
+    legend: "スケジュールの方式",
     syncLabel: "同期式 (既存)",
     syncDescription:
       "外部サイト character-sheets.appspot.com の URL を登録して同期。これまで通りの挙動。",
@@ -49,6 +52,8 @@ export const ja = {
   },
   // ---- schedule-source-section.tsx ----
   scheduleSource: {
+    // 2026-12-18: 節の見出し (前は「Schedule Source」を直書き)。同期式でだけ出る節。
+    title: "同期するスケジュール",
     urlLabel: "スケジュールを追加",
     listLabel: "登録済みスケジュール",
     loading: "読み込み中…",
@@ -100,6 +105,8 @@ export const ja = {
   },
   // ---- native-schedules-section.tsx ----
   nativeSchedules: {
+    // 2026-12-18: 節の見出し (前は「Native Schedules」を直書き)。自前作成式でだけ出る節。
+    title: "スケジュールの一覧",
     description:
       "予定と出欠はスケジュールごとに分かれます。メンバー・既定時刻・定期枠・凡例・日付メモは全スケジュール共通です。通知や催促、出席サマリーは全スケジュールの予定が対象で、通知と催促にはスケジュール名が入ります。",
     loading: "読み込み中…",
@@ -160,6 +167,9 @@ export const ja = {
   },
   // ---- past-sessions-section.tsx ----
   pastSessions: {
+    // 2026-12-18: 節の見出し (前は両方の言語で「Past Sessions from Discord」を直に書いていた)。
+    // コマンドパレットの名前 (`core.ts` の `commandPalette.sections`) と同じにする。
+    title: "過去の活動",
     channelLabel: "スケジュール通知チャンネル ID（任意）",
     channelPlaceholder: "例: 1234567890123456789",
     channelHelpBefore:
@@ -242,6 +252,8 @@ export const ja = {
   },
   // ---- native-members-section.tsx ----
   nativeMembers: {
+    // 2026-12-18: 節の見出し (前は「Members」を直書き)。パレットの名前と同じにする。
+    title: "メンバー一覧",
     keyReason:
       "Discord ID (17〜20 桁の数字) またはローカルキー (local_<英数字>, 3〜32 文字) を入力してください",
     errDisplayName: "表示名を入力してください",
@@ -331,6 +343,9 @@ export const ja = {
   },
   // ---- native-choice-values-section.tsx ----
   nativeChoices: {
+    // 2026-12-18: 節の見出しと入力欄の名前 (前は「Native Schedule Choice Values」を直書き)。
+    // パレットの名前と同じにする。
+    title: "出欠の凡例",
     toastSaved: (n: number) => `凡例を保存しました (${n} 項目)`,
     toastReset: "凡例を既定値に戻しました",
     confirmResetTitle: "凡例を既定値に戻す",
@@ -344,6 +359,9 @@ export const ja = {
   },
   // ---- native-cancelled-sessions-section.tsx ----
   nativeCancelled: {
+    // 2026-12-18: 節の見出し (前は「Native Schedule Cancelled Sessions」を直書き)。
+    // パレットの名前と同じにする。
+    title: "中止した候補日",
     decisionLabel: "確定 (DECISION)",
     candidateLabel: "候補 (CANDIDATE)",
     confirmTitle: "ステータスを戻す",
@@ -360,6 +378,8 @@ export const ja = {
   },
   // ---- native-default-raid-time-section.tsx ----
   nativeRaidTime: {
+    // 2026-12-18: 節の見出し (前は「Native Default Raid Time」を直書き)。
+    title: "既定の時刻",
     errSameTime: "開始時刻と終了時刻が同じです",
     errFormat: "時刻は HH:MM 形式で入力してください",
     toastDetail: (updated: number, deletedSuffix: string) =>
@@ -376,6 +396,9 @@ export const ja = {
   },
   // ---- native-discord-notify-section.tsx ----
   nativeDiscordNotify: {
+    // 2026-12-18: 節の見出し (前は「Native Schedule Discord Notify」を直書き)。
+    // パレットの名前と同じにする。
+    title: "Discord 通知",
     toastOnDecisionOn: "確定時の自動通知を ON にしました",
     toastOnDecisionOff: "確定時の自動通知を OFF にしました",
     errTemplateTooLong: "テンプレートは 2000 文字以内で入力してください",
@@ -877,6 +900,9 @@ export const ja = {
   },
   // ---- danger-zone-section.tsx ----
   dangerZone: {
+    // 2026-12-18: 節の見出し (前は「Danger Zone」を直書き)。パレットの名前と同じにする。
+    // 確認のダイアログの見出し (`dataInit.title` = 全データ初期化) とは別。
+    title: "データの初期化",
     clearLogsDescription:
       "動画 / 過去予定に紐づいた FFLogs レポート URL をすべて削除します（自動紐づけ + 手動紐づけの両方が対象）。過去の誤紐づけをリセットしたいときに使います。",
     confirmClearTitle: "全ての logs URL をクリアしますか？",
@@ -1058,6 +1084,7 @@ export const en: SettingsMessages = {
     toastSaved: "Settings saved (shared with everyone)",
   },
   scheduleSourceMode: {
+    title: "Schedule source mode",
     legend: "Schedule source mode",
     syncLabel: "Sync (legacy)",
     syncDescription:
@@ -1073,6 +1100,7 @@ export const en: SettingsMessages = {
     adminRequired: "Changing the mode requires the ADMIN role.",
   },
   scheduleSource: {
+    title: "Schedule source",
     urlLabel: "Add a schedule",
     listLabel: "Registered schedules",
     loading: "Loading…",
@@ -1119,6 +1147,7 @@ export const en: SettingsMessages = {
       "to appear. If nobody has opened the page for a while, reload once more to see the latest.",
   },
   nativeSchedules: {
+    title: "Schedules",
     description:
       "Sessions and attendance are per schedule. Members, default times, recurring days, the legend and date memos are shared across all schedules. Notifications, reminders and the attendance summary cover every schedule, and notifications and reminders include the schedule name.",
     loading: "Loading…",
@@ -1168,6 +1197,7 @@ export const en: SettingsMessages = {
     toastSwitched: (name) => `Switched to "${name}"`,
   },
   pastSessions: {
+    title: "Past sessions",
     channelLabel: "Schedule notification channel ID (optional)",
     channelPlaceholder: "e.g. 1234567890123456789",
     channelHelpBefore:
@@ -1243,6 +1273,7 @@ export const en: SettingsMessages = {
     toastSnapshotCleanup: (base, n) => `${base} / candidate cleanup ${n}`,
   },
   nativeMembers: {
+    title: "Members",
     keyReason:
       "Enter a Discord ID (17–20 digits) or a local key (local_<alphanumeric>, 3–32 chars)",
     errDisplayName: "Enter a display name",
@@ -1325,6 +1356,7 @@ export const en: SettingsMessages = {
     unresolvedAssignAria: (name) => `Assign "${name}" as a member's log name`,
   },
   nativeChoices: {
+    title: "Attendance legend",
     toastSaved: (n) => `Legend saved (${n} ${plural(n, "item")})`,
     toastReset: "Legend reset to default",
     confirmResetTitle: "Reset legend to default",
@@ -1337,6 +1369,7 @@ export const en: SettingsMessages = {
     resetButton: "Reset to default",
   },
   nativeCancelled: {
+    title: "Cancelled candidate dates",
     decisionLabel: "confirmed (DECISION)",
     candidateLabel: "candidate (CANDIDATE)",
     confirmTitle: "Restore status",
@@ -1351,6 +1384,7 @@ export const en: SettingsMessages = {
     restoreDecision: "Back to confirmed",
   },
   nativeRaidTime: {
+    title: "Default raid time",
     errSameTime: "Start and end time are the same",
     errFormat: "Enter times as HH:MM",
     toastDetail: (updated, deletedSuffix) =>
@@ -1366,6 +1400,7 @@ export const en: SettingsMessages = {
     jstNoteAfter: ") are allowed.",
   },
   nativeDiscordNotify: {
+    title: "Discord notifications",
     toastOnDecisionOn: "Notify on confirmation turned ON",
     toastOnDecisionOff: "Notify on confirmation turned OFF",
     errTemplateTooLong: "Template must be 2000 characters or fewer",
@@ -1823,6 +1858,7 @@ export const en: SettingsMessages = {
     userFieldsSummary: (n) => `User type fields (introspect, ${n})`,
   },
   dangerZone: {
+    title: "Data reset",
     clearLogsDescription:
       "Removes every FFLogs report URL linked to videos / past sessions (both automatic and manual links). Use it to reset past mislinks.",
     confirmClearTitle: "Clear all logs URLs?",
