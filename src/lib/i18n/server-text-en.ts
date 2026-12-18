@@ -445,6 +445,9 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Invalid notification type",
     "通知先チャンネル ID 未設定":
       "The notification channel ID is not set",
+    // 2026-12-18 (RG-5): 開催確定の通知の自動処理が、方式を読めなかったとき。
+    "スケジュールの方式を読めませんでした":
+      "Could not read the schedule mode",
     "通知時刻は 0〜23 の整数です":
       "The notification hour must be an integer from 0 to 23",
     "週が切り替わりました。ページを再読み込みしてください":

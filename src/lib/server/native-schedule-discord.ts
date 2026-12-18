@@ -2,16 +2,17 @@ import "server-only";
 import { discordFetch } from "@/lib/server/discord-api";
 import { clampDiscordContent } from "@/lib/schedule/attendance-reminder-core";
 import {
+  dateLabelWithTimes,
   discordTimestamp,
   formatAttendanceTimesHint,
   normalizeAttendanceTime,
-  rawDateWithTimes,
   sessionStartUnixSeconds,
   withWeekday,
 } from "@/lib/schedule/attendance-times";
 
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
-import { fetchAppSetting } from "@/lib/supabase/app-settings";
+import { fetchAppSetting, readAppSettingStrict } from "@/lib/supabase/app-settings";
+import { SCHEDULE_SOURCE_MODE_KEY } from "@/lib/schedule/settings-keys";
 import { APP_UTC_OFFSET_MS } from "@/lib/app-timezone";
 // Discord mention の発火トリガーを無害化する二次防御 (2.8 follow-up)。
 // 通知本文に入るユーザー/admin 入力 (note / display_name / symbol) に適用する。
@@ -57,7 +58,13 @@ const JST_OFFSET_MS = APP_UTC_OFFSET_MS;
 const DEFAULT_NOTIFY_HOUR = 12;
 
 export type DispatchResult =
-  | { ok: true; posted: number; skipped: number }
+  | {
+      ok: true;
+      posted: number;
+      skipped: number;
+      /** 何もせずに終えた理由 (自動処理の記録に残す。2026-12-18、RG-5)。 */
+      skippedReason?: string;
+    }
   | { ok: false; reason: string };
 
 type NotifySessionInput = {
@@ -237,6 +244,20 @@ export async function notifyNativeScheduleSession(
 
 /** cron entry。今日 (JST) の DECISION セッションを順次 notify。 */
 export async function dispatchNoonNotifyForToday(): Promise<DispatchResult> {
+  // 2026-12-18 (監査 RG-5): スケジュールの方式が自前作成式のときだけ送る。
+  // 以前は方式を見ずに自前作成式の表の確定を拾っていた。同期式・使わないでは
+  // 設定にこの通知の節が出ない (ON/OFF もチャンネルも画面から変えられない) ので、
+  // 前に自前作成式で使っていた表に今日の確定が残っていると、見えない設定のまま
+  // 送られ得た。値が無いときは同期式 (`getScheduleSourceMode` と同じ既定)。
+  // 読み取りの失敗は「失敗」で返す (同期式とみなして黙って止めない。毎時やり直す)。
+  const mode = await readAppSettingStrict(SCHEDULE_SOURCE_MODE_KEY);
+  if (!mode.ok) {
+    return { ok: false, reason: "スケジュールの方式を読めませんでした" };
+  }
+  if ((mode.value ?? "sync") !== "native") {
+    return { ok: true, posted: 0, skipped: 0, skippedReason: "mode not native" };
+  }
+
   const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
   if (!botToken) {
     return { ok: false, reason: "DISCORD_BOT_TOKEN 未設定" };
@@ -448,7 +469,8 @@ async function buildMessage(
   const startUnix = sessionStartUnixSeconds(session.raw_date, startTime);
   // 文面に出す日付。`raw_date` は作った時の時刻入りの文字列なので、いまの
   // 時刻に合わせてから出す (2026-12-10、`rawDateWithTimes` の説明を参照)。
-  const dateLabel = rawDateWithTimes(session.raw_date, startTime, endTime);
+  // 2026-12-18: 時刻の無い古い形にも時刻を足す (既定の文面は時刻をここだけで出す)。
+  const dateLabel = dateLabelWithTimes(session.raw_date, startTime, endTime);
   const discordTime = discordTimestamp(startUnix, "F");
   const discordRelative = discordTimestamp(startUnix, "R");
 
@@ -506,12 +528,10 @@ async function buildMessage(
   lines.push("");
   // 2026-12-18: `raw_date` は曜日を含むので、曜日は無いときだけ足す
   // (以前は「📅 2026/12/19(土) 21:30~0:00 (土)」と 2 回出ていた)。
-  lines.push(`📅 ${withWeekday(dateLabel, session.day_of_week)}`);
-  lines.push(
-    discordRelative
-      ? `🕘 ${startTime} 〜 ${endTime} (${discordRelative})`
-      : `🕘 ${startTime} 〜 ${endTime}`,
-  );
+  // 同じ日に、時刻もこの行の 1 回だけにした (以前は次の「🕘 21:30 〜 0:00」の
+  // 行でもう一度出ていた)。相対の表記 (「3 時間後」) はこの行の後ろに付ける。
+  const dateLine = `📅 ${withWeekday(dateLabel, session.day_of_week)}`;
+  lines.push(discordRelative ? `${dateLine} (${discordRelative})` : dateLine);
   if (note) {
     lines.push(`📝 ${note}`);
   }

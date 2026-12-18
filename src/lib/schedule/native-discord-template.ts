@@ -10,7 +10,8 @@
  *
  * Placeholder 一覧:
  *   {mention}    : roleId 設定時 `<@&{roleId}> `、未設定時は空文字
- *   {date}       : `raw_date` (例 `2026/05/13(水) 21:00~23:00`。曜日を含む)
+ *   {date}       : `raw_date` (例 `2026/05/13(水) 21:00~23:00`。曜日と時刻を含む。
+ *                  時刻の無い古い行には開始〜終了を足す — `dateLabelWithTimes`)
  *   {day}        : `day_of_week` (例 `水`。2026-12-18 に既定の文面からは外した —
  *                  `{date}` が曜日を含み、「(水) 21:00~23:00 (水)」と 2 回出ていた)
  *   {time_start} : 開始時刻 HH:MM (NULL なら default で COALESCE 済)
@@ -31,12 +32,15 @@
  *   {schedule_block} : `【スケジュール名】` (1 つのときは空文字)。テンプレートに
  *                      どちらも無く、スケジュールが 2 つ以上あるときは、本文の
  *                      先頭に `【スケジュール名】` の行が付く
+ *
+ * 2026-12-18: 時刻は `{date}` の 1 か所だけにした。以前は「📅 2026/12/19(土) 21:30~0:00」の
+ * 次に「🕘 21:30 〜 0:00 (3 時間後)」の行があり、時刻が 2 回出ていた。相対の表記は
+ * 日付の行の後ろに付ける。`{time_start}` / `{time_end}` は自分で書く文面のために残す。
  */
 export const NATIVE_DISCORD_DEFAULT_TEMPLATE = [
   "{mention}{schedule_block}本日の固定活動予定日です",
   "",
-  "📅 {date}",
-  "🕘 {time_start} 〜 {time_end}{discord_relative_block}",
+  "📅 {date}{discord_relative_block}",
   "{note_block}",
   "{attendance}",
   "",

@@ -105,22 +105,40 @@ try {
     check("曜日の無い日付には足す", w("2026/12/19 21:30~0:00", "土"), "2026/12/19 21:30~0:00 (土)");
     check("曜日が空なら日付のまま", [w("2026/12/19 21:30~0:00", ""), w("2026/12/19", null)], ["2026/12/19 21:30~0:00", "2026/12/19"]);
     check("時刻の括弧 (例: (21:30)) は曜日と見なさない", w("2026/12/19 (21:30)", "土"), "2026/12/19 (21:30) (土)");
-    const notify = readFileSync("src/lib/server/native-schedule-discord.ts", "utf8");
+    // 2026-12-18: 既定の文面は時刻を {date} の 1 か所だけで出すので、{date} は時刻を必ず含む。
+    const d = times.dateLabelWithTimes;
+    check("時刻の付いた形は rawDateWithTimes と同じ", [d("2026/12/10(木) 21:00~23:00", "22:00", "23:30"), d("2026/10/07(水) 22:00~0:00", "22:00", "00:00")], ["2026/12/10(木) 22:00~23:30", "2026/10/07(水) 22:00~0:00"]);
+    check("時刻の付いていない形には開始〜終了を足す", d("2026/12/10(木)", "22:00", "23:00"), "2026/12/10(木) 22:00~23:00");
+    check("時刻の付いていない形で時刻が解釈できなければそのまま", [d("2026/12/10(木)", null, "23:00"), d("2026/12/10(木)", "25:00", "23:00")], ["2026/12/10(木)", "2026/12/10(木)"]);
+    check("全角の 〜 の時刻も時刻の付いた形と見る", d("2026/12/10(木) 21:00〜23:00", "21:00", "23:00"), "2026/12/10(木) 21:00〜23:00");
+    const notify = readFileSync("src/lib/server/native-schedule-discord.ts", "utf8").replace(/\r\n/g, "\n");
     check(
       "確定の通知: {date} と既定の文面の日付の行に通している",
       [
         /"\{date\}": dateLabel,/.test(notify),
-        /lines\.push\(`📅 \$\{withWeekday\(dateLabel, session\.day_of_week\)\}`\)/.test(notify),
-        /const dateLabel = rawDateWithTimes\(session\.raw_date, startTime, endTime\);/.test(notify),
+        /const dateLine = `📅 \$\{withWeekday\(dateLabel, session\.day_of_week\)\}`;/.test(notify),
+        /const dateLabel = dateLabelWithTimes\(session\.raw_date, startTime, endTime\);/.test(notify),
         // 保存値をそのまま読むのは、開始の時刻の計算と、この差し替えの 2 か所だけ。
         (notify.match(/session\.raw_date\b/g) ?? []).length,
       ],
       [true, true, true, 2],
     );
+    // 2026-12-18: 既定の書式 (文面が空のとき) は、時刻を日付の行の 1 回だけで出す。
+    {
+      const start = notify.indexOf("// 既定 (現行) hardcode フォーマット。");
+      const end = notify.indexOf("return lines.join", start);
+      // 行の注記 (`// …`) は除いて見る (前の形を説明する注記に 🕘 が出てくる)。
+      const hard = start < 0 || end < 0 ? "" : notify.slice(start, end).replace(/\/\/[^\n]*/g, "");
+      check(
+        "確定の通知: 既定の書式は日付の行に相対の表記を付け、時刻の行 (🕘) を出さない",
+        [hard.length > 0, /lines\.push\(discordRelative \? `\$\{dateLine\} \(\$\{discordRelative\}\)` : dateLine\);/.test(hard), /🕘|startTime|endTime/.test(hard)],
+        [true, true, false],
+      );
+    }
     const reminder = readFileSync("src/lib/server/attendance-reminder.ts", "utf8");
     check(
       "催促: 文面の日付に通している (印・ボタンのキーは raw_date のまま)",
-      /rawDate: rawDateWithTimes\(preview\.rawDate, preview\.startTime, preview\.endTime\),/.test(reminder),
+      /rawDate: dateLabelWithTimes\(preview\.rawDate, preview\.startTime, preview\.endTime\),/.test(reminder),
       true,
     );
   }
@@ -398,8 +416,40 @@ try {
   const tplSrc = readSrc("src/lib/schedule/native-discord-template.ts");
   check("通知の既定テンプレートに {schedule_block}", /"\{mention\}\{schedule_block\}本日の固定活動予定日です"/.test(tplSrc), true);
   // 2026-12-18: {date} は曜日を含むので、既定の文面に ({day}) を重ねない。
-  check("通知の既定テンプレートの日付の行は {date} だけ", [/"📅 \{date\}",/.test(tplSrc), /\(\{day\}\)/.test(tplSrc.replace(/\/\*[\s\S]*?\*\//g, ""))], [true, false]);
+  // 2026-12-18: 時刻も {date} の 1 回だけ。相対の表記は日付の行の後ろ。
+  const tplCode = tplSrc.replace(/\/\*[\s\S]*?\*\//g, "");
+  check(
+    "通知の既定テンプレートの日付の行は {date} と相対の表記だけ (曜日・時刻を重ねない)",
+    [/"📅 \{date\}\{discord_relative_block\}",/.test(tplCode), /\(\{day\}\)/.test(tplCode), /\{time_start\}|\{time_end\}|🕘/.test(tplCode)],
+    [true, false, false],
+  );
   check("催促の既定テンプレートに ({day}) を重ねない", /\(\{day\}\)/.test(REMINDER_DEFAULT_TEMPLATE), false);
+  check("催促の既定テンプレートに時刻 ({time_start} / 🕘) を重ねない", /\{time_start\}|\{time_end\}|🕘/.test(REMINDER_DEFAULT_TEMPLATE), false);
+  check(
+    "催促の既定の文面で時刻 (21:00) が 1 回だけ出る",
+    (mod.renderReminderTemplate(REMINDER_DEFAULT_TEMPLATE, base).match(/21:00/g) ?? []).length,
+    1,
+  );
+
+  // 2026-12-18 (監査 RG-5): 開催確定の通知の自動処理は、方式が自前作成式のときだけ送る。
+  // 同期式・使わないでは設定にこの通知の節が出ず、見えない設定のまま送られ得た。
+  console.log("\n[開催確定の通知: スケジュールの方式を見る (RG-5)]");
+  {
+    const start = notifySrc.indexOf("export async function dispatchNoonNotifyForToday");
+    const body = start < 0 ? "" : notifySrc.slice(start, notifySrc.indexOf("\nfunction getJstHour", start));
+    const gate = body.indexOf("readAppSettingStrict(SCHEDULE_SOURCE_MODE_KEY)");
+    const select = body.indexOf('.from("native_schedule_sessions")');
+    const token = body.indexOf("process.env.DISCORD_BOT_TOKEN");
+    check("方式を、失敗と値なしを分けて読む", gate > 0, true);
+    check("方式の確かめは、予定の読み取りと Bot の token の確かめより前", gate > 0 && gate < select && gate < token, true);
+    check("読めなければ失敗で返す (同期式とみなして黙って止めない)", /if \(!mode\.ok\) \{\s*return \{ ok: false, reason: "スケジュールの方式を読めませんでした" \};/.test(body), true);
+    check("値が無いときは同期式 (getScheduleSourceMode と同じ既定)", /\(mode\.value \?\? "sync"\) !== "native"/.test(body), true);
+    check("自前作成式でなければ何もせず、理由を返す", /return \{ ok: true, posted: 0, skipped: 0, skippedReason: "mode not native" \};/.test(body), true);
+    const routeSrc = readSrc("src/app/api/cron/notify-native-schedule/route.ts");
+    check("自動処理の記録に理由を残す", /recordCronRun\(\s*"notify-native-schedule",\s*result\.posted > 0 \? "ok" : "skipped",\s*result\.skippedReason,\s*\)/.test(routeSrc), true);
+    const enSrc = readSrc("src/lib/i18n/server-text-en.ts");
+    check("失敗の理由に英語の訳がある", enSrc.includes('"スケジュールの方式を読めませんでした":'), true);
+  }
 
   // 2026-12-10: 催促の文面を設定の画面から変えられるようにした。
   console.log("\n[催促の文面を変える欄]");
