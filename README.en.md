@@ -42,11 +42,11 @@ Click around to see the real thing. **You do not need to build a demo of your ow
 
 | Tab | What's in it |
 |---|---|
-| **Mitigation** | Your existing Google Sheet, embedded. **On mobile it is rebuilt as read-only cards** that can be filtered to "my role" / "my assignments only" |
+| **Mitigation** | Your existing Google Sheet, embedded. **On mobile it is rebuilt as read-only cards** that can be filtered to "my role" / "my assignments only". **Prep mode** highlights the sheet's mitigations for the current moment while a guide video from the Videos tab plays |
 | **Loot** | Same sheet embedding, plus a **weekly-lockout checklist** (resets Tue 17:00 JST) and **BiS** (XivGear embed). The "who wants it" matrix is collapsible |
 | **Strategy** | Link collection (titles fetched automatically, tags, read state). Google Docs/Sheets links show a typed card instead of a thumbnail |
 | **Videos** | YouTube thumbnails with click-to-play, links out to FFLogs / XIVAnalysis |
-| **Macros** | One-tap copy of in-game macros. **Waymark presets** and **strategy-board share codes** live in the same tab |
+| **Macros** | One-tap copy of in-game macros. **Waymark presets** and **strategy-board share codes** live in the same tab (boards can be opened in XIVPlan) |
 | **Practice logs** | See below |
 
 ### Practice logs
@@ -55,10 +55,10 @@ Pull-level data imported from FFLogs.
 
 - Total pulls / practice days / best phase reached / clear count, with a per-day progress bar
 - From any pull, jump straight **to that moment** in FFLogs, XIVAnalysis, or the video
-- **Wipe causes** (the first job to die ← the killing ability) and which mechanic keeps breaking. You can also see **what happened right before the death**
-- Ultimates get **time spent per phase** and first arrival at each phase; savage gets **first clear per floor**
+- **Wipe causes** (the first job to die ← the killing ability) and which mechanic keeps breaking. You can also see **the moment before each death** — HP, shield, and the mitigations and debuffs that were active (offensive buffs and the like are folded into a count)
+- Ultimates get **time spent per phase**, first arrival at each phase, and **the last two weeks' breakthroughs** (reached / wiped here / pass rate per phase); savage gets **first clear per floor**
 - A day is drawn as a **row of pull boxes** (one box = one pull, `✓` for a clear)
-- **Mistake notes** per pull — write down "this is what went wrong here" after the fact
+- **Mistake notes** per pull — write down "this is what went wrong here" after the fact. Marking an opener check or a deliberate reset as "don't count" leaves it out of the wipe-cause totals
 - **Filling the gaps** — see the session days that have no logs at all; for a day ACT failed, **record the pulls and progress by hand** so they count in the totals, and mark a day you didn't play as cancelled
 - ⚠ **Individual DPS is never stored or shown.** Death records stop at "job + ability" and carry no player names
 

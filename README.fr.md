@@ -44,11 +44,11 @@ Une application mono-locataire pensée pour « une équipe = un déploiement » 
 
 | Onglet | Contenu |
 |---|---|
-| **Mitigation** | Votre feuille Google existante, intégrée. **Sur mobile, une vue en cartes en lecture seule**, filtrable sur « mon rôle » / « mes assignations » |
+| **Mitigation** | Votre feuille Google existante, intégrée. **Sur mobile, une vue en cartes en lecture seule**, filtrable sur « mon rôle » / « mes assignations ». Le **mode préparation** met en évidence les mitigations du moment pendant la lecture d'une vidéo de guide de l'onglet Vidéos |
 | **Butin** | La même intégration, plus la **checklist hebdomadaire** (réinitialisation mardi 17:00 JST) et le **BiS** (intégration XivGear). La matrice « qui veut quoi » se replie |
 | **Guides** | Liste de liens (titre récupéré automatiquement, tags, lu/non lu). Les Google Docs/Sheets s'affichent en carte typée |
 | **Vidéos** | Miniatures YouTube avec lecture au clic, liens vers FFLogs / XIVAnalysis |
-| **Macros** | Copie en un clic des macros du jeu ; le même onglet héberge les **repères (waymarks)** et les **codes de partage de plans** |
+| **Macros** | Copie en un clic des macros du jeu ; le même onglet héberge les **repères (waymarks)** et les **codes de partage de plans** (les plans s'ouvrent dans XIVPlan) |
 | **Journaux** | voir ci-dessous |
 
 ### Journaux d'entraînement
@@ -57,10 +57,10 @@ Données FFLogs importées pull par pull.
 
 - Total de pulls / jours d'entraînement / meilleure phase atteinte / clears, avec une barre de progression par jour
 - Depuis n'importe quel pull, un clic mène **au moment correspondant** dans FFLogs, XIVAnalysis ou la vidéo
-- **Causes de wipe** (le premier job tombé ← la capacité fatale) et sur quelle mécanique ça casse ; on voit aussi **ce qui s'est passé juste avant la mort**
-- Les ultimes affichent le **temps passé par phase** et la première arrivée, les savages la **première clear par étage**
+- **Causes de wipe** (le premier job tombé ← la capacité fatale) et sur quelle mécanique ça casse ; on voit aussi **l'instant avant chaque mort** — PV, bouclier, et les mitigations et affaiblissements actifs (les buffs offensifs et autres sont repliés en un simple nombre)
+- Les ultimes affichent le **temps passé par phase**, la première arrivée et **les percées des deux dernières semaines** (atteinte / wipe ici / taux de passage par phase), les savages la **première clear par étage**
 - Une journée est dessinée comme une **rangée de cases** (une case = un pull, `✓` pour une clear)
-- Des **notes d'erreur** par pull peuvent être ajoutées après coup
+- Des **notes d'erreur** par pull peuvent être ajoutées après coup. Un test d'ouverture ou un reset volontaire marqué « ne pas compter » sort des causes de wipe
 - **Combler les trous** — les jours de séance sans aucun journal sont listés ; pour un jour où ACT n'a pas fonctionné, on peut **saisir à la main** les pulls et la progression pour qu'ils comptent dans les totaux, et marquer comme annulé un jour sans entraînement
 - ⚠ **Le DPS individuel n'est ni stocké ni affiché.** Les morts s'arrêtent à « job + capacité », sans nom de joueur
 
@@ -80,22 +80,7 @@ Accessible par l'icône de personne dans l'en-tête. Elle n'affiche **que vos pr
 - **Notifications des journaux** — nouveaux rapports, nouveau record de progression, premier clear, et un **bilan hebdomadaire** le mardi matin (pulls, meilleure progression, premières percées et clears de la semaine précédente) publiés sur Discord. Chaque type s'active séparément ; tous sont désactivés par défaut
 - **Parcours d'apprentissage** — checklist ordonnée pour les nouveaux : vidéo → placements → macro → mitigation
 - **Thèmes** — sept thèmes d'extension, chacun avec son fond
-- **Une seule échelle de cinq couleurs partout** (`src/lib/perf-tone.ts`) — bon = emerald → lime → amber → orange → rose = mauvais. ⚠ **La couleur ne porte jamais le sens à elle seule** (un chiffre ou un symbole l'accompagne toujours)
-
----
-
-## Technique
-
-Next.js 16 + React 19 + Tailwind CSS v4 · Supabase (Postgres + Realtime + RLS) · shadcn/ui + Base UI · Vercel (déploiement auto depuis `main`, Cron Jobs).
-
-### Quatre couches de défense
-
-1. **Proxy** — la porte OAuth Discord ; les non-membres du serveur ne passent pas
-2. **Page** — visibilité selon le rôle
-3. **Server Action** — chaque écriture revérifie le statut admin
-4. **RLS** — la base applique la même règle (contourner l'application n'y change rien)
-
-Les jetons FFLogs sont chiffrés en AES-256-GCM.
+- **Une seule échelle de cinq couleurs partout** (`src/lib/perf-tone.ts`) — bon = emerald → lime → amber → orange → rose = mauvais. La même échelle sert aux PV restants, aux morts, aux barres de progression, aux symboles de présence et aux verrous hebdomadaires. ⚠ **La couleur ne porte jamais le sens à elle seule** (un chiffre ou un symbole l'accompagne toujours)
 
 ---
 
@@ -150,6 +135,21 @@ npm run doctor
 ```
 
 Il appelle réellement les API pour vérifier : variables d'environnement, accès à Supabase, application du schéma, activation de la connexion Discord, validité du jeton et présence du bot sur le serveur, et si **SERVER MEMBERS INTENT** est bien actif — avec la correction à faire pour chaque `❌`.
+
+---
+
+## Technique
+
+Next.js 16 + React 19 + Tailwind CSS v4 · Supabase (Postgres + Realtime + RLS) · shadcn/ui + Base UI · Vercel (déploiement auto depuis `main`, Cron Jobs).
+
+### Quatre couches de défense
+
+1. **Proxy** — la porte OAuth Discord ; les non-membres du serveur ne passent pas
+2. **Page** — visibilité selon le rôle
+3. **Server Action** — chaque écriture revérifie le statut admin
+4. **RLS** — la base applique la même règle (contourner l'application n'y change rien)
+
+Les jetons FFLogs sont chiffrés en AES-256-GCM.
 
 ---
 

@@ -83,8 +83,10 @@
   - 例外: 日が過ぎると無くなるデータ (Section 10 の、これからの「確定」の予定) は
     sentinel を持たせず、流れるたびに「今あるか」を見て、無ければ足す。
     同じ日に何回流しても結果が同じになるように書く
-- `scripts/check-seed-sql.mjs` が構文と決まりを検査する。CI では
-  **seed は実行されない**ので、この静的検査だけが頼り
+- `scripts/check-seed-sql.mjs` が、seed の `INSERT` / `UPDATE` / `ON CONFLICT` の列名と
+  一意制約の列の組を `schema.sql` と突き合わせる (構文は見ない。構文はパーサ (pglast) で
+  別に確かめ、流れるかは PGlite で流して確かめる)。CI では **seed は実行されない**ので、
+  CI で頼れるのはこの静的検査だけ
 
 デモは **自前作成式 (native)** のスケジュールで動かしています
 (同期式は外部の character-sheets に依存するため)。

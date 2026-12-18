@@ -22,7 +22,8 @@ This is the detailed version of [Getting started](../README.en.md#getting-starte
 | Required | [Vercel](https://vercel.com) | Hosting | Hobby tier is enough |
 | Required | [Discord Developer](https://discord.com/developers/applications) | The login gate (is this person in the server?) | Free |
 
-**Node.js 20.9+** if you want to run `npm run setup` locally (24 recommended, the same as CI).
+**Node.js 24** if you want to run `npm run setup` locally (the `engines` field in `package.json`, the same as CI and production).
+Next.js itself needs 20.9 or later, but on anything other than 24 `npm install` prints an engines warning.
 
 > ⚠ **Discord is not optional.** The portal's front door is "you are a member of
 > *this* Discord server". You need the bot even if you never use auto-import.
@@ -275,7 +276,7 @@ everyone, including the notification and snapshot jobs.
 
 ### 7-2. Add your encounters
 
-**Content** tab → **+ add**.
+**Content** tab → **Add content**.
 
 | Field | Notes |
 |---|---|
@@ -312,15 +313,15 @@ Pulls URLs from up to the last 500 messages of a channel into the strategy / vid
 
 1. **Let the bot see the channel**: right-click the channel → Edit Channel →
    Permissions → add the bot → allow **View Channel** and **Read Message History**
-2. **Register the channel ID**: right-click the channel → Copy ID → paste it into the
-   encounter's edit dialog
-3. **Check it**: the **Discord import** button on the content list
+2. **Register the channel ID**: right-click the channel → Copy ID → paste it into
+   "Discord strategy channel ID" / "Discord video channel ID" in the encounter's edit dialog
+3. **Check it**: on the content list, **Maintenance** → **① Discord import**
 
-| Message | Meaning |
+| Message (toast / results panel) | Meaning |
 |---|---|
-| `+N imported` | Worked |
-| `no URLs found` | Empty channel, or the bot cannot see it (revisit 1) |
-| `error: discord 401/403` | Bot token or permission problem |
+| `Imported +N` / `+N (duplicates M)` | Worked |
+| `0 (no URLs detected)` / `No URLs found (empty channel or bot cannot read it)` | Empty channel, or the bot cannot see it (revisit 1) |
+| `Error: discord api 401 (page 1)` in the results panel (403 looks the same) | Bot token or permission problem |
 
 > If you added `CRON_SECRET` after deploying, it takes effect only once a new
 > deployment is created (step 6-3).
@@ -500,7 +501,7 @@ templates.
 ## 15. (Optional) Share rate limits and caches with Upstash
 
 Vercel serves requests from several instances. Connecting Upstash (Redis) shares the
-**rate-limit counters** and the **caches for the mitigation / loot sheets, ability names and
+**rate-limit counters** and the **caches for the mitigation / loot sheets, the synced schedule, ability names and
 the demo's aggregates** across instances. Everything works without it, but both fall back
 to per-instance memory: rate limits get looser and the sheets are fetched more often.
 

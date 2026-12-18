@@ -11,7 +11,7 @@
 「W-1〜W-4 を載せる前に、行ヘッダー / pull 行 / サマリの部品分割が要る」と
 指摘されていた箇所です。
 
-分割直後の `logs-view.tsx` は 1,319 行 (2026-10-16 時点で 1,648 行) で、**状態と組み立てだけ**を持ちます
+分割直後の `logs-view.tsx` は 1,319 行 (2026-12-17 時点で 2,036 行) で、**状態と組み立てだけ**を持ちます
 (同期 / 取り込み / 診断のダイアログ、フィルタ、集計の `useMemo`、
 `offsetTarget` の保持)。表示は本ディレクトリの部品が担います。
 
@@ -21,7 +21,7 @@
 |---|---|
 | `stat-card.tsx` | 上部サマリのタイル (`StatCard`) と総 pull の内訳チップ (`PullBreakdownChips`) |
 | `wipe-causes-card.tsx` | ワイプ原因の内訳カード (W-1) |
-| `phase-time-card.tsx` | フェーズ滞在時間 + 各フェーズへの初到達 (W-2、絶のみ) |
+| `phase-time-card.tsx` | フェーズ滞在時間 + 各フェーズへの初到達 (W-2、絶のみ) + 直近 2 週の突破 (到達 / ここで全滅 / 突破率、2026-12-16) |
 | `floor-clear-card.tsx` | 各層の初討伐 (L-1、零式のみ。絶の「初到達まで」の層版) |
 | `phase-span-bar.tsx` | 1 pull のフェーズ滞在バー (`pull-row.tsx` が使う) |
 | `pull-box-row.tsx` | プル・ボックス列 (UI-1。1 pull = 1 小箱、日を開かずに俯瞰) |
@@ -32,12 +32,14 @@
 | `offset-dialog.tsx` | 動画 URL / オフセット / 表示名の編集ダイアログ |
 | `video-link.ts` | 動画リンクの表示ヘルパー (`OffsetTarget` 型 / 表示名 / オフセット表記) |
 | `video-sync-panel.tsx` | 動画を見ながらオフセットを合わせるパネル (W-11。YouTube 埋め込み + ±1 秒) |
-| `session-summary-row.tsx` | セッションサマリー (W-3。拘束 / 実戦闘 / 戦闘外 / 平均プル長) |
+| `session-summary-row.tsx` | セッションサマリー (W-3。練習 / 戦闘 / 戦闘外 / 1 pull 平均。2026-12-17 に「拘束」「平均プル長」から言い換えた) |
 | `team-badges-card.tsx` | チーム実績バッジ (W-31。初討伐 / ノーデス / 最速 / 回数) |
 | `trend-card.tsx` | 進行トレンド (W-4。インライン SVG の折れ線 2 本 + ペースの目安) |
 | `pull-detail-panel.tsx` | pull 1 本の明細 (ミス注釈・死亡直前の被ダメージ。`pull-row.tsx` から開く) |
 | `mitigation-draft-panel.tsx` | 被ダメージのタイムラインから軽減表の下書きを作るパネル (`pull-detail-panel.tsx` が使う) |
 | `pull-notes-card.tsx` | ミス注釈の集計カード (タグ別の件数とまとめのコピー) |
+| `missing-days-card.tsx` | ログが欠けている日のカード (予定があったのにログも手動の記録も無い日。「記録する」「中止だった」の入口) |
+| `manual-day-dialog.tsx` | 練習ログの手動の記録の追加・編集・削除のダイアログ (#499) |
 
 依存の向きは一方向です:
 
@@ -45,7 +47,8 @@
 logs-view.tsx
   ├── stat-card / wipe-causes-card / phase-time-card / floor-clear-card
   │   / team-badges-card / trend-card / failed-list / segment-filter
-  ├── pull-notes-card
+  ├── pull-notes-card / missing-days-card
+  ├── manual-day-dialog
   ├── offset-dialog
   │     └── video-sync-panel
   └── day-row
@@ -70,7 +73,9 @@ logs-view.tsx
 - **部品は原則として表示だけを持つ**。Server Action を呼ぶのは
   `offset-dialog.tsx` (動画の保存 / 削除)、`pull-detail-panel.tsx`
   (pull 明細・ミス注釈・死亡直前)、`mitigation-draft-panel.tsx`
-  (被ダメージのタイムライン) だけです。
+  (被ダメージのタイムライン)、`manual-day-dialog.tsx` (手動の記録の保存 / 削除) だけです。
+  `missing-days-card.tsx` の「中止だった」は、押したことを `logs-view.tsx` へ返し、
+  Server Action はそちらが呼びます。
   `video-sync-panel.tsx` は外部プレーヤーと `postMessage` するだけで、
   保存はしません (オフセットの値を `offset-dialog` に返すところまで)。同期・取り込み・
   診断・再分類は `logs-view.tsx` 側です。
