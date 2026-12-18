@@ -97,12 +97,20 @@ try {
     check("同期式の 0:00 表記を書き直さない", f("2026/10/07(水) 22:00~0:00", "22:00", "00:00"), "2026/10/07(水) 22:00~0:00");
     check("時刻の付いていない形はそのまま", f("2026/12/10(木)", "22:00", "23:00"), "2026/12/10(木)");
     check("時刻が解釈できなければそのまま", f("2026/12/10(木) 21:00~23:00", null, "23:00"), "2026/12/10(木) 21:00~23:00");
+    // 2026-12-18: 日付の文字は曜日を含むので、曜日は無いときだけ足す。
+    const w = times.withWeekday;
+    check("曜日を含む日付には足さない", w("2026/12/19(土) 21:30~0:00", "土"), "2026/12/19(土) 21:30~0:00");
+    check("全角の括弧の曜日にも足さない", w("2026/12/19（土） 21:30~0:00", "土"), "2026/12/19（土） 21:30~0:00");
+    check("英語の曜日にも足さない", w("2026/12/19(Sat) 21:30~0:00", "土"), "2026/12/19(Sat) 21:30~0:00");
+    check("曜日の無い日付には足す", w("2026/12/19 21:30~0:00", "土"), "2026/12/19 21:30~0:00 (土)");
+    check("曜日が空なら日付のまま", [w("2026/12/19 21:30~0:00", ""), w("2026/12/19", null)], ["2026/12/19 21:30~0:00", "2026/12/19"]);
+    check("時刻の括弧 (例: (21:30)) は曜日と見なさない", w("2026/12/19 (21:30)", "土"), "2026/12/19 (21:30) (土)");
     const notify = readFileSync("src/lib/server/native-schedule-discord.ts", "utf8");
     check(
       "確定の通知: {date} と既定の文面の日付の行に通している",
       [
         /"\{date\}": dateLabel,/.test(notify),
-        /lines\.push\(`📅 \$\{dateLabel\} \(\$\{session\.day_of_week\}\)`\)/.test(notify),
+        /lines\.push\(`📅 \$\{withWeekday\(dateLabel, session\.day_of_week\)\}`\)/.test(notify),
         /const dateLabel = rawDateWithTimes\(session\.raw_date, startTime, endTime\);/.test(notify),
         // 保存値をそのまま読むのは、開始の時刻の計算と、この差し替えの 2 か所だけ。
         (notify.match(/session\.raw_date\b/g) ?? []).length,
@@ -334,9 +342,14 @@ try {
   };
   check("既定テンプレートに {schedule_block}", REMINDER_DEFAULT_TEMPLATE.includes("{schedule_block}"), true);
   check(
-    "スケジュールが 1 つ (名前なし) なら従来どおり",
-    mod.renderReminderTemplate(REMINDER_DEFAULT_TEMPLATE, base).includes("⏰ 2026/10/09(金) 21:00~24:00 (金)"),
+    "スケジュールが 1 つ (名前なし) なら従来どおり (曜日は日付の文字の 1 回だけ。2026-12-18)",
+    mod.renderReminderTemplate(REMINDER_DEFAULT_TEMPLATE, base).includes("⏰ 2026/10/09(金) 21:00~24:00 の出欠が未入力です"),
     true,
+  );
+  check(
+    "既定の文面で曜日が 2 回出ない",
+    (mod.renderReminderTemplate(REMINDER_DEFAULT_TEMPLATE, base).match(/\(金\)/g) ?? []).length,
+    1,
   );
   check(
     "名前があれば【名前】",
@@ -384,6 +397,9 @@ try {
   check("通知: 既定の書式の 1 行目にも名前", /\$\{mentionPrefix\}\$\{scheduleBlock\}本日の固定活動予定日です/.test(notifySrc), true);
   const tplSrc = readSrc("src/lib/schedule/native-discord-template.ts");
   check("通知の既定テンプレートに {schedule_block}", /"\{mention\}\{schedule_block\}本日の固定活動予定日です"/.test(tplSrc), true);
+  // 2026-12-18: {date} は曜日を含むので、既定の文面に ({day}) を重ねない。
+  check("通知の既定テンプレートの日付の行は {date} だけ", [/"📅 \{date\}",/.test(tplSrc), /\(\{day\}\)/.test(tplSrc.replace(/\/\*[\s\S]*?\*\//g, ""))], [true, false]);
+  check("催促の既定テンプレートに ({day}) を重ねない", /\(\{day\}\)/.test(REMINDER_DEFAULT_TEMPLATE), false);
 
   // 2026-12-10: 催促の文面を設定の画面から変えられるようにした。
   console.log("\n[催促の文面を変える欄]");
@@ -419,6 +435,12 @@ try {
     check("画面が保存の Server Action を呼ぶ", /await setAttendanceReminderTemplateAction\(value\)/.test(sectionSrc), true);
     check("入力欄の上限が同じ定数", /maxLength=\{REMINDER_TEMPLATE_MAX\}/.test(sectionSrc), true);
     check("既定の文面を placeholder に出す", /placeholder=\{REMINDER_DEFAULT_TEMPLATE\}/.test(sectionSrc), true);
+    // 2026-12-18: プレビューの日付は withWeekday を通し、曜日を別に足さない。
+    check(
+      "プレビューの日付は曜日を重ねない",
+      [/withWeekday\(preview\.rawDate, preview\.dayOfWeek\)/.test(sectionSrc), /`\(\$\{preview\.dayOfWeek\}\)`/.test(sectionSrc)],
+      [true, false],
+    );
     check("差し込みの一覧は定数から並べる", /REMINDER_TEMPLATE_PLACEHOLDERS\.map\(/.test(sectionSrc), true);
     check("読み込んだ保存値を下書きに写す", /setTemplateDraft\(r\.settings\.template\);/.test(sectionSrc), true);
     // 読む側は空を既定の文面として扱う (空で保存 = 既定に戻す、が成り立つ)。

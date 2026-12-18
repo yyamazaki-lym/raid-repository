@@ -554,7 +554,7 @@ export const ja = {
     // W-5 (2026-09-07) / L-4 (2026-09-08): レポートの発見元。
     // 2026-09-08: 発見元は FFLogs Sync 節へ移した。通知節に行き先を残す。
     sourceMovedHint:
-      "「レポートの発見元」(貼られた URL のほかに guild や自分のアカウントも見るか) は、下の FFLogs Sync に移動しました。",
+      "「レポートの発見元」(貼られた URL のほかに guild や自分のアカウントも見るか) は、下の FFLogs 連携に移動しました。",
     sourceLabel: "レポートの自動発見",
     sourceAlwaysOn:
       "貼られた URL からは常に取り込みます (動画や日付メモの FFLogs URL)。これは切れません — portal の土台の経路です。下の 2 つは、URL が貼られていないレポートも自動で探しに行くかどうかです。",
@@ -695,6 +695,8 @@ export const ja = {
   },
   // ---- fflogs-sync-section.tsx ----
   fflogsSync: {
+    // 2026-12-18: 節の見出し。コマンドパレットの名前 (`core.ts` の `commandPalette.sections.fflogsSync`) とそろえる。
+    title: "FFLogs 連携",
     toastCronOn: "日次自動連動を ON にしました",
     toastCronOff: "日次自動連動を OFF にしました",
     toastLinkFailed: (reason: string) => `FFLogs 連動失敗: ${reason}`,
@@ -992,7 +994,7 @@ export const ja = {
     // 2026-10-05: 設定で止めている自動処理 (既定 ON のもの)。
     badgeDisabled: (n: number): string => `${n} 件停止中`,
     disabledBySetting:
-      "設定で止まっています (FFLogs Sync の「日次自動連動 (cron)」が OFF)。FFLogs の紐づけ・pull の取り込み・解析・通知・週のまとめが動きません。",
+      "設定で止まっています (FFLogs 連携の「日次自動連動 (cron)」が OFF)。FFLogs の紐づけ・pull の取り込み・解析・通知・週のまとめが動きません。",
     badgeOk: "正常",
     badgeEmpty: "記録なし",
     // 2026-12-14 (監査 RJ-5): 認証で弾いた呼び出し。
@@ -1513,7 +1515,7 @@ export const en: SettingsMessages = {
       `Could not load these settings (${reason}). The values shown are defaults — reload before saving.`,
     reload: "Reload",
     sourceMovedHint:
-      "“Report discovery” (whether the guild or your own account is read in addition to pasted URLs) moved to FFLogs Sync below.",
+      "“Report discovery” (whether the guild or your own account is read in addition to pasted URLs) moved to FFLogs integration below.",
     sourceLabel: "Automatic report discovery",
     sourceAlwaysOn:
       "Pasted URLs are always imported (FFLogs URLs on videos or date notes). That cannot be turned off — it is the portal's baseline path. The two options below decide whether reports with no pasted URL are also looked up automatically.",
@@ -1643,6 +1645,7 @@ export const en: SettingsMessages = {
     toastTemplateCleared: "Reminder message cleared (back to the default)",
   },
   fflogsSync: {
+    title: "FFLogs integration",
     toastCronOn: "Daily auto-sync turned ON",
     toastCronOff: "Daily auto-sync turned OFF",
     toastLinkFailed: (reason) => `FFLogs sync failed: ${reason}`,
@@ -1931,7 +1934,7 @@ export const en: SettingsMessages = {
     badgeStale: (n) => `${n} stopped?`,
     badgeDisabled: (n) => `${n} turned off`,
     disabledBySetting:
-      "Turned off in settings (“Daily auto-sync (cron)” under FFLogs Sync is OFF). FFLogs linking, pull import, analysis, notifications and the weekly summary do not run.",
+      "Turned off in settings (“Daily auto-sync (cron)” under FFLogs integration is OFF). FFLogs linking, pull import, analysis, notifications and the weekly summary do not run.",
     badgeOk: "OK",
     badgeEmpty: "No records",
     authRefused: (at, kind) =>

@@ -7,6 +7,7 @@ import {
   normalizeAttendanceTime,
   rawDateWithTimes,
   sessionStartUnixSeconds,
+  withWeekday,
 } from "@/lib/schedule/attendance-times";
 
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
@@ -503,7 +504,9 @@ async function buildMessage(
   const lines: string[] = [];
   lines.push(`${mentionPrefix}${scheduleBlock}本日の固定活動予定日です`);
   lines.push("");
-  lines.push(`📅 ${dateLabel} (${session.day_of_week})`);
+  // 2026-12-18: `raw_date` は曜日を含むので、曜日は無いときだけ足す
+  // (以前は「📅 2026/12/19(土) 21:30~0:00 (土)」と 2 回出ていた)。
+  lines.push(`📅 ${withWeekday(dateLabel, session.day_of_week)}`);
   lines.push(
     discordRelative
       ? `🕘 ${startTime} 〜 ${endTime} (${discordRelative})`

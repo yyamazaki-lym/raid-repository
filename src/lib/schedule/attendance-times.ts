@@ -130,6 +130,24 @@ export function rawDateWithTimes(
   return same ? rawDate : `${m[1]} ${start}~${end}`;
 }
 
+/** 日付の文字に、括弧つきの曜日 (`(土)`・`（土）`・英語表示の `(Sat)`) が入っているか。 */
+const WEEKDAY_IN_PARENS_RE = /[(（](?:[月火水木金土日]|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[)）]/;
+
+/**
+ * 日付の文字に曜日を添える。**既に括弧つきの曜日が入っていれば何もしない** (2026-12-18)。
+ *
+ * `raw_date` は自前作成式でも同期式でも `2026/12/19(土) 21:30~0:00` の形で曜日を
+ * 含む。以前は催促のプレビュー・開催通知の既定の行・既定の文面が、その後ろに
+ * `(土)` をもう一度足していて、「2026/12/19(土) 21:30~0:00 (土)」と曜日が 2 回
+ * 出ていた。曜日の無い形 (古い行・手で入れた行) のときだけ ` (土)` を足す。
+ * 曜日が空なら日付の文字のまま。
+ */
+export function withWeekday(dateLabel: string, dayOfWeek: string | null | undefined): string {
+  const dow = (dayOfWeek ?? "").trim();
+  if (!dow || WEEKDAY_IN_PARENS_RE.test(dateLabel)) return dateLabel;
+  return `${dateLabel} (${dow})`;
+}
+
 /**
  * Discord のタイムスタンプ表記。閲覧者のタイムゾーンとロケールで描画される
  * (`<t:unix:F>` = 曜日込みの日時、`<t:unix:R>` = 「3 時間後」などの相対)。

@@ -10,8 +10,9 @@
  *
  * Placeholder 一覧:
  *   {mention}    : roleId 設定時 `<@&{roleId}> `、未設定時は空文字
- *   {date}       : `raw_date` (例 `2026/05/13(水) 21:00~23:00`)
- *   {day}        : `day_of_week` (例 `水`)
+ *   {date}       : `raw_date` (例 `2026/05/13(水) 21:00~23:00`。曜日を含む)
+ *   {day}        : `day_of_week` (例 `水`。2026-12-18 に既定の文面からは外した —
+ *                  `{date}` が曜日を含み、「(水) 21:00~23:00 (水)」と 2 回出ていた)
  *   {time_start} : 開始時刻 HH:MM (NULL なら default で COALESCE 済)
  *   {time_end}   : 終了時刻 HH:MM (NULL なら default で COALESCE 済)
  *   {note}       : session.note (空のとき空文字)
@@ -34,7 +35,7 @@
 export const NATIVE_DISCORD_DEFAULT_TEMPLATE = [
   "{mention}{schedule_block}本日の固定活動予定日です",
   "",
-  "📅 {date} ({day})",
+  "📅 {date}",
   "🕘 {time_start} 〜 {time_end}{discord_relative_block}",
   "{note_block}",
   "{attendance}",

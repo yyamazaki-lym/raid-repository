@@ -82,6 +82,18 @@ Daten aus FFLogs, pro Pull importiert.
 - **Themes** — sieben Erweiterungs-Themes mit eigenem Hintergrund
 - **Eine fünfstufige Farbskala überall** (`src/lib/perf-tone.ts`) — gut = emerald → lime → amber → orange → rose = schlecht. Dieselbe Skala gilt für Rest-HP, Tode, Fortschrittsbalken, Anwesenheitssymbole und Wochen-Lockouts. ⚠ **Farbe trägt nie allein die Bedeutung** (Zahl oder Symbol stehen immer daneben)
 
+### Für Admins
+
+Zu finden in den Einstellungen (⚙️) und im Wartungsmenü der Inhaltsliste. Nur Admins sehen sie.
+
+- **Automatik-Status** — letzter Lauf und Ergebnis der täglichen und stündlichen Jobs (Discord-Import, FFLogs-Sync, Termin-Snapshot, Anwesenheits-Erinnerung, Bestätigungs-Benachrichtigung). Der erste Lauf, der in einen Fehler kippt, kann nach Discord gemeldet werden
+- **Protokoll der Fehlerseiten** — erscheint die Fehlerseite, werden Seite, Fehler und die zuletzt geöffneten Seiten gespeichert, die neuesten zuerst, höchstens 30 Einträge für 30 Tage (wessen Bildschirm es war, wird nicht gespeichert)
+- **Benachrichtigungstexte** — eigene Texte für Erinnerungen und Termin-Benachrichtigungen (mit Liste der Platzhalter; leeren stellt den Standard wieder her)
+- **Export und Import** — jede Datenart als JSON exportieren. Vor dem Import zeigt sich, wie viele Zeilen hinzukommen / sich ändern / schon gleich sind; gleiche Zeilen werden nicht geschrieben
+- **Alle Daten zurücksetzen** — vorher wählen, ob auch die Einstellungen sowie ausgeschlossene Reports und Anwesenheitsabgleiche gelöscht werden (`INITIALIZE` muss eingetippt werden)
+- **Wartungsmenü** — Discord-Import, Video-Metadaten, Neuberechnung der Clear-Daten, Vorschaubilder und YouTube-Playlist-Import sofort ausführen
+- **FFLogs-Reports von Hand importieren** — URL einfügen und einem Inhalt zuordnen. Unerwünschte Reports lassen sich ausschließen, der Ausschluss lässt sich später aufheben
+
 ---
 
 ## Einrichtung (Kurzfassung, 20–40 Minuten)

@@ -80,6 +80,18 @@ Opened from the person icon in the header. It shows **only your own data** (admi
 - **Themes** — seven expansion themes, each with its own background treatment
 - **One five-step colour scale everywhere** (`src/lib/perf-tone.ts`) — good = emerald → lime → amber → orange → rose = bad, used for remaining HP, deaths, progress bars, attendance symbols, and weekly lockouts. ⚠ **Colour never carries meaning on its own** (a number or symbol is always next to it)
 
+### For admins
+
+These live in Settings (⚙️) and in the maintenance menu on the content list. Only admins see them.
+
+- **Automation status** — the last run and result of the daily and hourly jobs (Discord import, FFLogs sync, schedule snapshot, attendance reminders, session-confirmed notices). The first run that turns into a failure can be reported to Discord
+- **Screen error log** — when the error screen appears, the page, the error and the pages opened just before are kept, newest first, up to 30 entries for 30 days (whose screen it was is not recorded)
+- **Notification messages** — write your own text for attendance reminders and session notices (with the list of available placeholders; clearing it goes back to the default)
+- **Export and import** — export each kind of data as JSON. Before importing, see how many rows would be added / changed / are already the same; rows that are already the same are not written
+- **Reset all data** — choose whether to also clear the settings and the excluded reports / attendance matches, then run it (you have to type `INITIALIZE`)
+- **Maintenance menu** — run the Discord import, video metadata fetch, clear-date recompute, thumbnail refetch and YouTube playlist import on the spot
+- **Manual FFLogs report import** — paste a URL and assign it to an encounter. Reports you don't want can be excluded, and the exclusion can be lifted later
+
 ---
 
 ## Getting started
