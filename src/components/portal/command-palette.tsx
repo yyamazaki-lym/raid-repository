@@ -311,17 +311,28 @@ function normalize(s: string): string {
 /**
  * 設定の節。id は `CollapsibleSection` の `id` と一致させること
  * (合わないとダイアログは開くが節が開かない)。
+ *
+ * `modes` は節が出るスケジュールの方式 (`settings-dialog.tsx` の出し分けと同じ。
+ * 省略はどの方式でも出る節)。2026-12-18: 前は方式を見ずに 11 個とも出していて、
+ * 同期式で「Discord 通知」などを選ぶと、ダイアログは開くが節が無かった。
+ * 出し分けが合っているかは `scripts/check-i18n-settings-dict.mjs` が確かめる。
+ * ⚠ 管理者だけに出る節 (過去の活動・データの初期化) は、パレットが権限を
+ * 受け取っていないので、管理者でなくても候補に出る (選ぶとダイアログだけが開く)。
  */
-const SETTINGS_SECTIONS: Array<{ id: string; key: keyof Messages["commandPalette"]["sections"] }> = [
+const SETTINGS_SECTIONS: Array<{
+  id: string;
+  key: keyof Messages["commandPalette"]["sections"];
+  modes?: ScheduleSourceMode[];
+}> = [
   { id: "native-members", key: "members" },
-  { id: "native-discord-notify", key: "discordNotify" },
-  { id: "attendance-reminder", key: "attendanceReminder" },
-  { id: "native-choice-values", key: "choiceValues" },
-  { id: "native-cancelled-sessions", key: "cancelledSessions" },
+  { id: "native-discord-notify", key: "discordNotify", modes: ["native"] },
+  { id: "attendance-reminder", key: "attendanceReminder", modes: ["sync", "native"] },
+  { id: "native-choice-values", key: "choiceValues", modes: ["native"] },
+  { id: "native-cancelled-sessions", key: "cancelledSessions", modes: ["native"] },
   { id: "fflogs-sync", key: "fflogsSync" },
   { id: "logs-notify", key: "logsNotify" },
   { id: "loot-window", key: "lootWindow" },
-  { id: "past-sessions", key: "pastSessions" },
+  { id: "past-sessions", key: "pastSessions", modes: ["sync"] },
   { id: "maintenance", key: "maintenance" },
   { id: "danger-zone", key: "dangerZone" },
 ];
@@ -404,6 +415,8 @@ function buildItems({
     run: () => requestOpenSettings(),
   });
   for (const s of SETTINGS_SECTIONS) {
+    // 今の方式では設定に出ない節は候補に出さない (選んでも開く節が無い)。
+    if (s.modes && !s.modes.includes(scheduleSourceMode)) continue;
     out.push({
       id: `settings:${s.id}`,
       label: `${m.commandPalette.openSettings} / ${m.commandPalette.sections[s.key]}`,

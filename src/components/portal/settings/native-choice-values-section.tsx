@@ -106,7 +106,7 @@ export function NativeChoiceValuesSection({
       icon={
         <ListChecks className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
       }
-      title="Native Schedule Choice Values"
+      title={m.nativeChoices.title}
     >
       <p className="text-[12px] leading-relaxed text-muted-foreground">
         {m.nativeChoices.description}
@@ -118,7 +118,7 @@ export function NativeChoiceValuesSection({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           disabled={!canEdit || !loaded || pending}
-          aria-label="Native Schedule Choice Values"
+          aria-label={m.nativeChoices.title}
           placeholder="○,×,△,⏰,－"
           className="h-7 text-xs"
         />

@@ -235,7 +235,7 @@ export function NativeSchedulesSection({
           aria-hidden
         />
         <span className="font-mono text-[11px] tracking-[0.22em] text-muted-foreground uppercase">
-          Native Schedules
+          {m.nativeSchedules.title}
         </span>
       </header>
 

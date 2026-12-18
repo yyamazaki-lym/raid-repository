@@ -355,7 +355,7 @@ export function NativeMembersSection({
     <CollapsibleSection
       id="native-members"
       icon={<Users className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />}
-      title="Members"
+      title={m.nativeMembers.title}
     >
       <p className="text-[12px] leading-relaxed text-muted-foreground">
         {mode === "native"

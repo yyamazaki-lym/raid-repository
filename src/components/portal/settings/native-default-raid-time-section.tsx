@@ -105,7 +105,7 @@ export function NativeDefaultRaidTimeSection({
           aria-hidden
         />
         <span className="font-mono text-[11px] tracking-[0.22em] text-muted-foreground uppercase">
-          Native Default Raid Time
+          {m.nativeRaidTime.title}
         </span>
       </header>
 

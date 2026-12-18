@@ -363,7 +363,9 @@ export const ja = {
       cancelledSessions: "中止した候補日",
       fflogsSync: "FFLogs 連携",
       logsNotify: "練習ログの通知",
-      lootWindow: "週制限のウィンドウ",
+      // 2026-12-18: 設定の節の見出し (`settings.ts` の `lootWindow.title`) と同じにした (前は「消化」が無かった)。
+      // 11 個とも節の見出しと同じであることを `scripts/check-i18n-settings-dict.mjs` が確かめる。
+      lootWindow: "週制限の消化ウィンドウ",
       pastSessions: "過去の活動",
       maintenance: "メンテナンス日程",
       dangerZone: "データの初期化",
@@ -438,6 +440,8 @@ export const ja = {
   },
   // W-15 (2026-09-08): 定期枠。
   nativeRecurring: {
+    // 2026-12-18: 設定の節の見出し (前は「Recurring Slot」を直書き)。
+    title: "定期枠",
     description:
       "毎週どの曜日に活動するかを決めておくと、候補日の自動追加がその曜日だけになります。曜日を 1 つも選ばなければ従来どおり当月の全日付が候補になります。",
     dowAria: "定期枠の曜日",
@@ -1064,7 +1068,8 @@ export const en: CoreMessages = {
       logsNotify: "Practice log notifications",
       lootWindow: "Weekly lockout window",
       pastSessions: "Past sessions",
-      maintenance: "Maintenance windows",
+      // 2026-12-18: 節の見出し (`content.ts` の `maintenanceSchedule.title`) と同じにした (前は「Maintenance windows」)。
+      maintenance: "Maintenance schedule",
       dangerZone: "Data reset",
     },
   },
@@ -1124,6 +1129,7 @@ export const en: CoreMessages = {
     title: "Optional practice (join if you can). Excluded from reminders and attendance stats",
   },
   nativeRecurring: {
+    title: "Recurring slot",
     description:
       "Set which weekdays you normally raid, and candidate dates are auto-added only on those days. Pick none to keep the previous behaviour (every day of the month).",
     dowAria: "Recurring weekdays",

@@ -267,7 +267,7 @@ A fresh deployment is **an empty portal**. Everything below is behind the ⚙️
 | **Off** | You don't want the schedule feature at all |
 
 For sync mode, put your `https://character-sheets.appspot.com/schedule/list?key=...`
-URL into **Schedule Source**. It is stored in the database and **shared by everyone**.
+URL into **Schedule source**. It is stored in the database and **shared by everyone**.
 
 You can register **several schedules**. Each one is listed with the name read from
 its source page (use the pencil button to set your own when no name can be read),
