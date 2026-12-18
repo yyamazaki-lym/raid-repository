@@ -44,11 +44,11 @@ Zum Anklicken und Ausprobieren. **Eine eigene Demo brauchst du nicht.**
 
 | Tab | Inhalt |
 |---|---|
-| **Mitigation** | Eure bestehende Google-Tabelle, eingebettet. **Auf dem Handy als schreibgeschützte Kartenansicht**, filterbar nach „meine Rolle“ / „nur meine Zuständigkeit“ |
+| **Mitigation** | Eure bestehende Google-Tabelle, eingebettet. **Auf dem Handy als schreibgeschützte Kartenansicht**, filterbar nach „meine Rolle“ / „nur meine Zuständigkeit“. Der **Vorbereitungsmodus** hebt die Mitigations zum aktuellen Zeitpunkt hervor, während ein Guide-Video aus dem Video-Tab läuft |
 | **Loot** | Ebenfalls die Tabelle, dazu die **Wochen-Checkliste** (Reset Dienstag 17:00 JST) und **BiS** (XivGear-Einbettung). Die „Wer will was“-Matrix lässt sich einklappen |
 | **Guides** | Linkliste (Titel automatisch, Tags, gelesen/ungelesen). Google Docs/Sheets erscheinen als Karte mit erkennbarem Dateityp |
 | **Videos** | YouTube-Vorschau mit Klick zum Abspielen, Links zu FFLogs / XIVAnalysis |
-| **Makros** | Spielmakros mit Ein-Klick-Kopie; im selben Tab **Waymark-Presets** und **Strategy-Board-Codes** |
+| **Makros** | Spielmakros mit Ein-Klick-Kopie; im selben Tab **Waymark-Presets** und **Strategy-Board-Codes** (Boards lassen sich in XIVPlan öffnen) |
 | **Übungs-Logs** | siehe unten |
 
 ### Übungs-Logs
@@ -57,10 +57,10 @@ Daten aus FFLogs, pro Pull importiert.
 
 - Pulls gesamt / Übungstage / weiteste Phase / Clears, dazu ein Fortschrittsbalken je Tag
 - Von jedem Pull mit einem Klick **an die passende Stelle** in FFLogs, XIVAnalysis oder im Video
-- **Wipe-Ursachen** (der zuerst gefallene Job ← die tödliche Fähigkeit) und an welcher Mechanik es scheitert; auch **was unmittelbar vor dem Tod passierte**
-- Ultimates zeigen **Verweildauer je Phase** und die erste Ankunft dort, Savage die **erste Clear je Ebene**
+- **Wipe-Ursachen** (der zuerst gefallene Job ← die tödliche Fähigkeit) und an welcher Mechanik es scheitert; auch **der Moment vor jedem Tod** — HP, Schild sowie aktive Mitigations und Debuffs (Offensiv-Buffs u. Ä. nur als Anzahl)
+- Ultimates zeigen **Verweildauer je Phase**, die erste Ankunft dort und **die Durchbrüche der letzten zwei Wochen** (erreicht / hier gewipet / Durchbruchsrate je Phase), Savage die **erste Clear je Ebene**
 - Ein Tag wird als **Reihe von Pull-Kästchen** gezeichnet (ein Kästchen = ein Pull, `✓` für einen Clear)
-- **Fehlernotizen** pro Pull lassen sich nachträglich ergänzen
+- **Fehlernotizen** pro Pull lassen sich nachträglich ergänzen. Ein Opener-Check oder ein absichtlicher Reset, als „nicht zählen“ markiert, fällt aus den Wipe-Ursachen heraus
 - **Lücken füllen** — Termine ohne jedes Log werden aufgelistet; an Tagen, an denen ACT nicht lief, lassen sich Pulls und Fortschritt **von Hand eintragen**, damit sie in die Summen eingehen. Tage ohne Training lassen sich als abgesagt markieren
 - ⚠ **Individueller DPS wird weder gespeichert noch angezeigt.** Todesfälle enden bei „Job + Fähigkeit“, ohne Spielernamen
 
@@ -80,22 +80,7 @@ Daten aus FFLogs, pro Pull importiert.
 - **Benachrichtigungen zu den Übungs-Logs** — neue Reports, neuer Bestwert, erster Clear und dienstagmorgens eine **Wochenzusammenfassung** (Pulls, weitester Fortschritt, erste Durchbrüche und Clears der Vorwoche) in Discord. Jede Art einzeln schaltbar, standardmäßig alle aus
 - **Lernpfad** — geordnete Checkliste für neue Mitglieder: Video → Aufstellung → Makro → Mitigation
 - **Themes** — sieben Erweiterungs-Themes mit eigenem Hintergrund
-- **Eine fünfstufige Farbskala überall** (`src/lib/perf-tone.ts`) — gut = emerald → lime → amber → orange → rose = schlecht. ⚠ **Farbe trägt nie allein die Bedeutung** (Zahl oder Symbol stehen immer daneben)
-
----
-
-## Technik
-
-Next.js 16 + React 19 + Tailwind CSS v4 · Supabase (Postgres + Realtime + RLS) · shadcn/ui + Base UI · Vercel (Auto-Deploy von `main`, Cron Jobs).
-
-### Vier Schutzschichten
-
-1. **Proxy** — das Discord-OAuth-Gate; wer nicht Mitglied des Servers ist, kommt nicht hinein
-2. **Seite** — rollenabhängige Sichtbarkeit
-3. **Server Action** — jeder Schreibzugriff prüft erneut auf Admin
-4. **RLS** — die Datenbank setzt dieselbe Regel durch (an der App vorbei hilft nichts)
-
-FFLogs-Tokens werden mit AES-256-GCM verschlüsselt abgelegt.
+- **Eine fünfstufige Farbskala überall** (`src/lib/perf-tone.ts`) — gut = emerald → lime → amber → orange → rose = schlecht. Dieselbe Skala gilt für Rest-HP, Tode, Fortschrittsbalken, Anwesenheitssymbole und Wochen-Lockouts. ⚠ **Farbe trägt nie allein die Bedeutung** (Zahl oder Symbol stehen immer daneben)
 
 ---
 
@@ -150,6 +135,21 @@ npm run doctor
 ```
 
 Prüft per echtem API-Aufruf: Umgebungsvariablen, Erreichbarkeit von Supabase, ob das Schema eingespielt ist, ob Discord-Login aktiv ist, ob Bot-Token und Server-Mitgliedschaft stimmen und ob **SERVER MEMBERS INTENT** wirklich an ist — mit einer Lösung zu jedem `❌`.
+
+---
+
+## Technik
+
+Next.js 16 + React 19 + Tailwind CSS v4 · Supabase (Postgres + Realtime + RLS) · shadcn/ui + Base UI · Vercel (Auto-Deploy von `main`, Cron Jobs).
+
+### Vier Schutzschichten
+
+1. **Proxy** — das Discord-OAuth-Gate; wer nicht Mitglied des Servers ist, kommt nicht hinein
+2. **Seite** — rollenabhängige Sichtbarkeit
+3. **Server Action** — jeder Schreibzugriff prüft erneut auf Admin
+4. **RLS** — die Datenbank setzt dieselbe Regel durch (an der App vorbei hilft nichts)
+
+FFLogs-Tokens werden mit AES-256-GCM verschlüsselt abgelegt.
 
 ---
 
