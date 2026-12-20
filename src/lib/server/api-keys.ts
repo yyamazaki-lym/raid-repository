@@ -10,7 +10,7 @@ import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
  * - キー形式: `rrk_` + base64url 32 byte。平文は発行時に一度だけ返し、
  *   DB には SHA-256 ハッシュと先頭 12 文字の prefix だけを保存する
  *   (`public.api_keys`、supabase/muse-integration.sql)。
- * - スコープは読み取り 4 種 + 書き込み 1 種 (`write:memo`)。
+ * - スコープは読み取り 6 種 + 書き込み 1 種 (`write:memo`)。
  *   書き込みは既定発行に含めず、明示指定したキーだけが持つ。
  * - 失効 (`revoked_at`) と期限 (`expires_at`) のどちらかで即時無効。
  * - 認証通過後もキー単位で rate limit を掛ける (proxy の IP 単位と二重)。
@@ -21,6 +21,8 @@ export const READ_SCOPES = [
   "read:schedule",
   "read:mitigation",
   "read:loot",
+  "read:videos",
+  "read:docs",
 ] as const;
 export type ReadScope = (typeof READ_SCOPES)[number];
 
@@ -74,7 +76,9 @@ export function apiError(status: number, code: string, message: string) {
  */
 export async function authorizeApiKey(
   req: NextRequest,
-  scope: ApiScope,
+  // null の場合はスコープを問わず「有効なキーであること」だけ確認する
+  // (MCP の initialize / tools/list 用。ツール単位の認可は call 側で行う)。
+  scope: ApiScope | null,
 ): Promise<{ ok: true; principal: ApiKeyPrincipal } | { ok: false; response: NextResponse }> {
   const token = bearerToken(req);
   if (!token) {
@@ -102,7 +106,7 @@ export async function authorizeApiKey(
     return { ok: false, response: apiError(401, "expired", "API key expired") };
   }
   const scopes = (data.scopes as string[]) ?? [];
-  if (!scopes.includes(scope)) {
+  if (scope !== null && !scopes.includes(scope)) {
     return { ok: false, response: apiError(403, "forbidden", `scope ${scope} required`) };
   }
   const limit = await checkRateLimit("api-v1-key", data.id as string, KEY_RATE_LIMIT, KEY_RATE_WINDOW_MS);
@@ -144,7 +148,7 @@ export async function issueApiKey(input: {
   scopes?: string[];
   expiresAt?: string | null;
 }): Promise<{ id: string; plain: string; prefix: string; scopes: string[] }> {
-  // 既定は読み取り 4 種のみ。write:memo は明示指定したときだけ付く。
+  // 既定は読み取り 6 種のみ。write:memo は明示指定したときだけ付く。
   const requested = input.scopes ?? [...READ_SCOPES];
   const scopes = ALL_SCOPES.filter((s) => requested.includes(s));
   if (scopes.length === 0) throw new Error("no valid scope");

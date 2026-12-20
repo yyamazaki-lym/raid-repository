@@ -1,13 +1,21 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
-import { authorizeReadApi, type ReadScope } from "@/lib/server/api-keys";
+import {
+  authorizeApiKey,
+  authorizeReadApi,
+  type ApiKeyPrincipal,
+  type ReadScope,
+} from "@/lib/server/api-keys";
 import {
   getLootHistory,
   getMitigationSheet,
   getProgressSummary,
   getSchedule,
   listCategories,
+  listMemos,
   listPracticeSessions,
+  listVideos,
+  searchDocs,
   validDate,
 } from "@/lib/server/read-api";
 
@@ -28,7 +36,7 @@ type ToolDef = {
   description: string;
   scope: ReadScope;
   inputSchema: Record<string, unknown>;
-  run: (args: Record<string, unknown>) => Promise<unknown>;
+  run: (args: Record<string, unknown>, principal: ApiKeyPrincipal) => Promise<unknown>;
 };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
@@ -125,6 +133,63 @@ const TOOLS: ToolDef[] = [
         },
       }),
   },
+  {
+    name: "list_videos",
+    description:
+      "動画集積の一覧・検索 (タグ/お気に入り/検索語/ログ対応 reportVideos つき。kind 省略時は video のみ、all で全 kind。isRead はキー所有者本人の既読)",
+    scope: "read:videos",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: { type: "string", description: "カテゴリ slug" },
+        kind: { type: "string", description: "video/strategy/image/gphoto/all (既定 video)" },
+        tag: { type: "string", description: "タグ名 (完全一致)" },
+        favorite: { type: "boolean", description: "お気に入りのみ" },
+        q: { type: "string", description: "タイトル・説明・URL の部分一致" },
+        limit: { type: "number" },
+        offset: { type: "number" },
+      },
+    },
+    run: async (args, principal) =>
+      listVideos({
+        categorySlug: str(args.category),
+        kind: str(args.kind),
+        tag: str(args.tag),
+        favorite: typeof args.favorite === "boolean" ? args.favorite : null,
+        q: str(args.q),
+        ownerDiscordId: principal.ownerDiscordId,
+        page: {
+          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
+          offset: Math.max(0, Math.floor(num(args.offset, 0))),
+        },
+      }),
+  },
+  {
+    name: "search_docs",
+    description:
+      "攻略ドキュメントの本文検索と、チーム共有 pull 注釈・日付メモの検索 (個人注釈と Discord ID は含まない)",
+    scope: "read:docs",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: { type: "string", description: "カテゴリ slug" },
+        q: { type: "string", description: "検索語 (部分一致)" },
+        limit: { type: "number" },
+        offset: { type: "number" },
+      },
+    },
+    run: async (args) => {
+      const page = {
+        limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
+        offset: Math.max(0, Math.floor(num(args.offset, 0))),
+      };
+      const [docs, memos] = await Promise.all([
+        searchDocs({ categorySlug: str(args.category), q: str(args.q), page }),
+        listMemos({ q: str(args.q), page: { limit: 20, offset: 0 } }),
+      ]);
+      return { ...docs, memos: memos.memos, memosTotal: memos.total };
+    },
+  },
 ];
 
 type JsonRpcRequest = {
@@ -159,7 +224,8 @@ export async function POST(req: NextRequest) {
 
   if (method === "initialize") {
     // 認証は tools/call 時にも行うが、接続時点で無効キーを弾く。
-    const auth = await authorizeReadApi(req, "read:practice");
+    // スコープは問わない (read:videos のみのキーでも接続できる)。
+    const auth = await authorizeApiKey(req, null);
     if (!auth.ok) return auth.response;
     return rpcResult(id, {
       protocolVersion: "2025-03-26",
@@ -172,7 +238,7 @@ export async function POST(req: NextRequest) {
     return new NextResponse(null, { status: 202 });
   }
   if (method === "tools/list") {
-    const auth = await authorizeReadApi(req, "read:practice");
+    const auth = await authorizeApiKey(req, null);
     if (!auth.ok) return auth.response;
     return rpcResult(id, {
       tools: TOOLS.filter((t) => auth.principal.scopes.includes(t.scope)).map(
@@ -191,7 +257,7 @@ export async function POST(req: NextRequest) {
         ? (params.arguments as Record<string, unknown>)
         : {};
     try {
-      const data = await tool.run(args);
+      const data = await tool.run(args, auth.principal);
       return rpcResult(id, {
         content: [{ type: "text", text: JSON.stringify(data) }],
         structuredContent: { data },

@@ -24,10 +24,13 @@ Raid Repository のデータを、外部サービス（個人エージェント 
   `Authorization: Bearer <key>` で送る
 - DB（`public.api_keys`）には SHA-256 ハッシュと prefix のみ保存。
   平文は発行時の応答でのみ返り、再表示できない
-- スコープは読み取り 4 種
-  `read:practice` / `read:schedule` / `read:mitigation` / `read:loot`
+- スコープは読み取り 6 種
+  `read:practice` / `read:schedule` / `read:mitigation` / `read:loot` /
+  `read:videos` / `read:docs`
   と書き込み 1 種 `write:memo`。書き込みは既定発行に含めず、
-  発行時に明示指定したキーだけが持つ
+  発行時に明示指定したキーだけが持つ。読み取り 6 種は既定発行に含まれる
+  (スコープ追加前に発行したキーは新スコープを持たないので、
+  動画・ドキュメントを読むには再発行が必要)
 - 失効（`revoked_at`）と期限（`expires_at`）で即時無効化できる
 - レート制限は二重: proxy の IP 単位 60 req/分、キー単位 120 req/分
 - キー表は RLS 有効 + anon/authenticated 権限剥奪で、触るのは
@@ -47,6 +50,9 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 | `GET /api/v1/schedule?from=&days=` | read:schedule | スケジュールと出席（下記） |
 | `GET /api/v1/mitigation?category=` | read:mitigation | 軽減表（DB 分 + シート CSV） |
 | `GET /api/v1/loot?category=&status=&limit=&offset=` | read:loot | ロット履歴（DB 分 + シート CSV + 週次チェック） |
+| `GET /api/v1/videos?category=&kind=&tag=&favorite=&q=&limit=&offset=` | read:videos | 動画集積の一覧・検索（下記） |
+| `GET /api/v1/docs?category=&q=&limit=&offset=` | read:docs | 攻略ドキュメント検索 + チーム pull 注釈 |
+| `GET /api/v1/memos?q=&limit=&offset=` | read:docs | 日付メモの直近分・検索 |
 | `POST /api/v1/memos` | write:memo | 日付メモを 1 件追加 |
 
 補足:
@@ -68,6 +74,19 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 - `loot` にカテゴリを指定すると、`loot_weekly_checks` の直近週分を
   `weeklyChecks`（`weekStart` と表示名・状態・メモ。Discord ID は
   返さない）で返す。カテゴリ未指定時は `null`。
+- `videos` は `category_links` の一覧・検索。`kind` 省略時は `video`
+  のみ、`kind=all` で全 kind（`strategy` / `image` / `gphoto` 含む）。
+  `tag` はタグ名の完全一致、`favorite=true` でお気に入りのみ、
+  `q` はタイトル・説明・URL の部分一致。各行に `tags`（名前配列）、
+  キー所有者本人の既読だけを示す `isRead`（他人の既読は出さない）、
+  FFLogs レポートとの対応 `reportVideos`
+  （`reportCode` / `offsetSeconds` / `label`）を含む。
+- `docs` は `strategy_docs` のタイトル・本文部分一致検索。本文は
+  20,000 字で打ち切り、超過時は `truncated: true`。あわせて
+  チーム共有の pull 注釈（`fflogs_pull_notes` の `scope='team'` のみ）を
+  `pullNotes` で返す。個人注釈（`scope='self'`）と Discord ID は返さない。
+- `GET /api/v1/memos` は日付メモの直近分・検索（`q` は本文・表示名・
+  日付キーの部分一致）。`authorName` は返すが Discord ID は返さない。
 - `POST /api/v1/memos` の body は
   `{ "raw_date": "<日付キー>", "body": "<本文>" }`
   （`rawDate` でも可）。`raw_date` は 64 字以内・制御文字不可、
@@ -93,6 +112,36 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 | `get_schedule` | read:schedule |
 | `get_mitigation_sheet` | read:mitigation |
 | `get_loot_history` | read:loot |
+| `list_videos` | read:videos |
+| `search_docs` | read:docs |
+
+`search_docs` は攻略ドキュメント・チーム pull 注釈に加え、日付メモの
+検索結果（`memos`）も返す。`initialize` / `tools/list` はスコープを
+問わず有効なキーで通る（ツール単位の認可は `tools/call` で行う）ため、
+`read:videos` のみのキーでも接続できる。
+
+## 他 AI クライアントからの MCP 接続
+
+MCP エンドポイントは `https://<本番ドメイン>/api/mcp`
+（Streamable HTTP）で、認可は `Authorization: Bearer <キー>` ヘッダー。
+Bearer トークン／カスタムヘッダーを送れるクライアントなら、そのまま
+接続できる。
+
+- **Claude Code**: `claude mcp add --transport http raid-repository https://<本番ドメイン>/api/mcp --header "Authorization: Bearer <キー>"`
+  （プロジェクト共有の `.mcp.json` に書く場合はキーを直書きせず、
+  環境変数展開や各自のローカル設定に置くこと）
+- **Cursor**: `.cursor/mcp.json` の `mcpServers` に
+  `{ "url": "https://<本番ドメイン>/api/mcp", "headers": { "Authorization": "Bearer <キー>" } }`
+- **VS Code (Copilot)**: `.vscode/mcp.json` の `servers` に
+  `{ "type": "http", "url": "https://<本番ドメイン>/api/mcp", "headers": { "Authorization": "Bearer <キー>" } }`
+- **Codex / Gemini CLI 等**: 各クライアントの MCP 設定で HTTP サーバーを
+  追加し、同じく `Authorization: Bearer <キー>` ヘッダーを付ける
+- **ChatGPT**: OAuth（CIMD/DCR）が推奨で Bearer トークンは
+  ドキュメントに明記が無いため、現状は未対応。対応するには
+  OAuth 認可サーバーの追加実装が必要
+
+キーは連携先（クライアント・利用者）ごとに発行し、設定ファイルや
+リポジトリに平文でコミットしない。
 
 ## 運用手順
 
@@ -135,8 +184,10 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 
 - 静的検査: `node scripts/check-muse-integration.mjs`
   （`/api/v1/*` が原則 GET のみで認可を通ること、`memos` だけが
-  POST + `write:memo` 認可であること、MCP に書き込み系ツールが
-  無いこと、キー表 SQL のハッシュ保存・権限剥奪を確認）
+  POST + `write:memo` 認可（GET は `read:docs`）であること、
+  `videos` / `docs` がそれぞれ `read:videos` / `read:docs` で
+  守られること、MCP に書き込み系ツールが無いこと、キー表 SQL の
+  ハッシュ保存・権限剥奪を確認）
 - 認証なし: `curl -i https://<本番ドメイン>/api/v1/categories` が 401
 - 誤ったキー: `curl -i -H "Authorization: Bearer rrk_invalid" ...` が 401
 - 書き込み試行: `curl -i -X POST -H "Authorization: Bearer <key>" /api/v1/categories`

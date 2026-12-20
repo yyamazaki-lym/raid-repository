@@ -518,3 +518,247 @@ export async function getLootHistory(input: {
     weeklyChecks,
   };
 }
+
+/** ilike パターンのワイルドカードと or() 構文の区切り文字を無害化する。 */
+function ilikePattern(q: string): string {
+  const escaped = q.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&").replace(/"/g, '\\"');
+  return `"%${escaped}%"`;
+}
+
+/** カテゴリ id → {slug, name} の対応表。 */
+async function categoryMap() {
+  const supabase = createSupabaseServiceRoleClient();
+  const { data, error } = await supabase.from("categories").select("id, slug, name");
+  if (error) throw new Error(error.message);
+  return new Map(
+    ((data ?? []) as Row[]).map((c) => [
+      c.id as string,
+      { slug: c.slug as string, name: c.name as string },
+    ]),
+  );
+}
+
+const LINK_KINDS = ["video", "strategy", "image", "gphoto"] as const;
+
+/**
+ * 動画集積 (category_links) の一覧・検索。
+ * - kind 省略時は "video" のみ。"all" で全 kind、それ以外は指定 kind のみ。
+ * - tag は tags.label の完全一致 (target_type='category_link')。
+ * - q は title / description / url の部分一致 (大文字小文字を区別しない)。
+ * - isRead はキー所有者本人の既読だけを返す (他人の既読は出さない)。
+ * - reportVideos は fflogs_report_videos を video_url で突き合わせた
+ *   ログ対応 (reportCode / offsetSeconds / label)。
+ */
+export async function listVideos(input: {
+  categorySlug: string | null;
+  kind: string | null;
+  tag: string | null;
+  favorite: boolean | null;
+  q: string | null;
+  ownerDiscordId: string;
+  page: PageParams;
+}) {
+  const categoryId = await categoryIdBySlug(input.categorySlug);
+  if (categoryId === null) return { videos: [], total: 0 };
+  const supabase = createSupabaseServiceRoleClient();
+
+  // タグ絞り込みは先に該当 link id を引く (上限 2000 件)。
+  let tagLinkIds: string[] | null = null;
+  if (input.tag) {
+    const { data, error } = await supabase
+      .from("tags")
+      .select("target_id")
+      .eq("target_type", "category_link")
+      .eq("label", input.tag)
+      .limit(2000);
+    if (error) throw new Error(error.message);
+    tagLinkIds = ((data ?? []) as Row[]).map((t) => t.target_id as string);
+    if (tagLinkIds.length === 0) return { videos: [], total: 0 };
+  }
+
+  let query = supabase
+    .from("category_links")
+    .select(
+      "id, category_id, kind, title, url, description, logs_url, duration_seconds, posted_at, is_favorite, thumbnail_url, source",
+      { count: "exact" },
+    )
+    .order("posted_at", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .range(input.page.offset, input.page.offset + input.page.limit - 1);
+  const kind = input.kind ?? "video";
+  if (kind !== "all") {
+    if (!(LINK_KINDS as readonly string[]).includes(kind)) return { videos: [], total: 0 };
+    query = query.eq("kind", kind);
+  }
+  if (categoryId) query = query.eq("category_id", categoryId);
+  if (input.favorite !== null) query = query.eq("is_favorite", input.favorite);
+  if (tagLinkIds) query = query.in("id", tagLinkIds);
+  if (input.q) {
+    const p = ilikePattern(input.q);
+    query = query.or(`title.ilike.${p},description.ilike.${p},url.ilike.${p}`);
+  }
+  const { data, error, count } = await query;
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Row[];
+  const ids = rows.map((r) => r.id as string);
+  const urls = [...new Set(rows.map((r) => r.url as string))];
+
+  const [categories, tags, reads, reportVideos] = await Promise.all([
+    categoryMap(),
+    ids.length
+      ? supabase
+          .from("tags")
+          .select("target_id, label")
+          .eq("target_type", "category_link")
+          .in("target_id", ids)
+          .limit(2000)
+      : Promise.resolve({ data: [], error: null }),
+    ids.length
+      ? supabase
+          .from("category_link_reads")
+          .select("link_id")
+          .eq("discord_user_id", input.ownerDiscordId)
+          .in("link_id", ids)
+      : Promise.resolve({ data: [], error: null }),
+    urls.length
+      ? supabase
+          .from("fflogs_report_videos")
+          .select("report_code, video_url, offset_seconds, label, sort_order")
+          .in("video_url", urls)
+          .order("sort_order", { ascending: true })
+          .limit(2000)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (tags.error) throw new Error(tags.error.message);
+  if (reads.error) throw new Error(reads.error.message);
+  if (reportVideos.error) throw new Error(reportVideos.error.message);
+
+  const readSet = new Set(((reads.data ?? []) as Row[]).map((r) => r.link_id as string));
+  return {
+    videos: rows.map((r) => ({
+      id: r.id,
+      category: categories.get(r.category_id as string) ?? null,
+      kind: r.kind,
+      title: r.title,
+      url: r.url,
+      description: r.description,
+      logsUrl: r.logs_url,
+      durationSeconds: r.duration_seconds,
+      postedAt: r.posted_at,
+      isFavorite: r.is_favorite,
+      thumbnailUrl: r.thumbnail_url,
+      source: r.source,
+      tags: ((tags.data ?? []) as Row[])
+        .filter((t) => t.target_id === r.id)
+        .map((t) => t.label as string),
+      isRead: readSet.has(r.id as string),
+      reportVideos: ((reportVideos.data ?? []) as Row[])
+        .filter((v) => v.video_url === r.url)
+        .map((v) => ({
+          reportCode: v.report_code,
+          offsetSeconds: v.offset_seconds,
+          label: v.label,
+        })),
+    })),
+    total: count ?? 0,
+  };
+}
+
+/** 攻略ドキュメント本文の返却上限 (超過分は truncated: true)。 */
+const DOC_BODY_LIMIT = 20_000;
+
+/**
+ * 攻略ドキュメント (strategy_docs) の一覧・本文検索と、
+ * チーム共有の pull 注釈 (fflogs_pull_notes, scope='team' のみ)。
+ * 個人注釈 (scope='self') と Discord ID は返さない。
+ */
+export async function searchDocs(input: {
+  categorySlug: string | null;
+  q: string | null;
+  page: PageParams;
+}) {
+  const categoryId = await categoryIdBySlug(input.categorySlug);
+  if (categoryId === null) return { docs: [], total: 0, pullNotes: [] };
+  const supabase = createSupabaseServiceRoleClient();
+
+  let docQuery = supabase
+    .from("strategy_docs")
+    .select("id, category_id, title, body_md, updated_by_name, updated_at", { count: "exact" })
+    .order("updated_at", { ascending: false })
+    .range(input.page.offset, input.page.offset + input.page.limit - 1);
+  if (categoryId) docQuery = docQuery.eq("category_id", categoryId);
+  if (input.q) {
+    const p = ilikePattern(input.q);
+    docQuery = docQuery.or(`title.ilike.${p},body_md.ilike.${p}`);
+  }
+
+  let noteQuery = supabase
+    .from("fflogs_pull_notes")
+    .select("id, report_code, fight_id, category_id, tag, note, created_at")
+    .eq("scope", "team")
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (categoryId) noteQuery = noteQuery.eq("category_id", categoryId);
+  if (input.q) {
+    const p = ilikePattern(input.q);
+    noteQuery = noteQuery.or(`tag.ilike.${p},note.ilike.${p}`);
+  }
+
+  const [docs, notes, categories] = await Promise.all([docQuery, noteQuery, categoryMap()]);
+  if (docs.error) throw new Error(docs.error.message);
+  if (notes.error) throw new Error(notes.error.message);
+  return {
+    docs: ((docs.data ?? []) as Row[]).map((d) => {
+      const body = (d.body_md as string | null) ?? "";
+      return {
+        id: d.id,
+        category: categories.get(d.category_id as string) ?? null,
+        title: d.title,
+        bodyMd: body.slice(0, DOC_BODY_LIMIT),
+        truncated: body.length > DOC_BODY_LIMIT,
+        updatedByName: d.updated_by_name,
+        updatedAt: d.updated_at,
+      };
+    }),
+    total: docs.count ?? 0,
+    pullNotes: ((notes.data ?? []) as Row[]).map((n) => ({
+      id: n.id,
+      reportCode: n.report_code,
+      fightId: n.fight_id,
+      category: n.category_id ? (categories.get(n.category_id as string) ?? null) : null,
+      tag: n.tag,
+      note: n.note,
+      createdAt: n.created_at,
+    })),
+  };
+}
+
+/**
+ * スケジュール日付メモ (schedule_session_memos) の直近分・検索。
+ * author_name は返すが author_user_id (Discord ID) は返さない。
+ */
+export async function listMemos(input: { q: string | null; page: PageParams }) {
+  const supabase = createSupabaseServiceRoleClient();
+  let query = supabase
+    .from("schedule_session_memos")
+    .select("id, raw_date, body, author_name, created_at, updated_at", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .range(input.page.offset, input.page.offset + input.page.limit - 1);
+  if (input.q) {
+    const p = ilikePattern(input.q);
+    query = query.or(`body.ilike.${p},author_name.ilike.${p},raw_date.ilike.${p}`);
+  }
+  const { data, error, count } = await query;
+  if (error) throw new Error(error.message);
+  return {
+    memos: ((data ?? []) as Row[]).map((m) => ({
+      id: m.id,
+      rawDate: m.raw_date,
+      body: m.body,
+      authorName: m.author_name,
+      createdAt: m.created_at,
+      updatedAt: m.updated_at,
+    })),
+    total: count ?? 0,
+  };
+}
