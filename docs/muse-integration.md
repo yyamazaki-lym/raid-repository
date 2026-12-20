@@ -4,7 +4,9 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 他社の AI エージェント、自作ツール・スクリプト等）から読み取って
 分析できるようにする連携。原則**読み取り専用**で、書き込みは
 `write:memo` スコープを持つキーによる日付メモ追加
-（`POST /api/v1/memos`）のみ。MCP に書き込みツールは出さない。
+（`POST /api/v1/memos`）と、`write:videos` スコープを持つキーによる
+動画タグの付け外し（`POST` / `DELETE /api/v1/videos/tags`）のみ。
+MCP に書き込みツールは出さない。
 
 連携先ごとに API キーを 1 つ発行する（設定ダイアログの
 「外部連携」セクション、admin のみ）。どのサービスからでも
@@ -27,7 +29,7 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 - スコープは読み取り 6 種
   `read:practice` / `read:schedule` / `read:mitigation` / `read:loot` /
   `read:videos` / `read:docs`
-  と書き込み 1 種 `write:memo`。書き込みは既定発行に含めず、
+  と書き込み 2 種 `write:memo` / `write:videos`。書き込みは既定発行に含めず、
   発行時に明示指定したキーだけが持つ。読み取り 6 種は既定発行に含まれる
   (スコープ追加前に発行したキーは新スコープを持たないので、
   動画・ドキュメントを読むには再発行が必要)
@@ -54,6 +56,8 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 | `GET /api/v1/docs?category=&q=&limit=&offset=` | read:docs | 攻略ドキュメント検索 + チーム pull 注釈 |
 | `GET /api/v1/memos?q=&limit=&offset=` | read:docs | 日付メモの直近分・検索 |
 | `POST /api/v1/memos` | write:memo | 日付メモを 1 件追加 |
+| `POST /api/v1/videos/tags` | write:videos | 動画にタグを追加（下記） |
+| `DELETE /api/v1/videos/tags` | write:videos | 動画からタグを外す（下記） |
 
 補足:
 
@@ -94,6 +98,18 @@ Raid Repository のデータを、外部サービス（個人エージェント 
   Discord ID、表示名はキーの label（無ければ「外部連携」）で記録され、
   編集・削除は既存 UI の所有者モデルに従う。成功時は 201 で
   作成行を返す。レート制限は読み取りと同じキー単位 120 req/分。
+- `POST` / `DELETE /api/v1/videos/tags` の body は単体
+  `{ "videoId": "<category_links.id>", "tags": ["P4", "pov:ピクト"] }`
+  （`videoId` の代わりに `url` の完全一致でも可）と、一括
+  `{ "items": [{ "videoId": "...", "tags": ["..."] }] }` の両形式。
+  上限は 1 回 20 動画まで・1 動画あたり指定タグ 10 個まで。
+  タグ名の検証と上限は既存 UI と同じ（正規化後 24 字以内・空不可・
+  制御文字不可、1 リンク 8 個まで、大文字小文字だけ違うラベルは
+  同じタグとして重複追加を無視）。検証は書き込み前に全件行い、
+  1 件でも不正（タグ名・動画不在・URL 複数一致・上限超過）なら
+  全体を 400 で失敗させ、何も書かない。成功時は 200 で
+  動画ごとの `added` / `removed` と適用後の `tags` を返す。
+  存在しないタグの削除は冪等に成功する。
 
 `from` / `to` は `YYYY-MM-DD`、`limit` は最大 200。
 
@@ -150,7 +166,7 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
    （idempotent）。単体定義は `supabase/muse-integration.sql` にも残してある。
 2. **キー発行（UI）**: admin がポータルにログインし、設定ダイアログの
    「外部連携」セクションで、連携先の名前（label）・許可する範囲
-   （scopes、書き込み `write:memo` は既定 OFF）・有効期限（任意）を
+   （scopes、書き込み `write:memo` / `write:videos` は既定 OFF）・有効期限（任意）を
    選んで発行する。平文キーは発行直後の
    画面でのみ表示され、再表示できない。その場でコピーして連携先の
    安全な保管場所に入れる。一覧・最終使用・失効も同セクションで行える。
@@ -174,7 +190,8 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
 
 - 読み取り専用でも、固定の練習データ・出席・ロットが見える。
   キーはメンバー本人ごとに発行し、共有しない
-- `write:memo` を付けたキーは日付メモを追加できる。信頼できる
+- `write:memo` を付けたキーは日付メモを追加でき、`write:videos` を
+  付けたキーは動画タグを付け外しできる。信頼できる
   連携先にだけ付け、不要になったら失効する
 - `last_used_at` で最終利用を確認できる
 - service role で読むため、エンドポイント側で返す列を明示的に絞っている。
@@ -183,8 +200,9 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
 ## 検証手順
 
 - 静的検査: `node scripts/check-muse-integration.mjs`
-  （`/api/v1/*` が原則 GET のみで認可を通ること、`memos` だけが
-  POST + `write:memo` 認可（GET は `read:docs`）であること、
+  （`/api/v1/*` が原則 GET のみで認可を通ること、`memos` が
+  POST + `write:memo` 認可（GET は `read:docs`）、`videos/tags` が
+  POST / DELETE + `write:videos` 認可であること、
   `videos` / `docs` がそれぞれ `read:videos` / `read:docs` で
   守られること、MCP に書き込み系ツールが無いこと、キー表 SQL の
   ハッシュ保存・権限剥奪を確認）
@@ -192,6 +210,8 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
 - 誤ったキー: `curl -i -H "Authorization: Bearer rrk_invalid" ...` が 401
 - 書き込み試行: `curl -i -X POST -H "Authorization: Bearer <key>" /api/v1/categories`
   が 405（POST ハンドラ自体が無い）。`POST /api/v1/memos` は
-  `write:memo` の無いキーで 403、あるキーで 201
+  `write:memo` の無いキーで 403、あるキーで 201。
+  `POST /api/v1/videos/tags` は `write:videos` の無いキーで 403、
+  あるキーで 200（タグが付き、再送しても重複しないこと）
 - MCP: `tools/list` がスコープ内のツールだけを返し、
   `tools/call` で `get_progress_summary` が読めること

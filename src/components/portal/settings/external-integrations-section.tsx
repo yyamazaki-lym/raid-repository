@@ -32,6 +32,7 @@ const SCOPES = [
   "read:videos",
   "read:docs",
   "write:memo",
+  "write:videos",
 ] as const;
 type Scope = (typeof SCOPES)[number];
 
@@ -90,6 +91,7 @@ export function ExternalIntegrationsSection({
     "read:docs": true,
     // 書き込みは既定 OFF。明示的に選んだキーだけが持つ。
     "write:memo": false,
+    "write:videos": false,
   });
   const [expiry, setExpiry] = useState("");
   // 発行直後の平文。ここにだけ置き、閉じたら捨てる (再表示不可)。
@@ -145,7 +147,9 @@ export function ExternalIntegrationsSection({
               ? t.scopeVideos
               : scope === "read:docs"
                 ? t.scopeDocs
-                : t.scopeWriteMemo;
+                : scope === "write:memo"
+                  ? t.scopeWriteMemo
+                  : t.scopeWriteVideos;
 
   const reload = () => {
     setLoadFailed(false);
@@ -374,6 +378,11 @@ export function ExternalIntegrationsSection({
           {scopes["write:memo"] ? (
             <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-200/90">
               {t.scopeWriteMemoWarning}
+            </p>
+          ) : null}
+          {scopes["write:videos"] ? (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-200/90">
+              {t.scopeWriteVideosWarning}
             </p>
           ) : null}
         </fieldset>

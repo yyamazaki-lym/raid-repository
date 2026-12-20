@@ -1096,6 +1096,9 @@ export const ja = {
     scopeWriteMemo: "メモ書き込み (write:memo)",
     scopeWriteMemoWarning:
       "注意: これは書き込み権限です。このキーを持つ連携先は、スケジュールの日付メモを追加できます (編集・削除はできません)。信頼できる連携先にだけ付けてください。",
+    scopeWriteVideos: "動画タグ書き込み (write:videos)",
+    scopeWriteVideosWarning:
+      "注意: これは書き込み権限です。このキーを持つ連携先は、動画集積のタグを付け外しできます。信頼できる連携先にだけ付けてください。",
     expiryField: "有効期限 (任意)",
     expiryHint: "空欄なら期限なし。指定した日の終わりまで有効です。",
     issue: "発行する",
@@ -1111,7 +1114,7 @@ export const ja = {
     dismissIssued: "コピーしたので閉じる",
     howToTitle: "連携方法",
     howToRest:
-      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加できます。",
+      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加、write:videos を付けたキーは POST / DELETE /api/v1/videos/tags で動画タグを付け外しできます。",
     howToMcp:
       "MCP: /api/mcp (Streamable HTTP) に同じ Bearer キーで接続します。使えるツールはキーの範囲で決まります。",
     howToDocs:
@@ -2102,6 +2105,9 @@ export const en: SettingsMessages = {
     scopeWriteMemo: "Write memos (write:memo)",
     scopeWriteMemoWarning:
       "Warning: this is a write permission. A service holding this key can add schedule date memos (it cannot edit or delete them). Only grant it to services you trust.",
+    scopeWriteVideos: "Write video tags (write:videos)",
+    scopeWriteVideosWarning:
+      "Warning: this is a write permission. A service holding this key can add and remove tags on videos in the collection. Only grant it to services you trust.",
     expiryField: "Expiry date (optional)",
     expiryHint: "Leave empty for no expiry. The key stays valid through the end of the chosen day.",
     issue: "Issue key",
@@ -2117,7 +2123,7 @@ export const en: SettingsMessages = {
     dismissIssued: "Copied, close",
     howToTitle: "How to connect",
     howToRest:
-      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos). Keys with write:memo can add date memos via POST /api/v1/memos.",
+      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos). Keys with write:memo can add date memos via POST /api/v1/memos, and keys with write:videos can add and remove video tags via POST / DELETE /api/v1/videos/tags.",
     howToMcp:
       "MCP: connect to /api/mcp (Streamable HTTP) with the same Bearer key. Available tools depend on the key's scopes.",
     howToDocs:
