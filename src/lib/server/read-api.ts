@@ -1,11 +1,17 @@
 import "server-only";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { fetchSheetTable } from "./sheet-table";
+import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
 
 /**
- * Muse 連携の読み取り専用データ取得層。REST (`/api/v1/*`) と MCP
+ * 外部連携の読み取りデータ取得層。REST (`/api/v1/*`) と MCP
  * (`/api/mcp`) の両方がここを呼ぶ。認可は呼び出し側
  * (`authorizeReadApi`) で済ませた前提で service role で読む
- * (admin export と同じ流儀)。書き込みは一切しない。
+ * (admin export と同じ流儀)。ここでは書き込みは一切しない
+ * (メモ書き込みは `/api/v1/memos` 側)。
+ *
+ * 軽減表・ロットの実運用の正は Google Sheets なので、カテゴリに
+ * シート URL があれば CSV テーブルも併記する (DB テーブル分は従来通り)。
  */
 
 type Row = Record<string, unknown>;
@@ -31,6 +37,67 @@ async function categoryIdBySlug(slug: string | null): Promise<string | null | un
   const supabase = createSupabaseServiceRoleClient();
   const { data } = await supabase.from("categories").select("id").eq("slug", slug).maybeSingle();
   return (data?.id as string | undefined) ?? null; // null = 該当なし
+}
+
+type CategoryRow = {
+  id: string;
+  slug: string;
+  name: string;
+  mitigation_sheet_url: string | null;
+  loot_sheet_url: string | null;
+};
+
+/** シート URL 付きカテゴリ一覧 (slug 指定時はその 1 件、該当なしは null)。 */
+async function categoriesWithSheets(
+  slug: string | null,
+): Promise<CategoryRow[] | null> {
+  const supabase = createSupabaseServiceRoleClient();
+  let query = supabase
+    .from("categories")
+    .select("id, slug, name, mitigation_sheet_url, loot_sheet_url")
+    .order("sort_order", { ascending: true });
+  if (slug) query = query.eq("slug", slug);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as CategoryRow[];
+  if (slug && rows.length === 0) return null;
+  return rows;
+}
+
+/** シート CSV テーブルの上限行数 (応答肥大の歯止め。超過分は truncated)。 */
+const SHEET_ROW_LIMIT = 2000;
+
+/**
+ * カテゴリのシート URL から CSV テーブルを取得する。
+ * URL が無いカテゴリは含めない。取得失敗は error 理由付きで返す
+ * (DB 分の応答は止めない)。
+ */
+async function sheetTablesFor(
+  categories: CategoryRow[],
+  urlOf: (c: CategoryRow) => string | null,
+) {
+  const targets = categories.filter((c) => (urlOf(c) ?? "").trim() !== "");
+  return Promise.all(
+    targets.map(async (c) => {
+      const base = {
+        category: { slug: c.slug, name: c.name },
+        source: "google-sheet" as const,
+      };
+      const result = await fetchSheetTable(urlOf(c));
+      if (!result.ok) {
+        return { ...base, headers: [] as string[], rows: [] as string[][], error: result.reason };
+      }
+      const { headers, rows } = result.table;
+      return {
+        ...base,
+        headers,
+        rows: rows.slice(0, SHEET_ROW_LIMIT),
+        rowCount: rows.length,
+        truncated: rows.length > SHEET_ROW_LIMIT,
+        error: null as string | null,
+      };
+    }),
+  );
 }
 
 export async function listCategories() {
@@ -131,6 +198,67 @@ export async function listPracticeSessions(input: {
   };
 }
 
+type DeathEvent = { job?: unknown; ability?: unknown; ja?: unknown };
+
+/**
+ * 直近セッション群の死亡イベント集計 (ジョブ別・致命技別)。
+ * death_events はプレイヤー名を持たない設計なので、ここでも
+ * ジョブと技名の集計だけを返す (個人の特定・序列化はしない)。
+ */
+async function recentDeathSummary(categoryId: string, sessionLimit = 10) {
+  const supabase = createSupabaseServiceRoleClient();
+  const { data, error } = await supabase
+    .from("fflogs_fights")
+    .select("session_date, death_events")
+    .eq("category_id", categoryId)
+    .not("session_date", "is", null)
+    .order("session_date", { ascending: false })
+    .limit(1000);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as { session_date: string; death_events: unknown }[];
+  const dates: string[] = [];
+  for (const r of rows) {
+    if (!dates.includes(r.session_date)) dates.push(r.session_date);
+    if (dates.length >= sessionLimit) break;
+  }
+  const target = new Set(dates);
+  const byJob = new Map<string, number>();
+  const byAbility = new Map<string, number>();
+  let pulls = 0;
+  let totalDeaths = 0;
+  for (const r of rows) {
+    if (!target.has(r.session_date)) continue;
+    pulls += 1;
+    if (!Array.isArray(r.death_events)) continue;
+    for (const ev of r.death_events as DeathEvent[]) {
+      totalDeaths += 1;
+      const job = typeof ev.job === "string" && ev.job ? ev.job : "(unknown)";
+      byJob.set(job, (byJob.get(job) ?? 0) + 1);
+      const ability =
+        typeof ev.ja === "string" && ev.ja
+          ? ev.ja
+          : typeof ev.ability === "string" && ev.ability
+            ? ev.ability
+            : "(unknown)";
+      byAbility.set(ability, (byAbility.get(ability) ?? 0) + 1);
+    }
+  }
+  const top = (m: Map<string, number>, key: string) =>
+    [...m.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 20)
+      .map(([name, count]) => ({ [key]: name, count }));
+  return {
+    sessionCount: dates.length,
+    from: dates.length ? dates[dates.length - 1] : null,
+    to: dates.length ? dates[0] : null,
+    pulls,
+    totalDeaths,
+    byJob: top(byJob, "job"),
+    byAbility: top(byAbility, "ability"),
+  };
+}
+
 /** カテゴリ別の攻略進捗サマリー。 */
 export async function getProgressSummary(categorySlug: string | null) {
   const categories = await listCategories();
@@ -163,18 +291,66 @@ export async function getProgressSummary(categorySlug: string | null) {
       bestFightPercentage: bestPct === Infinity ? null : bestPct,
       lastSessionDate: sessions[0]?.sessionDate ?? null,
       recentSessions: sessions.slice(0, 10),
+      // 直近 10 セッションの死亡集計 (ジョブ別・致命技別、名前なし)。
+      recentDeaths: await recentDeathSummary(category.id as string),
     });
   }
   return summaries;
 }
 
-/** 今後のスケジュールと出席。 */
+/**
+ * スケジュールと出席。`app_settings.schedule_source_mode` で読む先が変わる。
+ * - native: `native_schedule_*` の今後の予定 (from 〜 from+days) と出席。
+ * - sync: 未来の予定は外部 (character-sheets) 側にあり DB に無いため、
+ *   `schedule_past_sessions` の直近の過去セッションと出欠スナップショットを返す。
+ * - disabled: どちらも返さない。
+ * 応答の `sourceMode` でどちらを読んだか分かる。
+ */
 export async function getSchedule(input: { from: string | null; days: number }) {
   const supabase = createSupabaseServiceRoleClient();
   const from = input.from ?? new Date().toISOString().slice(0, 10);
   const toDate = new Date(`${from}T00:00:00Z`);
   toDate.setUTCDate(toDate.getUTCDate() + Math.min(180, Math.max(1, input.days)));
   const to = toDate.toISOString().slice(0, 10);
+  const sourceMode = await getScheduleSourceMode();
+
+  if (sourceMode === "sync") {
+    // 直近 60 件の過去セッション (to 以前、新しい順に取って時系列へ戻す)。
+    const { data: past, error } = await supabase
+      .from("schedule_past_sessions")
+      .select("raw_date, parsed_date, start_time, end_time, day_of_week, source, attendances, user_names")
+      .lte("parsed_date", `${to}T23:59:59Z`)
+      .order("parsed_date", { ascending: false })
+      .limit(60);
+    if (error) throw new Error(error.message);
+    const pastSessions = ((past ?? []) as Row[]).reverse().map((row) => {
+      const map =
+        row.attendances && typeof row.attendances === "object"
+          ? (row.attendances as Record<string, unknown>)
+          : {};
+      const names = Array.isArray(row.user_names)
+        ? (row.user_names as string[])
+        : Object.keys(map);
+      return {
+        rawDate: row.raw_date,
+        parsedDate: row.parsed_date,
+        startTime: row.start_time,
+        endTime: row.end_time,
+        dayOfWeek: row.day_of_week,
+        source: row.source,
+        attendances: names.map((name) => ({
+          displayName: name,
+          symbol: typeof map[name] === "string" ? map[name] : null,
+        })),
+      };
+    });
+    return { from, to, sourceMode, sessions: [], pastSessions };
+  }
+
+  if (sourceMode === "disabled") {
+    return { from, to, sourceMode, sessions: [], pastSessions: [] };
+  }
+
   const { data: sessions, error } = await supabase
     .from("native_schedule_sessions")
     .select("id, raw_date, parsed_date, start_time, end_time, day_of_week, status, note")
@@ -204,6 +380,8 @@ export async function getSchedule(input: { from: string | null; days: number }) 
   return {
     from,
     to,
+    sourceMode,
+    pastSessions: [],
     sessions: ((sessions ?? []) as Row[]).map((s) => ({
       ...s,
       attendances: ((attendances.data ?? []) as Row[])
@@ -217,10 +395,16 @@ export async function getSchedule(input: { from: string | null; days: number }) 
   };
 }
 
-/** 軽減表 (フェーズ → エントリ)。 */
+/**
+ * 軽減表。DB テーブル分 (`sheets`、フェーズ → エントリ) に加え、
+ * カテゴリに `mitigation_sheet_url` があれば Google Sheets の CSV
+ * テーブル (`sheetTables`、source: "google-sheet") も返す。
+ * 実運用の正はシート側。
+ */
 export async function getMitigationSheet(categorySlug: string | null) {
-  const categoryId = await categoryIdBySlug(categorySlug);
-  if (categoryId === null) return { sheets: [] };
+  const categories = await categoriesWithSheets(categorySlug);
+  if (categories === null) return { sheets: [], sheetTables: [] };
+  const categoryId = categorySlug ? categories[0].id : undefined;
   const supabase = createSupabaseServiceRoleClient();
   let phaseQuery = supabase
     .from("mitigation_phases")
@@ -245,17 +429,26 @@ export async function getMitigationSheet(categorySlug: string | null) {
       phase,
       entries: ((entries ?? []) as Row[]).filter((e) => e.phase_id === phase.id),
     })),
+    sheetTables: await sheetTablesFor(categories, (c) => c.mitigation_sheet_url),
   };
 }
 
-/** ロット履歴 (アイテム → エントリ)。 */
+/**
+ * ロット履歴。DB テーブル分 (`items`、アイテム → エントリ) に加え、
+ * カテゴリに `loot_sheet_url` があれば Google Sheets の CSV テーブル
+ * (`sheetTables`) を、カテゴリ指定時は `loot_weekly_checks` の直近週分
+ * (`weeklyChecks`、表示名・状態・メモのみ。Discord ID は返さない) も返す。
+ */
 export async function getLootHistory(input: {
   categorySlug: string | null;
   status: string | null;
   page: PageParams;
 }) {
-  const categoryId = await categoryIdBySlug(input.categorySlug);
-  if (categoryId === null) return { items: [], total: 0 };
+  const categories = await categoriesWithSheets(input.categorySlug);
+  if (categories === null) {
+    return { items: [], total: 0, sheetTables: [], weeklyChecks: null };
+  }
+  const categoryId = input.categorySlug ? categories[0].id : undefined;
   const supabase = createSupabaseServiceRoleClient();
   let itemQuery = supabase
     .from("loot_items")
@@ -279,11 +472,49 @@ export async function getLootHistory(input: {
     ? await entryQuery
     : { data: [], error: null };
   if (entryError) throw new Error(entryError.message);
+
+  // 週制限チェックの直近週分 (カテゴリ指定時のみ)。
+  let weeklyChecks: {
+    weekStart: string;
+    checks: { displayName: string; status: unknown; note: unknown }[];
+  } | null = null;
+  if (categoryId) {
+    const { data: latest, error: latestError } = await supabase
+      .from("loot_weekly_checks")
+      .select("week_start")
+      .eq("category_id", categoryId)
+      .order("week_start", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latestError) throw new Error(latestError.message);
+    if (latest) {
+      const weekStart = latest.week_start as string;
+      const { data: checks, error: checksError } = await supabase
+        .from("loot_weekly_checks")
+        .select("display_name, status, note")
+        .eq("category_id", categoryId)
+        .eq("week_start", weekStart)
+        .order("display_name", { ascending: true })
+        .limit(200);
+      if (checksError) throw new Error(checksError.message);
+      weeklyChecks = {
+        weekStart,
+        checks: ((checks ?? []) as Row[]).map((c) => ({
+          displayName: c.display_name as string,
+          status: c.status,
+          note: c.note,
+        })),
+      };
+    }
+  }
+
   return {
     items: ((items ?? []) as Row[]).map((item) => ({
       ...item,
       entries: ((entries ?? []) as Row[]).filter((e) => e.loot_item_id === item.id),
     })),
     total: count ?? 0,
+    sheetTables: await sheetTablesFor(categories, (c) => c.loot_sheet_url),
+    weeklyChecks,
   };
 }
