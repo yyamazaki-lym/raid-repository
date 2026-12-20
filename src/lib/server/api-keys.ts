@@ -1,0 +1,172 @@
+import "server-only";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+
+/**
+ * Muse 連携 (読み取り専用 REST API + MCP) の API キー認証。
+ *
+ * - キー形式: `rrk_` + base64url 32 byte。平文は発行時に一度だけ返し、
+ *   DB には SHA-256 ハッシュと先頭 12 文字の prefix だけを保存する
+ *   (`public.api_keys`、supabase/muse-integration.sql)。
+ * - スコープは読み取り専用のみ。書き込みスコープは定義しない。
+ * - 失効 (`revoked_at`) と期限 (`expires_at`) のどちらかで即時無効。
+ * - 認証通過後もキー単位で rate limit を掛ける (proxy の IP 単位と二重)。
+ */
+
+export const READ_SCOPES = [
+  "read:practice",
+  "read:schedule",
+  "read:mitigation",
+  "read:loot",
+] as const;
+export type ReadScope = (typeof READ_SCOPES)[number];
+
+const KEY_PREFIX = "rrk_";
+/** キー単位の上限。分析用途の定期取得でも十分な広さに取る。 */
+const KEY_RATE_LIMIT = 120;
+const KEY_RATE_WINDOW_MS = 60_000;
+
+export type ApiKeyPrincipal = {
+  keyId: string;
+  ownerDiscordId: string;
+  scopes: string[];
+};
+
+export function hashApiKey(plain: string): string {
+  return createHash("sha256").update(plain, "utf8").digest("hex");
+}
+
+export function generateApiKey(): { plain: string; prefix: string; hash: string } {
+  const plain = KEY_PREFIX + randomBytes(32).toString("base64url");
+  return { plain, prefix: plain.slice(0, 12), hash: hashApiKey(plain) };
+}
+
+function bearerToken(req: NextRequest): string | null {
+  const header = req.headers.get("authorization");
+  if (!header?.startsWith("Bearer ")) return null;
+  const token = header.slice("Bearer ".length).trim();
+  return token.startsWith(KEY_PREFIX) ? token : null;
+}
+
+export function apiError(status: number, code: string, message: string) {
+  return NextResponse.json(
+    { error: { code, message } },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * Bearer API キーを検証し、要求スコープを持つ principal を返す。
+ * 失敗時はそのまま返せる NextResponse を返す (401 / 403 / 429)。
+ */
+export async function authorizeReadApi(
+  req: NextRequest,
+  scope: ReadScope,
+): Promise<{ ok: true; principal: ApiKeyPrincipal } | { ok: false; response: NextResponse }> {
+  const token = bearerToken(req);
+  if (!token) {
+    return { ok: false, response: apiError(401, "unauthorized", "Bearer API key required") };
+  }
+  const supabase = createSupabaseServiceRoleClient();
+  const { data, error } = await supabase
+    .from("api_keys")
+    .select("id, owner_discord_id, key_hash, scopes, expires_at, revoked_at")
+    .eq("key_hash", hashApiKey(token))
+    .maybeSingle();
+  if (error || !data) {
+    return { ok: false, response: apiError(401, "unauthorized", "invalid API key") };
+  }
+  // ハッシュ一致で引いているが、比較自体も定数時間で行う (多層防御)。
+  const expected = Buffer.from(data.key_hash as string, "hex");
+  const actual = Buffer.from(hashApiKey(token), "hex");
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+    return { ok: false, response: apiError(401, "unauthorized", "invalid API key") };
+  }
+  if (data.revoked_at) {
+    return { ok: false, response: apiError(401, "revoked", "API key revoked") };
+  }
+  if (data.expires_at && new Date(data.expires_at as string).getTime() <= Date.now()) {
+    return { ok: false, response: apiError(401, "expired", "API key expired") };
+  }
+  const scopes = (data.scopes as string[]) ?? [];
+  if (!scopes.includes(scope)) {
+    return { ok: false, response: apiError(403, "forbidden", `scope ${scope} required`) };
+  }
+  const limit = await checkRateLimit("api-v1-key", data.id as string, KEY_RATE_LIMIT, KEY_RATE_WINDOW_MS);
+  if (!limit.allowed) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: { code: "rate_limited", message: "too many requests" } },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } },
+      ),
+    };
+  }
+  // last_used_at は best-effort。失敗しても応答は止めない。
+  void supabase
+    .from("api_keys")
+    .update({ last_used_at: new Date().toISOString() })
+    .eq("id", data.id as string)
+    .then(() => undefined, () => undefined);
+  return {
+    ok: true,
+    principal: {
+      keyId: data.id as string,
+      ownerDiscordId: data.owner_discord_id as string,
+      scopes,
+    },
+  };
+}
+
+/** admin 経路から呼ぶ発行。平文はこの戻り値でのみ得られる。 */
+export async function issueApiKey(input: {
+  ownerDiscordId: string;
+  label: string;
+  scopes?: string[];
+  expiresAt?: string | null;
+}): Promise<{ id: string; plain: string; prefix: string; scopes: string[] }> {
+  const scopes = (input.scopes ?? [...READ_SCOPES]).filter((s): s is ReadScope =>
+    (READ_SCOPES as readonly string[]).includes(s),
+  );
+  if (scopes.length === 0) throw new Error("no valid read scope");
+  const { plain, prefix, hash } = generateApiKey();
+  const supabase = createSupabaseServiceRoleClient();
+  const { data, error } = await supabase
+    .from("api_keys")
+    .insert({
+      owner_discord_id: input.ownerDiscordId,
+      label: input.label,
+      key_prefix: prefix,
+      key_hash: hash,
+      scopes,
+      expires_at: input.expiresAt ?? null,
+    })
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(`issueApiKey failed: ${error?.message ?? "no row"}`);
+  return { id: data.id as string, plain, prefix, scopes };
+}
+
+export async function revokeApiKey(id: string): Promise<boolean> {
+  const supabase = createSupabaseServiceRoleClient();
+  const { data, error } = await supabase
+    .from("api_keys")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("id", id)
+    .is("revoked_at", null)
+    .select("id");
+  return !error && (data?.length ?? 0) > 0;
+}
+
+export async function listApiKeys() {
+  const supabase = createSupabaseServiceRoleClient();
+  const { data, error } = await supabase
+    .from("api_keys")
+    .select("id, owner_discord_id, label, key_prefix, scopes, created_at, last_used_at, expires_at, revoked_at")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error) throw new Error(`listApiKeys failed: ${error.message}`);
+  return data ?? [];
+}

@@ -63,6 +63,11 @@ const PUBLIC_PATHS = new Set<string>([
 // 前方一致で公開するパス
 const PUBLIC_PREFIXES = [
   "/api/cron/", // Vercel Cron — CRON_SECRET で別途認証
+  // Muse 連携: 読み取り専用 REST API + MCP。cookie を持たない
+  // エージェントが呼ぶため login redirect から除外し、認証は route 内の
+  // Bearer API キー (src/lib/server/api-keys.ts) で完結させる。
+  "/api/v1/",
+  "/api/mcp",
   // 2026-09-06: ロゴ (public/brand/*.svg)。/login・/auth/denied・splash.html
   // が未ログイン状態で参照するため、認証前に配信できる必要がある。matcher の
   // 静的ファイル除外はルート直下 (`[^/]+\.svg`) にしか効かない。中身は
@@ -143,6 +148,14 @@ const RATE_LIMIT_RULES: RateLimitRule[] = [
   // 2026-12-14: 画面のエラーの記録。エラー画面が出たときにブラウザが 1 回送る
   // (同じページの同じエラーは 1 回、1 回の読み込みで 5 回まで)。公開デモでは
   // 匿名のゲストも送れるので、IP ごとに絞る。残る件数は保存先が 30 件に切る。
+  {
+    // Muse 連携 API / MCP: 誤ったキーの連打を認証前段で抑える。
+    // 正規の分析取得はキー単位でも別途制限する (api-keys.ts)。
+    scope: "api-v1",
+    match: (p) => p.startsWith("/api/v1/") || p === "/api/mcp",
+    limit: 60,
+    windowMs: 60_000,
+  },
   {
     scope: "api-client-error",
     match: (p) => p === "/api/client-error",
