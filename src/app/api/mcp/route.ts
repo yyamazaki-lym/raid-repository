@@ -1,0 +1,215 @@
+import "server-only";
+import { NextResponse, type NextRequest } from "next/server";
+import { authorizeReadApi, type ReadScope } from "@/lib/server/api-keys";
+import {
+  getLootHistory,
+  getMitigationSheet,
+  getProgressSummary,
+  getSchedule,
+  listCategories,
+  listPracticeSessions,
+  validDate,
+} from "@/lib/server/read-api";
+
+/**
+ * Muse 連携 MCP サーバー (Streamable HTTP の最小実装)。
+ *
+ * 公式 MCP SDK は追加依存とバンドル増を避けるため使わず、JSON-RPC 2.0 の
+ * `initialize` / `ping` / `tools/list` / `tools/call` のみを実装する。
+ * 認可は REST API と同じ Bearer API キー + 読み取り専用スコープ。
+ * ツールは全て読み取り専用で、書き込み系は定義しない。
+ */
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type ToolDef = {
+  name: string;
+  description: string;
+  scope: ReadScope;
+  inputSchema: Record<string, unknown>;
+  run: (args: Record<string, unknown>) => Promise<unknown>;
+};
+
+const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const num = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+
+const TOOLS: ToolDef[] = [
+  {
+    name: "list_categories",
+    description: "コンテンツ (カテゴリ) 一覧を返す",
+    scope: "read:practice",
+    inputSchema: { type: "object", properties: {} },
+    run: async () => listCategories(),
+  },
+  {
+    name: "list_practice_sessions",
+    description: "練習セッション一覧 (日付×カテゴリ集計: pulls/kills/到達フェーズ/残HP)",
+    scope: "read:practice",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "開始日 YYYY-MM-DD" },
+        to: { type: "string", description: "終了日 YYYY-MM-DD" },
+        category: { type: "string", description: "カテゴリ slug" },
+        limit: { type: "number" },
+        offset: { type: "number" },
+      },
+    },
+    run: async (args) =>
+      listPracticeSessions({
+        from: validDate(str(args.from)),
+        to: validDate(str(args.to)),
+        categorySlug: str(args.category),
+        page: {
+          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
+          offset: Math.max(0, Math.floor(num(args.offset, 0))),
+        },
+      }),
+  },
+  {
+    name: "get_progress_summary",
+    description: "カテゴリ別攻略進捗サマリー (セッション数/pulls/kills/最深到達/直近セッション)",
+    scope: "read:practice",
+    inputSchema: {
+      type: "object",
+      properties: { category: { type: "string", description: "カテゴリ slug (省略で全件)" } },
+    },
+    run: async (args) => getProgressSummary(str(args.category)),
+  },
+  {
+    name: "get_schedule",
+    description: "今後のスケジュールと出席状況",
+    scope: "read:schedule",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "開始日 YYYY-MM-DD" },
+        days: { type: "number", description: "何日先まで (既定30)" },
+      },
+    },
+    run: async (args) =>
+      getSchedule({ from: validDate(str(args.from)), days: num(args.days, 30) }),
+  },
+  {
+    name: "get_mitigation_sheet",
+    description: "軽減表 (フェーズごとの軽減エントリ)",
+    scope: "read:mitigation",
+    inputSchema: {
+      type: "object",
+      properties: { category: { type: "string", description: "カテゴリ slug" } },
+    },
+    run: async (args) => getMitigationSheet(str(args.category)),
+  },
+  {
+    name: "get_loot_history",
+    description: "ロット履歴 (アイテムごとの優先・取得状況)",
+    scope: "read:loot",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: { type: "string", description: "カテゴリ slug" },
+        status: { type: "string", description: "次優先/辞退/取得済/未定" },
+        limit: { type: "number" },
+        offset: { type: "number" },
+      },
+    },
+    run: async (args) =>
+      getLootHistory({
+        categorySlug: str(args.category),
+        status: str(args.status),
+        page: {
+          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
+          offset: Math.max(0, Math.floor(num(args.offset, 0))),
+        },
+      }),
+  },
+];
+
+type JsonRpcRequest = {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+};
+
+function rpcResult(id: JsonRpcRequest["id"], result: unknown) {
+  return NextResponse.json(
+    { jsonrpc: "2.0", id: id ?? null, result },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+function rpcError(id: JsonRpcRequest["id"], code: number, message: string, status = 200) {
+  return NextResponse.json(
+    { jsonrpc: "2.0", id: id ?? null, error: { code, message } },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+export async function POST(req: NextRequest) {
+  let body: JsonRpcRequest;
+  try {
+    body = (await req.json()) as JsonRpcRequest;
+  } catch {
+    return rpcError(null, -32700, "parse error", 400);
+  }
+  const { id, method, params } = body;
+
+  if (method === "initialize") {
+    // 認証は tools/call 時にも行うが、接続時点で無効キーを弾く。
+    const auth = await authorizeReadApi(req, "read:practice");
+    if (!auth.ok) return auth.response;
+    return rpcResult(id, {
+      protocolVersion: "2025-03-26",
+      capabilities: { tools: {} },
+      serverInfo: { name: "raid-repository", version: "1.0.0" },
+    });
+  }
+  if (method === "ping") return rpcResult(id, {});
+  if (method === "notifications/initialized") {
+    return new NextResponse(null, { status: 202 });
+  }
+  if (method === "tools/list") {
+    const auth = await authorizeReadApi(req, "read:practice");
+    if (!auth.ok) return auth.response;
+    return rpcResult(id, {
+      tools: TOOLS.filter((t) => auth.principal.scopes.includes(t.scope)).map(
+        ({ name, description, inputSchema }) => ({ name, description, inputSchema }),
+      ),
+    });
+  }
+  if (method === "tools/call") {
+    const name = str(params?.name);
+    const tool = TOOLS.find((t) => t.name === name);
+    if (!tool) return rpcError(id, -32602, `unknown tool: ${name ?? ""}`);
+    const auth = await authorizeReadApi(req, tool.scope);
+    if (!auth.ok) return auth.response;
+    const args =
+      params?.arguments && typeof params.arguments === "object"
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+    try {
+      const data = await tool.run(args);
+      return rpcResult(id, {
+        content: [{ type: "text", text: JSON.stringify(data) }],
+        structuredContent: { data },
+        isError: false,
+      });
+    } catch (err) {
+      return rpcResult(id, {
+        content: [
+          { type: "text", text: err instanceof Error ? err.message : "internal error" },
+        ],
+        isError: true,
+      });
+    }
+  }
+  return rpcError(id, -32601, `method not found: ${method ?? ""}`);
+}
+
+/** SSE ストリームは提供しない (ステートレス運用)。 */
+export async function GET() {
+  return rpcError(null, -32000, "method not allowed", 405);
+}
