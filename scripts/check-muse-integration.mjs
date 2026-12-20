@@ -1,6 +1,7 @@
 // 外部連携 (REST API + MCP) の静的検査。
 // - /api/v1/* は原則 GET のみで readApiRoute を通ること。
-//   例外は memos のみ: POST (write:memo 認可) + GET (read:docs) のみ
+//   例外は memos (POST: write:memo 認可 + GET: read:docs) と
+//   videos/tags (POST / DELETE: write:videos 認可) のみ
 // - videos / docs はそれぞれ read:videos / read:docs スコープで守られること
 // - MCP ツールに書き込み系の名前が無いこと
 // - API キー表の SQL がハッシュ保存 + 権限剥奪になっていること
@@ -37,6 +38,19 @@ for (const entry of readdirSync(v1Dir, { withFileTypes: true })) {
   check(`${entry.name}: readApiRoute 経由`, src.includes("readApiRoute("));
 }
 
+// videos/tags は動画タグの書き込み経路。POST / DELETE のみで、
+// どちらも write:videos 認可を必須にする (GET 等は出さない)。
+{
+  const src = readFileSync(join(v1Dir, "videos", "tags", "route.ts"), "utf8");
+  check(
+    "videos/tags: POST+DELETE のみ",
+    /export async function POST/.test(src) &&
+      /export async function DELETE/.test(src) &&
+      !/export (const|async function) (GET|PUT|PATCH)/.test(src),
+  );
+  check("videos/tags: write:videos 認可", src.includes('authorizeApiKey(req, "write:videos")'));
+}
+
 const mcp = readFileSync(join(root, "src/app/api/mcp/route.ts"), "utf8");
 check("mcp: 認可を通る", mcp.includes("authorizeReadApi"));
 check("mcp: list_videos ツール", mcp.includes('name: "list_videos"') && mcp.includes('scope: "read:videos"'));
@@ -49,7 +63,7 @@ check("sql: 権限剥奪", sql.includes("REVOKE ALL ON TABLE public.api_keys"));
 check("sql: RLS 有効", sql.includes("ENABLE ROW LEVEL SECURITY"));
 
 const apiKeys = readFileSync(join(root, "src/lib/server/api-keys.ts"), "utf8");
-check("api-keys: write:memo 定義", apiKeys.includes('WRITE_SCOPES = ["write:memo"]'));
+check("api-keys: write スコープ定義", apiKeys.includes('WRITE_SCOPES = ["write:memo", "write:videos"]'));
 check("api-keys: read:videos 定義", apiKeys.includes('"read:videos"'));
 check("api-keys: read:docs 定義", apiKeys.includes('"read:docs"'));
 check("api-keys: 既定発行は読み取りのみ", apiKeys.includes("input.scopes ?? [...READ_SCOPES]"));
