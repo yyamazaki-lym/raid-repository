@@ -61,6 +61,8 @@ export type PracticeSession = {
   bestLastPhase: number | null;
   bestFightPercentage: number | null;
   totalMinutes: number;
+  /** フェーズ別の到達プル数。キーはフェーズ番号で、そのフェーズ以上に到達したプル数を数える。 */
+  phaseReachCounts: Record<string, number>;
 };
 
 /** 練習セッション一覧。fflogs_fights を日付×カテゴリで集計する。 */
@@ -99,6 +101,7 @@ export async function listPracticeSessions(input: {
         bestLastPhase: null,
         bestFightPercentage: null,
         totalMinutes: 0,
+        phaseReachCounts: {},
       };
       byKey.set(key, session);
     }
@@ -106,6 +109,10 @@ export async function listPracticeSessions(input: {
     if (row.kill) session.kills += 1;
     if (row.last_phase != null) {
       session.bestLastPhase = Math.max(session.bestLastPhase ?? 0, row.last_phase);
+      for (let phase = 1; phase <= row.last_phase; phase += 1) {
+        const key = String(phase);
+        session.phaseReachCounts[key] = (session.phaseReachCounts[key] ?? 0) + 1;
+      }
     }
     if (row.fight_percentage != null) {
       session.bestFightPercentage =
