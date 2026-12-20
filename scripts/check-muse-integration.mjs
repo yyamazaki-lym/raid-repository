@@ -1,5 +1,6 @@
-// Muse 連携 (読み取り専用 API + MCP) の静的検査。
-// - /api/v1/* は GET のみで、認可ヘルパを通っていること
+// 外部連携 (REST API + MCP) の静的検査。
+// - /api/v1/* は原則 GET のみで readApiRoute を通ること。
+//   例外は memos のみ: POST のみで write:memo 認可を通ること
 // - MCP ツールに書き込み系の名前が無いこと
 // - API キー表の SQL がハッシュ保存 + 権限剥奪になっていること
 import { readFileSync, readdirSync } from "node:fs";
@@ -18,6 +19,12 @@ const v1Dir = join(root, "src/app/api/v1");
 for (const entry of readdirSync(v1Dir, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue;
   const src = readFileSync(join(v1Dir, entry.name, "route.ts"), "utf8");
+  if (entry.name === "memos") {
+    // 唯一の書き込み経路。POST のみ + write:memo スコープ認可を必須にする。
+    check("memos: POST のみ", /export async function POST/.test(src) && !/export (const|async function) (GET|PUT|PATCH|DELETE)/.test(src));
+    check("memos: write:memo 認可", src.includes('authorizeApiKey(req, "write:memo")'));
+    continue;
+  }
   check(`${entry.name}: GET のみ`, /export const GET/.test(src) && !/export (const|async function) (POST|PUT|PATCH|DELETE)/.test(src));
   check(`${entry.name}: readApiRoute 経由`, src.includes("readApiRoute("));
 }
@@ -30,6 +37,10 @@ const sql = readFileSync(join(root, "supabase/muse-integration.sql"), "utf8");
 check("sql: ハッシュ保存", sql.includes("key_hash"));
 check("sql: 権限剥奪", sql.includes("REVOKE ALL ON TABLE public.api_keys"));
 check("sql: RLS 有効", sql.includes("ENABLE ROW LEVEL SECURITY"));
+
+const apiKeys = readFileSync(join(root, "src/lib/server/api-keys.ts"), "utf8");
+check("api-keys: write:memo 定義", apiKeys.includes('WRITE_SCOPES = ["write:memo"]'));
+check("api-keys: 既定発行は読み取りのみ", apiKeys.includes("input.scopes ?? [...READ_SCOPES]"));
 
 const proxy = readFileSync(join(root, "src/proxy.ts"), "utf8");
 check("proxy: /api/v1/ 公開前段", proxy.includes('"/api/v1/"'));

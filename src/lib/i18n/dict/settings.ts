@@ -1061,7 +1061,7 @@ export const ja = {
   externalIntegrations: {
     title: "外部連携",
     description:
-      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。キーは読み取り専用で、書き込みはできません。連携先ごとに 1 つ発行し、不要になったら失効させてください。",
+      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモ追加) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。",
     badgeCount: (n: number): string => `${n} 件有効`,
     badgeEmpty: "キーなし",
     loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
@@ -1086,17 +1086,20 @@ export const ja = {
     issueTitle: "新しいキーを発行",
     labelField: "連携先の名前",
     labelPlaceholder: "例: Muse / 自作ダッシュボード",
-    scopesField: "読み取れる範囲",
+    scopesField: "許可する範囲",
     scopePractice: "練習ログ・進捗 (read:practice)",
     scopeSchedule: "スケジュール・出席 (read:schedule)",
     scopeMitigation: "軽減表 (read:mitigation)",
     scopeLoot: "ロット履歴 (read:loot)",
+    scopeWriteMemo: "メモ書き込み (write:memo)",
+    scopeWriteMemoWarning:
+      "注意: これは書き込み権限です。このキーを持つ連携先は、スケジュールの日付メモを追加できます (編集・削除はできません)。信頼できる連携先にだけ付けてください。",
     expiryField: "有効期限 (任意)",
     expiryHint: "空欄なら期限なし。指定した日の終わりまで有効です。",
     issue: "発行する",
     toastIssued: "キーを発行しました",
     toastIssueFailed: (reason: string): string => `発行できませんでした: ${reason}`,
-    scopeRequired: "読み取れる範囲を 1 つ以上選んでください。",
+    scopeRequired: "許可する範囲を 1 つ以上選んでください。",
     issuedTitle: "発行したキー (この画面でのみ表示)",
     issuedWarning:
       "このキーは再表示できません。今すぐコピーして、連携先の安全な保管場所に入れてください。閉じると二度と見られません。",
@@ -1106,7 +1109,7 @@ export const ja = {
     dismissIssued: "コピーしたので閉じる",
     howToTitle: "連携方法",
     howToRest:
-      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot)。",
+      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加できます。",
     howToMcp:
       "MCP: /api/mcp (Streamable HTTP) に同じ Bearer キーで接続します。使えるツールはキーの範囲で決まります。",
     howToDocs:
@@ -2062,7 +2065,7 @@ export const en: SettingsMessages = {
   externalIntegrations: {
     title: "External integrations",
     description:
-      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only and cannot write anything. Issue one key per service and revoke it when it is no longer needed.",
+      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed.",
     badgeCount: (n) => `${n} active`,
     badgeEmpty: "No keys",
     loadFailed: "Could not load. Press Reload to try again.",
@@ -2087,11 +2090,14 @@ export const en: SettingsMessages = {
     issueTitle: "Issue a new key",
     labelField: "Service name",
     labelPlaceholder: "e.g. Muse / my dashboard",
-    scopesField: "What it can read",
+    scopesField: "What it can access",
     scopePractice: "Practice logs and progress (read:practice)",
     scopeSchedule: "Schedule and attendance (read:schedule)",
     scopeMitigation: "Mitigation sheets (read:mitigation)",
     scopeLoot: "Loot history (read:loot)",
+    scopeWriteMemo: "Write memos (write:memo)",
+    scopeWriteMemoWarning:
+      "Warning: this is a write permission. A service holding this key can add schedule date memos (it cannot edit or delete them). Only grant it to services you trust.",
     expiryField: "Expiry date (optional)",
     expiryHint: "Leave empty for no expiry. The key stays valid through the end of the chosen day.",
     issue: "Issue key",
@@ -2107,7 +2113,7 @@ export const en: SettingsMessages = {
     dismissIssued: "Copied, close",
     howToTitle: "How to connect",
     howToRest:
-      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot).",
+      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot). Keys with write:memo can add date memos via POST /api/v1/memos.",
     howToMcp:
       "MCP: connect to /api/mcp (Streamable HTTP) with the same Bearer key. Available tools depend on the key's scopes.",
     howToDocs:

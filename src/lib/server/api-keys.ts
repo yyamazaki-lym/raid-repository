@@ -5,12 +5,13 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 
 /**
- * Muse 連携 (読み取り専用 REST API + MCP) の API キー認証。
+ * 外部連携 (REST API + MCP) の API キー認証。
  *
  * - キー形式: `rrk_` + base64url 32 byte。平文は発行時に一度だけ返し、
  *   DB には SHA-256 ハッシュと先頭 12 文字の prefix だけを保存する
  *   (`public.api_keys`、supabase/muse-integration.sql)。
- * - スコープは読み取り専用のみ。書き込みスコープは定義しない。
+ * - スコープは読み取り 4 種 + 書き込み 1 種 (`write:memo`)。
+ *   書き込みは既定発行に含めず、明示指定したキーだけが持つ。
  * - 失効 (`revoked_at`) と期限 (`expires_at`) のどちらかで即時無効。
  * - 認証通過後もキー単位で rate limit を掛ける (proxy の IP 単位と二重)。
  */
@@ -23,6 +24,13 @@ export const READ_SCOPES = [
 ] as const;
 export type ReadScope = (typeof READ_SCOPES)[number];
 
+/** 書き込みスコープ。既定発行には含めない (明示指定時のみ付与)。 */
+export const WRITE_SCOPES = ["write:memo"] as const;
+export type WriteScope = (typeof WRITE_SCOPES)[number];
+
+export const ALL_SCOPES = [...READ_SCOPES, ...WRITE_SCOPES] as const;
+export type ApiScope = (typeof ALL_SCOPES)[number];
+
 const KEY_PREFIX = "rrk_";
 /** キー単位の上限。分析用途の定期取得でも十分な広さに取る。 */
 const KEY_RATE_LIMIT = 120;
@@ -31,6 +39,8 @@ const KEY_RATE_WINDOW_MS = 60_000;
 export type ApiKeyPrincipal = {
   keyId: string;
   ownerDiscordId: string;
+  /** 連携先の名前 (発行時の label)。書き込み時の author_name 等に使う。 */
+  label: string;
   scopes: string[];
 };
 
@@ -60,10 +70,11 @@ export function apiError(status: number, code: string, message: string) {
 /**
  * Bearer API キーを検証し、要求スコープを持つ principal を返す。
  * 失敗時はそのまま返せる NextResponse を返す (401 / 403 / 429)。
+ * 読み取り・書き込み共通。レート制限はキー単位で共有する。
  */
-export async function authorizeReadApi(
+export async function authorizeApiKey(
   req: NextRequest,
-  scope: ReadScope,
+  scope: ApiScope,
 ): Promise<{ ok: true; principal: ApiKeyPrincipal } | { ok: false; response: NextResponse }> {
   const token = bearerToken(req);
   if (!token) {
@@ -72,7 +83,7 @@ export async function authorizeReadApi(
   const supabase = createSupabaseServiceRoleClient();
   const { data, error } = await supabase
     .from("api_keys")
-    .select("id, owner_discord_id, key_hash, scopes, expires_at, revoked_at")
+    .select("id, owner_discord_id, label, key_hash, scopes, expires_at, revoked_at")
     .eq("key_hash", hashApiKey(token))
     .maybeSingle();
   if (error || !data) {
@@ -115,9 +126,15 @@ export async function authorizeReadApi(
     principal: {
       keyId: data.id as string,
       ownerDiscordId: data.owner_discord_id as string,
+      label: (data.label as string | null) ?? "",
       scopes,
     },
   };
+}
+
+/** 読み取り経路用の薄いラッパー (既存呼び出し互換)。 */
+export function authorizeReadApi(req: NextRequest, scope: ReadScope) {
+  return authorizeApiKey(req, scope);
 }
 
 /** admin 経路から呼ぶ発行。平文はこの戻り値でのみ得られる。 */
@@ -127,10 +144,10 @@ export async function issueApiKey(input: {
   scopes?: string[];
   expiresAt?: string | null;
 }): Promise<{ id: string; plain: string; prefix: string; scopes: string[] }> {
-  const scopes = (input.scopes ?? [...READ_SCOPES]).filter((s): s is ReadScope =>
-    (READ_SCOPES as readonly string[]).includes(s),
-  );
-  if (scopes.length === 0) throw new Error("no valid read scope");
+  // 既定は読み取り 4 種のみ。write:memo は明示指定したときだけ付く。
+  const requested = input.scopes ?? [...READ_SCOPES];
+  const scopes = ALL_SCOPES.filter((s) => requested.includes(s));
+  if (scopes.length === 0) throw new Error("no valid scope");
   const { plain, prefix, hash } = generateApiKey();
   const supabase = createSupabaseServiceRoleClient();
   const { data, error } = await supabase

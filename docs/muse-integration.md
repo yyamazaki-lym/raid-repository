@@ -1,9 +1,10 @@
-# 外部連携（読み取り専用 REST API + MCP）
+# 外部連携（REST API + MCP）
 
 Raid Repository のデータを、外部サービス（個人エージェント Muse、
 他社の AI エージェント、自作ツール・スクリプト等）から読み取って
-分析できるようにする連携。**読み取り専用**で、書き込み系の
-エンドポイント・ツール・スコープは定義しない。
+分析できるようにする連携。原則**読み取り専用**で、書き込みは
+`write:memo` スコープを持つキーによる日付メモ追加
+（`POST /api/v1/memos`）のみ。MCP に書き込みツールは出さない。
 
 連携先ごとに API キーを 1 つ発行する（設定ダイアログの
 「外部連携」セクション、admin のみ）。どのサービスからでも
@@ -23,14 +24,16 @@ Raid Repository のデータを、外部サービス（個人エージェント 
   `Authorization: Bearer <key>` で送る
 - DB（`public.api_keys`）には SHA-256 ハッシュと prefix のみ保存。
   平文は発行時の応答でのみ返り、再表示できない
-- スコープは読み取り専用のみ:
+- スコープは読み取り 4 種
   `read:practice` / `read:schedule` / `read:mitigation` / `read:loot`
+  と書き込み 1 種 `write:memo`。書き込みは既定発行に含めず、
+  発行時に明示指定したキーだけが持つ
 - 失効（`revoked_at`）と期限（`expires_at`）で即時無効化できる
 - レート制限は二重: proxy の IP 単位 60 req/分、キー単位 120 req/分
 - キー表は RLS 有効 + anon/authenticated 権限剥奪で、触るのは
   service role のサーバーコードだけ
 
-## REST API（`/api/v1/*`、全て GET）
+## REST API（`/api/v1/*`）
 
 応答は `{ "data": ... }`、エラーは
 `{ "error": { "code": "...", "message": "..." } }` に統一。
@@ -41,9 +44,37 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 | `GET /api/v1/categories` | read:practice | カテゴリ一覧 |
 | `GET /api/v1/practice-sessions?from=&to=&category=&limit=&offset=` | read:practice | 練習セッション一覧（日付×カテゴリ集計） |
 | `GET /api/v1/progress-summary?category=` | read:practice | カテゴリ別攻略進捗 |
-| `GET /api/v1/schedule?from=&days=` | read:schedule | 今後の予定と出席 |
-| `GET /api/v1/mitigation?category=` | read:mitigation | 軽減表 |
-| `GET /api/v1/loot?category=&status=&limit=&offset=` | read:loot | ロット履歴 |
+| `GET /api/v1/schedule?from=&days=` | read:schedule | スケジュールと出席（下記） |
+| `GET /api/v1/mitigation?category=` | read:mitigation | 軽減表（DB 分 + シート CSV） |
+| `GET /api/v1/loot?category=&status=&limit=&offset=` | read:loot | ロット履歴（DB 分 + シート CSV + 週次チェック） |
+| `POST /api/v1/memos` | write:memo | 日付メモを 1 件追加 |
+
+補足:
+
+- `progress-summary` には直近 10 セッションの死亡イベント集計
+  `recentDeaths`（ジョブ別・致命技別）も含まれる。プレイヤー名は
+  保存も返却もしない（練習ログの設計原則どおり）。
+- `schedule` は `app_settings.schedule_source_mode` で読む先が変わり、
+  応答の `sourceMode` に出る。`native` は今後の予定と出席
+  （`sessions`）、`sync` は未来の予定が DB に無いため
+  `schedule_past_sessions` の直近 60 件の過去セッションと出欠
+  （`pastSessions`）、`disabled` はどちらも空。
+- `mitigation` / `loot` は DB テーブル分（`sheets` / `items`）に加え、
+  カテゴリにシート URL（`mitigation_sheet_url` / `loot_sheet_url`）が
+  あれば Google Sheets の CSV テーブルを `sheetTables`
+  （`source: "google-sheet"`、`headers` / `rows`、最大 2000 行で
+  超過時は `truncated: true`、取得失敗時は `error` に理由）で返す。
+  軽減表・ロットの実運用の正はシート側。
+- `loot` にカテゴリを指定すると、`loot_weekly_checks` の直近週分を
+  `weeklyChecks`（`weekStart` と表示名・状態・メモ。Discord ID は
+  返さない）で返す。カテゴリ未指定時は `null`。
+- `POST /api/v1/memos` の body は
+  `{ "raw_date": "<日付キー>", "body": "<本文>" }`
+  （`rawDate` でも可）。`raw_date` は 64 字以内・制御文字不可、
+  `body` は 4000 字以内（DB CHECK と同じ）。所有者はキー所有者の
+  Discord ID、表示名はキーの label（無ければ「外部連携」）で記録され、
+  編集・削除は既存 UI の所有者モデルに従う。成功時は 201 で
+  作成行を返す。レート制限は読み取りと同じキー単位 120 req/分。
 
 `from` / `to` は `YYYY-MM-DD`、`limit` は最大 200。
 
@@ -69,8 +100,9 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
    main へのマージ時に deploy-database ワークフローが自動適用する
    （idempotent）。単体定義は `supabase/muse-integration.sql` にも残してある。
 2. **キー発行（UI）**: admin がポータルにログインし、設定ダイアログの
-   「外部連携」セクションで、連携先の名前（label）・読み取れる範囲
-   （scopes）・有効期限（任意）を選んで発行する。平文キーは発行直後の
+   「外部連携」セクションで、連携先の名前（label）・許可する範囲
+   （scopes、書き込み `write:memo` は既定 OFF）・有効期限（任意）を
+   選んで発行する。平文キーは発行直後の
    画面でのみ表示され、再表示できない。その場でコピーして連携先の
    安全な保管場所に入れる。一覧・最終使用・失効も同セクションで行える。
    非 admin にはセクション自体が表示されない。
@@ -93,6 +125,8 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 
 - 読み取り専用でも、固定の練習データ・出席・ロットが見える。
   キーはメンバー本人ごとに発行し、共有しない
+- `write:memo` を付けたキーは日付メモを追加できる。信頼できる
+  連携先にだけ付け、不要になったら失効する
 - `last_used_at` で最終利用を確認できる
 - service role で読むため、エンドポイント側で返す列を明示的に絞っている。
   新しい列を足すときは公開してよいか確認すること
@@ -100,11 +134,13 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 ## 検証手順
 
 - 静的検査: `node scripts/check-muse-integration.mjs`
-  （`/api/v1/*` が GET のみで認可を通ること、MCP に書き込み系ツールが
+  （`/api/v1/*` が原則 GET のみで認可を通ること、`memos` だけが
+  POST + `write:memo` 認可であること、MCP に書き込み系ツールが
   無いこと、キー表 SQL のハッシュ保存・権限剥奪を確認）
 - 認証なし: `curl -i https://<本番ドメイン>/api/v1/categories` が 401
 - 誤ったキー: `curl -i -H "Authorization: Bearer rrk_invalid" ...` が 401
 - 書き込み試行: `curl -i -X POST -H "Authorization: Bearer <key>" /api/v1/categories`
-  が 405（POST ハンドラ自体が無い）
+  が 405（POST ハンドラ自体が無い）。`POST /api/v1/memos` は
+  `write:memo` の無いキーで 403、あるキーで 201
 - MCP: `tools/list` がスコープ内のツールだけを返し、
   `tools/call` で `get_progress_summary` が読めること

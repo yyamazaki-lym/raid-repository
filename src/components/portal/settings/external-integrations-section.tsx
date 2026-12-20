@@ -11,7 +11,7 @@ import { useMessages } from "@/lib/i18n/client";
 import { CollapsibleSection, SectionBadge } from "./collapsible-section";
 
 /**
- * 外部連携 (読み取り専用 API キーの管理)。admin のみ。
+ * 外部連携 (API キーの管理)。admin のみ。
  *
  * Muse 専用ではなく、外部サービス全般が同じキー方式
  * (`Authorization: Bearer <key>`) で REST (`/api/v1/*`) / MCP
@@ -29,8 +29,9 @@ const SCOPES = [
   "read:schedule",
   "read:mitigation",
   "read:loot",
+  "write:memo",
 ] as const;
-type ReadScope = (typeof SCOPES)[number];
+type Scope = (typeof SCOPES)[number];
 
 type ApiKeyRow = {
   id: string;
@@ -78,11 +79,13 @@ export function ExternalIntegrationsSection({
   const [loadFailed, setLoadFailed] = useState(false);
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
   const [label, setLabel] = useState("");
-  const [scopes, setScopes] = useState<Record<ReadScope, boolean>>({
+  const [scopes, setScopes] = useState<Record<Scope, boolean>>({
     "read:practice": true,
     "read:schedule": true,
     "read:mitigation": true,
     "read:loot": true,
+    // 書き込みは既定 OFF。明示的に選んだキーだけが持つ。
+    "write:memo": false,
   });
   const [expiry, setExpiry] = useState("");
   // 発行直後の平文。ここにだけ置き、閉じたら捨てる (再表示不可)。
@@ -125,14 +128,16 @@ export function ExternalIntegrationsSection({
         : t.statusActive;
   const activeCount = keys.filter((k) => statusOf(k) === t.statusActive).length;
 
-  const scopeLabel = (scope: ReadScope) =>
+  const scopeLabel = (scope: Scope) =>
     scope === "read:practice"
       ? t.scopePractice
       : scope === "read:schedule"
         ? t.scopeSchedule
         : scope === "read:mitigation"
           ? t.scopeMitigation
-          : t.scopeLoot;
+          : scope === "read:loot"
+            ? t.scopeLoot
+            : t.scopeWriteMemo;
 
   const reload = () => {
     setLoadFailed(false);
@@ -358,6 +363,11 @@ export function ExternalIntegrationsSection({
               {scopeLabel(scope)}
             </label>
           ))}
+          {scopes["write:memo"] ? (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-200/90">
+              {t.scopeWriteMemoWarning}
+            </p>
+          ) : null}
         </fieldset>
         <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
           {t.expiryField}
