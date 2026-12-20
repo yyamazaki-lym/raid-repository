@@ -43,6 +43,7 @@ import { LogsNotifySection } from "./settings/logs-notify-section";
 import { FflogsSyncSection } from "./settings/fflogs-sync-section";
 import { CronStatusSection } from "./settings/cron-status-section";
 import { ClientErrorsSection } from "./settings/client-errors-section";
+import { ExternalIntegrationsSection } from "./settings/external-integrations-section";
 import { ChangelogFooter } from "./settings/changelog-footer";
 import { DangerZoneSection } from "./settings/danger-zone-section";
 import { DataExportSection } from "./settings/data-export-section";
@@ -395,6 +396,8 @@ function SettingsDialogBody({
           <CronStatusSection open={open} canEdit={canEdit} />
           {/* 2026-12-14: エラー画面が出たときにブラウザが送った記録 (admin のみ)。 */}
           <ClientErrorsSection open={open} canEdit={canEdit} />
+          {/* 外部連携: 読み取り専用 API キーの発行・失効 (admin のみ)。 */}
+          <ExternalIntegrationsSection open={open} canEdit={canEdit} />
           <ChangelogFooter showSignIn={showSignIn} />
           {/* 2026-10-01 監査 F-3: 全データ初期化の直前に、消す前に書き出す経路。 */}
           <DataExportSection canEdit={canEdit} />

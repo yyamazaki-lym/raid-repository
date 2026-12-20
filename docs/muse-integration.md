@@ -1,8 +1,14 @@
-# Muse 連携（読み取り専用 REST API + MCP）
+# 外部連携（読み取り専用 REST API + MCP）
 
-Raid Repository のデータを、個人エージェント（Muse 等）から読み取って
+Raid Repository のデータを、外部サービス（個人エージェント Muse、
+他社の AI エージェント、自作ツール・スクリプト等）から読み取って
 分析できるようにする連携。**読み取り専用**で、書き込み系の
 エンドポイント・ツール・スコープは定義しない。
+
+連携先ごとに API キーを 1 つ発行する（設定ダイアログの
+「外部連携」セクション、admin のみ）。どのサービスからでも
+同じキー方式（`Authorization: Bearer <key>`）で接続できる。
+ファイル名は当初の経緯で `muse-integration.md` のままにしてある。
 
 ## 目的
 
@@ -59,20 +65,29 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 
 ## 運用手順
 
-1. **DB 適用**: `supabase/muse-integration.sql` を Supabase に適用する
-   （idempotent。将来 `schema.sql` へ取り込む場合は内容を移す）。
-2. **キー発行**: admin がログインした状態で
+1. **DB 適用**: `api_keys` 表は `supabase/schema.sql` に取り込み済みで、
+   main へのマージ時に deploy-database ワークフローが自動適用する
+   （idempotent）。単体定義は `supabase/muse-integration.sql` にも残してある。
+2. **キー発行（UI）**: admin がポータルにログインし、設定ダイアログの
+   「外部連携」セクションで、連携先の名前（label）・読み取れる範囲
+   （scopes）・有効期限（任意）を選んで発行する。平文キーは発行直後の
+   画面でのみ表示され、再表示できない。その場でコピーして連携先の
+   安全な保管場所に入れる。一覧・最終使用・失効も同セクションで行える。
+   非 admin にはセクション自体が表示されない。
+3. **キー発行（API）**: UI を使わない場合は、admin がログインした状態で
    `POST /api/admin/api-keys` に
-   `{ "ownerDiscordId": "...", "label": "Muse" }` を送る。
+   `{ "label": "<連携先の名前>", "scopes": ["read:practice"] }` を送る
+   （`ownerDiscordId` 省略時は本人の Discord ID）。
    応答の `apiKey` が平文で、表示はこの一度だけ。
    一覧は `GET /api/admin/api-keys`、失効は
    `DELETE /api/admin/api-keys?id=<uuid>`。
-   専用 UI は未実装（まずは admin API のみ）。
-3. **Muse 側接続**: カスタムコネクタとして
+4. **連携先の接続**: 連携先サービス側に
    `https://<本番ドメイン>/api/mcp`（MCP）または `/api/v1/*`（REST）を
-   登録し、API キーをセキュア保管に入れる。キーをチャットや
-   リポジトリに貼らない。
-4. **失効**: 漏れた疑いがあれば上記 DELETE で即時失効し、新規発行する。
+   登録し、API キーをそのサービスのセキュア保管に入れる。
+   Muse の場合はカスタムコネクタとして登録する。
+   キーをチャットやリポジトリに貼らない。
+5. **失効**: 漏れた疑いがあれば設定ダイアログの「外部連携」から
+   （または上記 DELETE で）即時失効し、新規発行する。
 
 ## セキュリティ上の注意
 

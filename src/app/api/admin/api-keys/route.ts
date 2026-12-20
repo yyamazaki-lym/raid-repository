@@ -4,7 +4,8 @@ import { assertAdminResult } from "@/lib/server/auth";
 import { apiError, issueApiKey, listApiKeys, revokeApiKey } from "@/lib/server/api-keys";
 
 /**
- * Muse 連携 API キーの管理 (admin のみ、UI なしの最小手段)。
+ * 外部連携 API キーの管理 (admin のみ)。
+ * 設定ダイアログの「外部連携」セクションがこの API を使う。
  * - GET    /api/admin/api-keys          一覧 (ハッシュ・平文は含まない)
  * - POST   /api/admin/api-keys          発行。平文はこの応答でのみ返る
  *     body: { ownerDiscordId, label?, scopes?, expiresAt? }
