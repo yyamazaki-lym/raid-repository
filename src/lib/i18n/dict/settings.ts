@@ -1091,6 +1091,8 @@ export const ja = {
     scopeSchedule: "スケジュール・出席 (read:schedule)",
     scopeMitigation: "軽減表 (read:mitigation)",
     scopeLoot: "ロット履歴 (read:loot)",
+    scopeVideos: "動画集積 (read:videos)",
+    scopeDocs: "攻略ドキュメント・メモ (read:docs)",
     scopeWriteMemo: "メモ書き込み (write:memo)",
     scopeWriteMemoWarning:
       "注意: これは書き込み権限です。このキーを持つ連携先は、スケジュールの日付メモを追加できます (編集・削除はできません)。信頼できる連携先にだけ付けてください。",
@@ -1109,7 +1111,7 @@ export const ja = {
     dismissIssued: "コピーしたので閉じる",
     howToTitle: "連携方法",
     howToRest:
-      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加できます。",
+      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加できます。",
     howToMcp:
       "MCP: /api/mcp (Streamable HTTP) に同じ Bearer キーで接続します。使えるツールはキーの範囲で決まります。",
     howToDocs:
@@ -2095,6 +2097,8 @@ export const en: SettingsMessages = {
     scopeSchedule: "Schedule and attendance (read:schedule)",
     scopeMitigation: "Mitigation sheets (read:mitigation)",
     scopeLoot: "Loot history (read:loot)",
+    scopeVideos: "Video collection (read:videos)",
+    scopeDocs: "Strategy docs and memos (read:docs)",
     scopeWriteMemo: "Write memos (write:memo)",
     scopeWriteMemoWarning:
       "Warning: this is a write permission. A service holding this key can add schedule date memos (it cannot edit or delete them). Only grant it to services you trust.",
@@ -2113,7 +2117,7 @@ export const en: SettingsMessages = {
     dismissIssued: "Copied, close",
     howToTitle: "How to connect",
     howToRest:
-      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot). Keys with write:memo can add date memos via POST /api/v1/memos.",
+      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos). Keys with write:memo can add date memos via POST /api/v1/memos.",
     howToMcp:
       "MCP: connect to /api/mcp (Streamable HTTP) with the same Bearer key. Available tools depend on the key's scopes.",
     howToDocs:

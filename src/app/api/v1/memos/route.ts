@@ -2,6 +2,8 @@ import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, authorizeApiKey } from "@/lib/server/api-keys";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { readApiRoute } from "@/lib/server/read-api-route";
+import { listMemos, parsePageParams } from "@/lib/server/read-api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -72,3 +74,12 @@ export async function POST(req: NextRequest) {
     { status: 201, headers: { "Cache-Control": "no-store" } },
   );
 }
+
+/**
+ * GET /api/v1/memos?q=&limit=&offset= — 日付メモの直近分・検索 (read:docs)。
+ * author_name は返すが author_user_id (Discord ID) は返さない。
+ */
+export const GET = readApiRoute("read:docs", async (req: NextRequest) => {
+  const params = req.nextUrl.searchParams;
+  return listMemos({ q: params.get("q"), page: parsePageParams(params) });
+});

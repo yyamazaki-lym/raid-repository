@@ -29,6 +29,8 @@ const SCOPES = [
   "read:schedule",
   "read:mitigation",
   "read:loot",
+  "read:videos",
+  "read:docs",
   "write:memo",
 ] as const;
 type Scope = (typeof SCOPES)[number];
@@ -84,6 +86,8 @@ export function ExternalIntegrationsSection({
     "read:schedule": true,
     "read:mitigation": true,
     "read:loot": true,
+    "read:videos": true,
+    "read:docs": true,
     // 書き込みは既定 OFF。明示的に選んだキーだけが持つ。
     "write:memo": false,
   });
@@ -137,7 +141,11 @@ export function ExternalIntegrationsSection({
           ? t.scopeMitigation
           : scope === "read:loot"
             ? t.scopeLoot
-            : t.scopeWriteMemo;
+            : scope === "read:videos"
+              ? t.scopeVideos
+              : scope === "read:docs"
+                ? t.scopeDocs
+                : t.scopeWriteMemo;
 
   const reload = () => {
     setLoadFailed(false);

@@ -4475,7 +4475,7 @@ CREATE TABLE IF NOT EXISTS public.api_keys (
   label            text NOT NULL DEFAULT '',
   key_prefix       text NOT NULL,
   key_hash         text NOT NULL UNIQUE,
-  scopes           text[] NOT NULL DEFAULT ARRAY['read:practice','read:schedule','read:mitigation','read:loot'],
+  scopes           text[] NOT NULL DEFAULT ARRAY['read:practice','read:schedule','read:mitigation','read:loot','read:videos','read:docs'],
   created_at       timestamptz NOT NULL DEFAULT now(),
   last_used_at     timestamptz,
   expires_at       timestamptz,
