@@ -7,8 +7,10 @@
 // - API キー表の SQL がハッシュ保存 + 権限剥奪になっていること
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+// URL の pathname は Windows で「/D:/…」になり、join すると「D:\D:\…」で落ちる。
+const root = fileURLToPath(new URL("..", import.meta.url));
 let failures = 0;
 const check = (label, ok) => {
   if (!ok) {

@@ -3,7 +3,7 @@
  * 実行: `node scripts/check-data-export.mjs`
  *
  *   1. **schema の網羅**: schema.sql の全テーブルが、どれか 1 つの種類か
- *      除外 (`secrets`) に入っている。新しい表を足したら、書き出すか除くかを
+ *      除外 (`secrets`・`api_keys`) に入っている。新しい表を足したら、書き出すか除くかを
  *      決めないとここで落ちる。並びに使う列は表に実在する
  *   2. 純関数: 秘密になり得る設定キーの判定・ファイル名・種類の解決
  *   3. route の配線: 別サイトからは拒否 → admin 判定 → 種類の検査 → 流す。
@@ -63,7 +63,8 @@ try {
     check("種類に無い表名が無い", inParts.filter((t) => !tables.has(t)), []);
     const dup = inParts.filter((t, i) => inParts.indexOf(t) !== i);
     check("同じ表を 2 つの種類に入れていない", dup, []);
-    check("除外は秘密の表だけ", excluded, ["secrets"]);
+    // 2026-12-20: 外部連携の API キーの表 (api_keys) を秘密の表として足した。
+    check("除外は秘密の表だけ", excluded, ["secrets", "api_keys"]);
     const badOrder = de.EXPORT_PARTS.flatMap((p) =>
       p.tables.flatMap((t) => t.order.filter((c) => !tables.get(t.table)?.has(c)).map((c) => `${t.table}.${c}`)),
     );

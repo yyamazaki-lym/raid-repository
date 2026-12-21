@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { Copy, KeyRound, Plug, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { APP_UTC_OFFSET_ISO } from "@/lib/app-timezone";
 import { jstDateTimeString } from "@/lib/jst-date";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -170,8 +171,9 @@ export function ExternalIntegrationsSection({
           {
             label: label.trim(),
             scopes: chosen,
-            // 指定日の終わり (JST) まで有効にする。
-            expiresAt: expiry ? `${expiry}T23:59:59+09:00` : null,
+            // 指定日の終わり (アプリの TZ) まで有効にする。オフセットは
+            // app-timezone.ts の定数から (check-app-timezone.mjs が直書きを止める)。
+            expiresAt: expiry ? `${expiry}T23:59:59${APP_UTC_OFFSET_ISO}` : null,
           },
         );
         setIssuedKey(issued.apiKey);
