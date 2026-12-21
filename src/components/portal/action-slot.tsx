@@ -5,10 +5,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 
@@ -102,14 +104,59 @@ export function ActionSlotTarget({ className }: { className?: string }) {
   );
 }
 
+/**
+ * 2026-12-21 (L-26): children を target へ移している間、元の場所の親の高さを保つ。
+ *
+ * 前は移した瞬間に元の場所が空になって親が縮み、下の中身が跳ねた (スマホの幅の
+ * 動画のページで、貼り付いた瞬間に 79px 上へ・外れた瞬間に 79px 下へ。利用者の
+ * 「サブバーが小さくなる時に若干挙動が気になる」)。移していない間に親の高さを
+ * ResizeObserver で覚えておき、移すときは描く前 (layout effect) に親の
+ * min-height へ入れる。戻したら外す。
+ *
+ * 返す ref は元の場所に常に置く印 (表示しない要素) に付ける。その親を「元の場所の親」とする。
+ */
+function useHoldParentHeight<T extends HTMLElement>(
+  moved: boolean,
+): RefObject<T | null> {
+  const markerRef = useRef<T | null>(null);
+  // 元の場所の親と、移していない間の親の高さ。どちらも描画には使わない (effect だけで読む)。
+  const parentRef = useRef<HTMLElement | null>(null);
+  const lastHeight = useRef(0);
+  useEffect(() => {
+    if (moved) return;
+    const parent = markerRef.current?.parentElement ?? null;
+    parentRef.current = parent;
+    if (!parent) return;
+    const read = () => {
+      lastHeight.current = parent.getBoundingClientRect().height;
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [moved]);
+  useLayoutEffect(() => {
+    const el = parentRef.current;
+    if (!el || !moved || lastHeight.current <= 0) return;
+    el.style.setProperty("min-height", `${lastHeight.current}px`);
+    return () => {
+      el.style.removeProperty("min-height");
+    };
+  }, [moved]);
+  return markerRef;
+}
+
 export function ActionSlot({ children }: { children: ReactNode }) {
   const ctx = useContext(Ctx);
+  const target = ctx?.stuck ? ctx.getTarget() : null;
+  const markerRef = useHoldParentHeight<HTMLSpanElement>(target !== null);
   if (!ctx) return <>{children}</>;
-  const target = ctx.stuck ? ctx.getTarget() : null;
-  if (target) {
-    return createPortal(<>{children}</>, target);
-  }
-  return <>{children}</>;
+  return (
+    <>
+      <span ref={markerRef} hidden aria-hidden />
+      {target ? createPortal(<>{children}</>, target) : children}
+    </>
+  );
 }
 
 /**
@@ -153,7 +200,9 @@ export function MainActionSlotTarget({ className }: { className?: string }) {
  */
 export function MainActionSlot({ children }: { children: ReactNode }) {
   const ctx = useContext(MainCtx);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  // 2026-12-21 (L-26): 移している間は元の場所の親の高さを保つ (印は sentinel)。
+  const moved = ctx?.stuck ? ctx.getTarget() !== null : false;
+  const sentinelRef = useHoldParentHeight<HTMLDivElement>(moved);
   const stuckRef = useRef(false);
   const setStuck = ctx?.setStuck;
 
@@ -208,7 +257,8 @@ export function MainActionSlot({ children }: { children: ReactNode }) {
       window.removeEventListener("resize", onResize);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [setStuck]);
+    // sentinelRef は変わらない ref (useHoldParentHeight が返す)。依存に入れても再実行されない
+  }, [sentinelRef, setStuck]);
 
   // unmount 時に stuck=false にリセット (ページ遷移で MainActionSlot を使わない
   // ページに移った時、portal target に残骸が残らないようにする)

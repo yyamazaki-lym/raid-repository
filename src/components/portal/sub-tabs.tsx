@@ -190,10 +190,13 @@ export function SubTabs({
                     onClick={() => {
                       if (!active) window.scrollTo({ top: 0, behavior: "instant" });
                     }}
+                    // 2026-12-21 (L-26): 貼り付いても縦の余白 (py-1.5) は変えず、横だけ
+                    // 詰める。前は py-1 に縮めて列が 38 → 34px になり、貼り付く・外れる
+                    // 瞬間に下の中身が 4px ずつ跳ねていた。
                     className={cn(
                       "relative flex items-center rounded-md font-medium tracking-normal transition-all duration-200",
                       stuck
-                        ? "gap-1 px-2 py-1 text-[11px]"
+                        ? "gap-1 px-2 py-1.5 text-[11px]"
                         : "gap-1.5 px-3 py-1.5 text-[11px]",
                       active
                         ? "bg-secondary/60 text-foreground"
