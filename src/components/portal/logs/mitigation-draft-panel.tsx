@@ -131,7 +131,9 @@ export function MitigationDraftPanel({
       </div>
       {/* 列数は 5 で固定。狭い端末では自分の overflow-x で横に見る
           (本文 11px は下限なので縮めない)。 */}
-      <div className="overflow-x-auto">
+      {/* relative: 表の中の absolute (読み上げ用の文字など) をこの枠の中に閉じ込める
+          (基準が外にあると枠で切られずにページを横に広げる。2026-12-21) */}
+      <div className="relative overflow-x-auto">
         <table className="min-w-[22rem] border-collapse text-[11px]">
           <thead>
             <tr className="text-left text-muted-foreground">

@@ -401,8 +401,15 @@ function ToggleButton({
     <button
       type="button"
       onClick={onPin}
-      onMouseEnter={() => onHover(true)}
-      onMouseLeave={() => onHover(false)}
+      // 2026-12-21: 載せたら開く (覗き見) はマウスのときだけ。指で押すと互換の
+      // mouseenter が来て「載った」状態が立ち、ほかを触るまで mouseleave が来ない。
+      // そのため、もう一度押して閉じても表が出たまま残っていた (Android の実機報告)。
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") onHover(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") onHover(false);
+      }}
       aria-pressed={pinned}
       aria-label={ariaLabel}
       title={title}
