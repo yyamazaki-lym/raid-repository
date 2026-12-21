@@ -892,24 +892,6 @@
  * ※ ホバー時の色/不透明度 transition (neon-edge 等) は vestibular な動きでは
  *   ないため意図的に残す (プロジェクトの transition duration 規約を維持)。
  * ============================================================ */
-/* ============================================================
- * タッチ端末では背景の常時アニメを止める (2026-12-21、Android の「TOP が少し重い」)
- *
- * 背景の drift (標準のテーマ) と雪 (Evercold) は background-position を動かす
- * アニメで、合成 (compositor) に乗らず、画面全体の背景を毎こま描き直す。
- * スマホの模擬 (幅 360・CPU 4 倍遅く) で、何もしない 30 秒に主スレッドが約 6.4 秒
- * 動いていた (止めると 3ms)。ページを開いている間ずっとかかるので、タッチ端末
- * (pointer: coarse = スマホ・タブレット) では止め、模様は止まった形で残す。
- * PC の見た目は変えない。止め方は下の prefers-reduced-motion と同じ
- * (テーマ別の .dark.theme-* セレクタにも効くよう !important)。
- * ============================================================ */
-@media (pointer: coarse) {
-  .bg-grid-animate,
-  .bg-scanlines {
-    animation: none !important;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .bg-grid-animate,
   .bg-scanlines,
