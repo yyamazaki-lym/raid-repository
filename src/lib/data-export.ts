@@ -119,6 +119,9 @@ export const EXPORT_PARTS: readonly ExportPart[] = [
 export const EXPORT_EXCLUDED_TABLES: Record<string, string> = {
   // 暗号化した token / cookie (書き出すと鍵と一緒に漏れる)
   secrets: "encrypted tokens / cookies",
+  // 外部連携の API キー (2026-12-20 追加)。平文は持たないがハッシュと発行者を持つ。
+  // 取り込み先で使い回せる値ではなく、移すなら発行し直す
+  api_keys: "API key hashes (reissue instead of moving)",
 };
 
 export function findExportPart(id: string | null | undefined): ExportPart | null {
