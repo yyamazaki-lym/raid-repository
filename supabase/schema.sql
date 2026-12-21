@@ -16,6 +16,44 @@
 -- Idempotent: safe to re-run.
 -- ============================================================
 
+-- ---- 0. 既定の権限 (2026-12-21、RH-2) ------------------------------------
+--
+-- Supabase は、新しいプロジェクトでは public に作った表・シーケンス・関数へ
+-- anon / authenticated / service_role の権限を自動で付けなくなった (Data API を
+-- opt-in にする変更。今あるプロジェクトは自動で付くまま)。この schema は「自動で
+-- 付く」前提で書いていて、要らない所だけを下で REVOKE している (例: secrets・
+-- api_keys は anon / authenticated から外し、service role だけが触る)。
+--
+-- 新しいプロジェクト (fork) に流しても今の本番と同じ権限になるよう、表を作る前に
+-- 既定の権限を今までと同じにそろえる。下の REVOKE はそのまま効く。
+--
+-- 今ある DB では何も変わらない: 同じ既定がすでに入っている (下の NOTICE で
+-- 「前からある」と出る)。仮に無くても、既定の権限はこれから作るものにだけ効き、
+-- 今ある表・関数の権限は変えない。FOR ROLE を付けないので、この schema を流す
+-- ロール (= 表を作るロール) の既定になる。
+DO $default_privileges$
+DECLARE
+  had boolean;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_default_acl d
+    JOIN pg_namespace n ON n.oid = d.defaclnamespace
+    WHERE n.nspname = 'public'
+      AND d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+      AND d.defaclobjtype = 'r'
+      AND d.defaclacl::text LIKE '%anon=%'
+  ) INTO had;
+  RAISE NOTICE '[grants] public の表の既定の権限 (anon): %',
+    CASE WHEN had THEN '前からある' ELSE '無かったので足す' END;
+END $default_privileges$;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+
 -- ---- 1. Helpers --------------------------------------------------------
 
 -- ⚠ `SET search_path` を固定する (2026-09-09、Supabase lint
