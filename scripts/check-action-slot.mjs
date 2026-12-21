@@ -46,12 +46,21 @@ console.log("\n2. target の登録は passive effect (Suspense が隠しても�
   check("SlotTarget がある", at > 0, true);
   check("付いたら登録し、片付けで消す", /useEffect\(\(\) => \{\s*registerTarget\(elRef\.current\);\s*return \(\) => registerTarget\(null\);\s*\}, \[registerTarget\]\);/.test(body), true);
   check("div の ref は自分の useRef (関数を渡さない)", /return <div ref=\{elRef\} className=\{className\} \/>;/.test(body), true);
-  check("layout effect で登録しない (隠すたびに片付けが走る)", /useLayoutEffect|useInsertionEffect/.test(src), false);
+  check("SlotTarget は layout effect を使わない (隠すたびに片付けが走る)", /useLayoutEffect|useInsertionEffect/.test(body), false);
+  // 2026-12-21 (L-26): 親の高さを保つ useHoldParentHeight だけは layout effect を使う
+  // (描く前に min-height を入れないと中身が跳ねる)。中で触るのは親の style だけで、
+  // target の登録・stuck・state は書かない (隠すたび・見せるたびに走っても更新は積み重ならない)。
+  const layoutBlocks = [...src.matchAll(/useLayoutEffect\(\(\) => \{([\s\S]*?)\n  \}, \[/g)].map((m) => m[1]);
+  check("layout effect は useHoldParentHeight の 1 つだけ", layoutBlocks.length === 1 && src.indexOf("useLayoutEffect(") > src.indexOf("function useHoldParentHeight") && src.indexOf("useLayoutEffect(") < src.indexOf("export function ActionSlot("), true);
+  // `el.style.setProperty(` のようなメソッドの呼び出しは除く (直前が `.` のもの)
+  check("layout effect で target の登録・stuck・state を書かない", layoutBlocks.some((b) => /registerTarget|setStuck|(?<!\.)\bset[A-Z]\w*\(/.test(b)), false);
+  check("useInsertionEffect は使わない", /useInsertionEffect/.test(src), false);
   check("2 つの target がどちらも SlotTarget を使う", (src.match(/<SlotTarget registerTarget=\{ctx\.registerTarget\} className=\{className\} \/>/g) ?? []).length, 2);
 }
 
 console.log("\n3. 使う側は stuck のときだけ target を読む");
-check("ActionSlot", /const target = ctx\.stuck \? ctx\.getTarget\(\) : null;\s*if \(target\) \{\s*return createPortal\(<>\{children\}<\/>, target\);/.test(src), true);
+// 2026-12-21 (L-26): 元の場所の親の高さを保つため、印の span を常に置き、hooks を先に呼ぶ形にした。
+check("ActionSlot", /const target = ctx\?\.stuck \? ctx\.getTarget\(\) : null;[\s\S]{0,200}<span ref=\{markerRef\} hidden aria-hidden \/>\s*\{target \? createPortal\(<>\{children\}<\/>, target\) : children\}/.test(src), true);
 check("MirrorActionSlot", /const target = ctx\?\.stuck \? ctx\.getTarget\(\) : null;\s*if \(!target\) return null;\s*return createPortal\(<>\{children\}<\/>, target\);/.test(src), true);
 check("MainActionSlot", /const target = ctx\.stuck \? ctx\.getTarget\(\) : null;\s*return \(\s*<>\s*<div ref=\{sentinelRef\} aria-hidden className="h-px" \/>\s*\{target \? createPortal\(<>\{children\}<\/>, target\) : children\}/.test(src), true);
 check("createPortal は 3 か所", (src.match(/createPortal\(/g) ?? []).length, 3);

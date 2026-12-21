@@ -19,6 +19,9 @@
  *      読み上げ用の文字 (sr-only = absolute) は、基準が枠の外にあると枠で切られずに
  *      ページを横に広げる (TOP の過去日程の表で幅 360 → 627px)。TOP の過去日程の
  *      切り替えの「載せたら開く」はマウスのときだけ (指では閉じても出たまま残った)
+ *   8. 2026-12-21 (L-26): タブの列が貼り付く・外れる瞬間に中身を跳ねさせない。ボタンを
+ *      列へ移している間は元の場所の親の高さを保ち (動画のページで 79px 跳ねていた)、
+ *      貼り付いてもタブの縦の余白を変えない (列が 38 → 34px に縮み 4px 跳ねていた)
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -243,6 +246,23 @@ console.log("7. 表を包む横に送れる枠と、過去日程の切り替え 
   const toggle = body.slice(body.indexOf("function ToggleButton("));
   check("切り替えは onMouseEnter / onMouseLeave を使わない", /onMouse(Enter|Leave)=/.test(toggle), false);
   check("載せたら開くはマウスのときだけ (2 か所)", (toggle.match(/e\.pointerType === "mouse"/g) ?? []).length, 2);
+}
+
+console.log("8. タブの列が貼り付く瞬間に中身を跳ねさせない (2026-12-21、L-26)");
+{
+  const slot = readFileSync("src/components/portal/action-slot.tsx", "utf8").replace(/\r\n/g, "\n");
+  const hold = slot.slice(slot.indexOf("function useHoldParentHeight"), slot.indexOf("export function ActionSlot("));
+  check("親の高さは移す前の描く前 (layout effect) に min-height へ入れる", /useLayoutEffect\(\(\) => \{[\s\S]*setProperty\("min-height"/.test(hold), true);
+  check("移していない間の親の高さを ResizeObserver で覚える", /new ResizeObserver\(read\)/.test(hold), true);
+  check("戻したら min-height を外す", /removeProperty\("min-height"\)/.test(hold), true);
+  const action = slot.slice(slot.indexOf("export function ActionSlot("), slot.indexOf("export function MirrorActionSlot"));
+  check("ActionSlot は移すときに親の高さを保つ", /useHoldParentHeight<HTMLSpanElement>\(target !== null\)/.test(action) && /<span ref=\{markerRef\} hidden aria-hidden \/>/.test(action), true);
+  const main = slot.slice(slot.indexOf("export function MainActionSlot("));
+  check("MainActionSlot も移すときに親の高さを保つ (印は sentinel)", /const sentinelRef = useHoldParentHeight<HTMLDivElement>\(moved\)/.test(main), true);
+  const tabs = readFileSync("src/components/portal/sub-tabs.tsx", "utf8").replace(/\r\n/g, "\n");
+  const cls = /stuck\s*\?\s*"([^"]*)"\s*:\s*"([^"]*)",\s*\n\s*active/.exec(tabs);
+  const py = (s) => (s.match(/\bpy-[\w.]+/) ?? [null])[0];
+  check("貼り付いてもタブの縦の余白は同じ (列の高さを変えない)", cls ? py(cls[1]) === py(cls[2]) && py(cls[1]) !== null : false, true);
 }
 
 if (failures > 0) {
