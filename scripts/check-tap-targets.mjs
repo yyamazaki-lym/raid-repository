@@ -15,6 +15,10 @@
  *      Android の Chrome は画面の基準の幅ごと広げ、幅を画面に合わせている設定の
  *      ダイアログも右へはみ出す。ヘッダーの列 (ロゴは縮められる・右の塊は縮めない・
  *      360 未満でアプリ名を隠す) と、列を指定しない grid に sm: などで列を足さない
+ *   7. 2026-12-21: 表を包む横に送れる枠 (overflow-x-auto) は relative を持つ。表の中の
+ *      読み上げ用の文字 (sr-only = absolute) は、基準が枠の外にあると枠で切られずに
+ *      ページを横に広げる (TOP の過去日程の表で幅 360 → 627px)。TOP の過去日程の
+ *      切り替えの「載せたら開く」はマウスのときだけ (指では閉じても出たまま残った)
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -176,9 +180,10 @@ console.log("5. U-10 過去詳細表");
   const src = readFileSync("src/components/portal/schedule-list.tsx", "utf8");
   const at = src.indexOf("m.schedule.pastTableScrollHint");
   check("md 未満でだけ一言", at > 0 && /className="[^"]*\bmd:hidden"[^>]*>\s*\{$/.test(src.slice(0, at)), true);
-  const after = src.slice(at, at + 400);
+  const after = src.slice(at, at + 1200);
   // 2026-10-05: 入れ物にメンバー列を詰めるフックの ref が付いた (`useFitMemberColumns`)。
-  check("表は全幅で残す (md:block に限定しない)", /<div (?:ref=\{\w+\} )?className="overflow-x-auto">\s*<table className="w-full min-w-\[640px\]/.test(after), true);
+  // 2026-12-21: 枠に relative を足した (7 番)。
+  check("表は全幅で残す (md:block に限定しない)", /<div (?:ref=\{\w+\} )?className="(?:relative )?overflow-x-auto">\s*<table className="w-full min-w-\[640px\]/.test(after), true);
   const core = readFileSync("src/lib/i18n/dict/core.ts", "utf8");
   check("ja / en の文言", (core.match(/pastTableScrollHint:/g) ?? []).length, 2);
 }
@@ -213,6 +218,31 @@ console.log("6. 狭いスマホの幅で横にはみ出さない (2026-12-21)");
   check("列を指定しない grid に sm: などで列を足していない (grid-cols-1 を付ける)", bad, []);
   const videos = readFileSync("src/app/(portal)/category/[slug]/videos/videos-list.tsx", "utf8");
   check("動画の一覧は 2 つとも grid-cols-1", (videos.match(/<ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">/g) ?? []).length, 2);
+}
+
+console.log("7. 表を包む横に送れる枠と、過去日程の切り替え (2026-12-21)");
+{
+  // overflow-x-auto の className の後、5 行以内に <table が来るものを「表を包む枠」と見なす。
+  const wrappers = [];
+  const missing = [];
+  for (const file of walk("src")) {
+    const rel = relative(".", file).replace(/\\/g, "/");
+    const lines = readFileSync(file, "utf8").replace(/\r\n/g, "\n").split("\n");
+    lines.forEach((line, i) => {
+      const m = /className="([^"]*\boverflow-x-auto\b[^"]*)"/.exec(line);
+      if (!m) return;
+      if (!lines.slice(i + 1, i + 6).some((l) => /<table\b/.test(l))) return;
+      wrappers.push(`${rel}:${i + 1}`);
+      if (!m[1].split(/\s+/).includes("relative")) missing.push(`${rel}:${i + 1}`);
+    });
+  }
+  check("表を包む横に送れる枠を読めている (5 つ以上)", wrappers.length >= 5, true);
+  check("表を包む横に送れる枠は relative を持つ", missing, []);
+
+  const body = readFileSync("src/components/portal/schedule-page-body.tsx", "utf8");
+  const toggle = body.slice(body.indexOf("function ToggleButton("));
+  check("切り替えは onMouseEnter / onMouseLeave を使わない", /onMouse(Enter|Leave)=/.test(toggle), false);
+  check("載せたら開くはマウスのときだけ (2 か所)", (toggle.match(/e\.pointerType === "mouse"/g) ?? []).length, 2);
 }
 
 if (failures > 0) {

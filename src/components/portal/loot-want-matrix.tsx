@@ -138,7 +138,8 @@ export function LootWantMatrix({
         <>
           {/* 列数 = メンバー数なので、狭い端末では横スクロールさせる
               (本文 12px を維持する方を優先)。 */}
-          <div className="overflow-x-auto">
+          {/* relative: 表の中の absolute をこの枠の中に閉じ込める (2026-12-21) */}
+          <div className="relative overflow-x-auto">
             <table className="border-collapse text-[12px]">
               <thead>
                 <tr className="text-left text-[11px] text-muted-foreground">

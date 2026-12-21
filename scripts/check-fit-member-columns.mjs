@@ -88,7 +88,8 @@ check("メンバー列の th は最低幅を CSS 変数で読み、測る印を�
 check("見出しの名前 3 か所とも省略の上限を CSS 変数で読む", (list.match(/max-w-\[var\(--member-name-max,7rem\)\] truncate/g) ?? []).length, 3);
 check("名前の要素 3 か所に測る印", (list.match(/data-member-name=""/g) ?? []).length, 3);
 check("決め打ちの 5rem / 7rem は残っていない", /min-w-\[5rem\] px-1\.5|max-w-\[7rem\] truncate/.test(list), false);
-check("予定の表と過去の表の入れ物にフックを付ける", /ref=\{fitUpcomingRef\} className="hidden overflow-x-auto md:block"/.test(list) && /ref=\{fitPastRef\} className="overflow-x-auto"/.test(list), true);
+// 2026-12-21: 入れ物に relative を足した (check-tap-targets.mjs の 7 番)。
+check("予定の表と過去の表の入れ物にフックを付ける", /ref=\{fitUpcomingRef\} className="(?:relative )?hidden overflow-x-auto md:block"/.test(list) && /ref=\{fitPastRef\} className="(?:relative )?overflow-x-auto"/.test(list), true);
 const hook = read("src/components/portal/schedule/use-fit-member-columns.ts");
 check("フック: 表を max-content にして測り、元に戻す", /table\.style\.width = "max-content";[\s\S]*table\.style\.width = prevWidth;/.test(hook), true);
 check("フック: 測る間は最低幅を 0、名前を既定の上限にする", /setProperty\(MEMBER_COL_MIN_VAR, "0px"\)[\s\S]*setProperty\(MEMBER_NAME_MAX_VAR, `\$\{MEMBER_NAME_PREFERRED_PX\}px`\)/.test(hook), true);

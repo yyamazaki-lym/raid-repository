@@ -525,7 +525,7 @@ export function ScheduleList({
         {/* 2026-10-05: メンバー列の最低幅を入れ物に収まるよう自動で詰める
             (`useFitMemberColumns`)。数 px のはみ出しで横スクロールバーが
             出ていた (実機報告)。 */}
-        <div ref={fitUpcomingRef} className="hidden overflow-x-auto md:block">
+        <div ref={fitUpcomingRef} className="relative hidden overflow-x-auto md:block">
           <table className="w-full min-w-[640px] border-collapse text-left text-sm">
             {tableHead(true)}
             <tbody>
@@ -613,7 +613,11 @@ export function ScheduleList({
           <p className="border-b border-border/40 px-3 py-1.5 text-[11px] text-muted-foreground md:hidden">
             {m.schedule.pastTableScrollHint}
           </p>
-          <div ref={fitPastRef} className="overflow-x-auto">
+          {/* 2026-12-21: relative を付ける。表の中の読み上げ用の文字 (sr-only =
+              absolute) は、ここに基準が無いとページの外側の入れ物を基準に置かれ、
+              この枠でもカードでも切られずにページを横に広げていた (幅 360 で
+              ページ 627px。Android ではページごと横に送れるようになった)。 */}
+          <div ref={fitPastRef} className="relative overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse text-left text-sm">
               {tableHead(false, false)}
               <tbody>

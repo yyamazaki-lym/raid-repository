@@ -277,7 +277,8 @@ export function AttendanceSummaryDialog() {
                   ⚠ min-w は 20rem。24rem にしていたら 375px 幅で「ズレ」列が
                   画面外に出て、横スクロールしないと肝心の数字が読めなかった
                   (mobile 実測)。名前は truncate して数字 3 列を優先する。 */}
-              <div className="overflow-x-auto">
+              {/* relative: 表の中の absolute をこの枠の中に閉じ込める (2026-12-21) */}
+              <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[20rem] border-collapse text-[12px]">
                   <thead>
                     <tr className="border-b border-border/40 text-left text-[11px] tracking-normal text-muted-foreground">

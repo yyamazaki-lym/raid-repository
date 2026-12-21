@@ -1780,7 +1780,7 @@ export function LogsView({
             .reverse()
             .slice(0, showAllTimeline ? undefined : 10)
             .map((t) => (
-              <li key={t.date} className="flex items-center gap-2">
+              <li key={t.date} className="flex items-center gap-1.5 sm:gap-2">
                 {/* 2026-08-30: 10px の灰色一辺倒で読みにくい (実機報告) —
                     データ行は 11px に上げ、日付は foreground 寄りに。
                     日付クリックでその日のセッション振り返りへ飛ぶ。 */}
@@ -1788,7 +1788,10 @@ export function LogsView({
                   type="button"
                   onClick={() => jumpToDay(t.date)}
                   title={m.logs.openDayTitle(t.date)}
-                  className="w-[4.5rem] shrink-0 rounded text-left font-mono text-[11px] text-foreground/75 tabular-nums underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--neon-cyan)]"
+                  // 2026-12-21: スマホの幅では日付 (MM-DD、約 33px) の欄を 52px に。
+                  // 72px のままだと決まった幅の欄の合計が 296px になり、幅 320 で
+                  // 行がはみ出した (4px)。
+                  className="w-[3.25rem] shrink-0 rounded text-left font-mono text-[11px] text-foreground/75 tabular-nums underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--neon-cyan)] sm:w-[4.5rem]"
                 >
                   {t.date.slice(5)}
                 </button>
@@ -1823,7 +1826,10 @@ export function LogsView({
                   />
                 </span>
                 <span
-                  className="w-[6.5rem] shrink-0 text-right font-mono text-[11px] tabular-nums"
+                  // 2026-12-21: 幅 360 未満だけ 80px に (104px のままだと幅 320 で
+                  // バーの幅が 0 になった)。「4層後半 残 32.4%」は 80px では 2 行に
+                  // 折り返すので、360 以上は 104px の 1 行のまま。
+                  className="w-[6.5rem] shrink-0 text-right font-mono text-[11px] tabular-nums max-[359px]:w-[5rem]"
                   title={
                     t.hasClear
                       ? floors
