@@ -22,6 +22,9 @@
  *   8. 2026-12-21 (L-26): タブの列が貼り付く・外れる瞬間に中身を跳ねさせない。ボタンを
  *      列へ移している間は元の場所の親の高さを保ち (動画のページで 79px 跳ねていた)、
  *      貼り付いてもタブの縦の余白を変えない (列が 38 → 34px に縮み 4px 跳ねていた)
+ *   9. 2026-12-21: タッチ端末 (pointer: coarse) では背景の常時アニメ (drift・雪) を止める。
+ *      background-position を動かすアニメで、何もしない 30 秒に主スレッドが約 6.4 秒
+ *      動いていた (幅 360・CPU 4 倍遅くの模擬)
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -263,6 +266,20 @@ console.log("8. タブの列が貼り付く瞬間に中身を跳ねさせない 
   const cls = /stuck\s*\?\s*"([^"]*)"\s*:\s*"([^"]*)",\s*\n\s*active/.exec(tabs);
   const py = (s) => (s.match(/\bpy-[\w.]+/) ?? [null])[0];
   check("貼り付いてもタブの縦の余白は同じ (列の高さを変えない)", cls ? py(cls[1]) === py(cls[2]) && py(cls[1]) !== null : false, true);
+}
+
+console.log("9. タッチ端末では背景の常時アニメを止める (2026-12-21)");
+{
+  const css = readFileSync("src/app/globals.css", "utf8").replace(/\r\n/g, "\n");
+  const at = css.indexOf("@media (pointer: coarse) {\n  .bg-grid-animate,");
+  const block = at >= 0 ? css.slice(at, css.indexOf("\n}\n", at)) : "";
+  check("pointer: coarse の節がある", at >= 0, true);
+  check("背景の 2 つの層 (.bg-grid-animate・.bg-scanlines) を止める", /\.bg-grid-animate,\s*\.bg-scanlines\s*\{\s*animation: none !important;/.test(block), true);
+  // テーマ別の常時アニメはどちらかの層に乗っている (乗っていないと止まらない)
+  const themed = [...css.matchAll(/\n(\.dark\.theme-[\w-]+ [^{]+)\{[^}]*\banimation:\s*(?!none)[\w-]+[^;]*infinite/g)].map((m) => m[1].trim());
+  const off = themed.filter((sel) => !/\.bg-grid-animate|\.bg-scanlines|\.bg-orbs|\.login-glow/.test(sel));
+  check("テーマ別の常時アニメを読めている (1 つ以上)", themed.length >= 1, true);
+  check("テーマ別の常時アニメは止める層に乗っている", off, []);
 }
 
 if (failures > 0) {
