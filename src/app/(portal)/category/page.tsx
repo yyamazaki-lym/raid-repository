@@ -87,7 +87,10 @@ export default async function CategoryIndexPage() {
           <MainActionSlot>
             <div className="flex flex-wrap items-center gap-2">
               <MaintenanceMenu />
-              <CategoryFormDialog />
+              {/* 2026-12-21: 既にある識別子を渡し、打っている途中で重複を知らせる。 */}
+              <CategoryFormDialog
+                existingSlugs={result.categories.map((c) => c.slug)}
+              />
             </div>
           </MainActionSlot>
         )}

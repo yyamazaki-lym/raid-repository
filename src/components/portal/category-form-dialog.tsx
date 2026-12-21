@@ -68,7 +68,11 @@ import {
 } from "@/lib/content-model";
 import { useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { isValidCategorySlug } from "@/lib/category-slug";
+import {
+  isTakenCategorySlug,
+  isValidCategorySlug,
+  normalizeCategorySlugInput,
+} from "@/lib/category-slug";
 
 /**
  * Format an ISO timestamp as `YYYY-MM-DD` for `<input type="date">`.
@@ -145,6 +149,12 @@ type Props = {
    *  opens, avoiding the focus collision that auto-closes the dialog). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * 既にあるコンテンツの URL 識別子 (作成のときに、打っている途中で重複を
+   * 知らせるため。2026-12-21)。最終の判定はサーバーの UNIQUE が持つ
+   * (一覧を読んだ後に別の人が作った分は、送ったときに分かる)。
+   */
+  existingSlugs?: readonly string[];
 };
 
 export function CategoryFormDialog({
@@ -152,6 +162,7 @@ export function CategoryFormDialog({
   trigger,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
+  existingSlugs = [],
 }: Props) {
   const router = useRouter();
   const m = useMessages();
@@ -167,6 +178,19 @@ export function CategoryFormDialog({
   };
   const [name, setName] = useState(category?.name ?? "");
   const [slug, setSlug] = useState(category?.slug ?? "");
+  const slugInputRef = useRef<HTMLInputElement>(null);
+  // 2026-12-21: 作成のときは、打っている途中から形の誤りと重複をその欄の下に出し、
+  // 誤りがある間は作成を押せなくする (前は押した後に、ダイアログの一番下に出た)。
+  // 判定はそろえた後の値で (変換中は欄の値をそろえないため)。
+  const trimmedSlugInput = normalizeCategorySlugInput(slug).trim();
+  const slugProblem: string | null =
+    isEdit || trimmedSlugInput === ""
+      ? null
+      : !isValidCategorySlug(trimmedSlugInput)
+        ? m.categoryForm.slugInvalid
+        : isTakenCategorySlug(trimmedSlugInput, existingSlugs)
+          ? m.categoryForm.slugDuplicate
+          : null;
   // W-33 ① (2026-09-07): 難易度ラベル (自由記述) と進行モデルの上書き。
   // 8.0 の新難易度は名称未発表なので enum を増やさず設定値で吸収する。
   const [difficultyLabel, setDifficultyLabel] = useState(
@@ -475,7 +499,7 @@ export function CategoryFormDialog({
   const onSubmit = async () => {
     setError(null);
     const trimmedName = name.trim();
-    const trimmedSlug = slug.trim().toLowerCase();
+    const trimmedSlug = normalizeCategorySlugInput(slug).trim();
     const trimmedMitigation = mitigationUrl.trim();
     const trimmedLoot = lootUrl.trim();
     const trimmedDiscordStrategy = discordStrategy.trim();
@@ -485,6 +509,7 @@ export function CategoryFormDialog({
     if (!trimmedName) return setError(m.categoryForm.enterName);
     // 形はサーバーと同じ式 (`@/lib/category-slug`) で見る。
     if (!isValidCategorySlug(trimmedSlug)) {
+      slugInputRef.current?.focus();
       return setError(m.categoryForm.slugInvalid);
     }
     const mitigationErr = validateUrl(trimmedMitigation);
@@ -640,11 +665,14 @@ export function CategoryFormDialog({
       : null;
 
     if (!result.ok) {
+      const duplicate = result.reason.includes("duplicate");
       setError(
-        result.reason.includes("duplicate")
+        duplicate
           ? m.categoryForm.slugDuplicate
           : m.crud.saveFailed(sr(result.reason)),
       );
+      // 一覧を読んだ後に別の人が同じ識別子で作った場合など。欄へ戻して直させる。
+      if (duplicate) slugInputRef.current?.focus();
       return;
     }
 
@@ -724,14 +752,36 @@ export function CategoryFormDialog({
             </Label>
             <Input
               id="category-slug"
+              ref={slugInputRef}
               value={slug}
-              onChange={(e) => setSlug(e.target.value)}
+              // 全角の英数字・大文字は半角の小文字にそろえて受け付ける (2026-12-21)。
+              // 日本語入力の変換中に書き換えると変換が崩れるので、変換中はそのまま持ち、
+              // 確定したときにそろえる。
+              onChange={(e) => {
+                const composing = (e.nativeEvent as InputEvent).isComposing === true;
+                setSlug(composing ? e.target.value : normalizeCategorySlugInput(e.target.value));
+              }}
+              onCompositionEnd={(e) =>
+                setSlug(normalizeCategorySlugInput(e.currentTarget.value))
+              }
               placeholder={m.categoryForm.slugPlaceholder}
               className="font-mono text-[12px]"
               autoComplete="off"
+              autoCapitalize="none"
               spellCheck={false}
               disabled={isEdit}
+              aria-invalid={slugProblem !== null ? true : undefined}
+              aria-describedby={slugProblem !== null ? "category-slug-problem" : undefined}
             />
+            {slugProblem !== null && (
+              <p
+                id="category-slug-problem"
+                aria-live="polite"
+                className="text-[11px] leading-relaxed text-destructive"
+              >
+                {slugProblem}
+              </p>
+            )}
             <p className="text-muted-foreground text-[11px] leading-relaxed">
               {m.categoryForm.slugHelp}
               {isEdit && m.categoryForm.slugReadOnly}
@@ -1532,7 +1582,8 @@ export function CategoryFormDialog({
             type="button"
             size="sm"
             onClick={onSubmit}
-            disabled={busy}
+            // 識別子に誤り (形・重複) がある間は押せない (理由は欄の下に出ている)
+            disabled={busy || slugProblem !== null}
             className="gap-1.5 text-[11px] tracking-normal"
           >
             {busy ? (

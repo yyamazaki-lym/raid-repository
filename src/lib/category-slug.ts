@@ -17,3 +17,21 @@ export const CATEGORY_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,40}[a-z0-9]?$/;
 export function isValidCategorySlug(slug: unknown): slug is string {
   return typeof slug === "string" && CATEGORY_SLUG_RE.test(slug);
 }
+
+/**
+ * 入力欄に打った文字を slug の形に寄せる (2026-12-21)。全角の英数字・ハイフンを
+ * 半角に (NFKC)、英大文字を小文字にする。それ以外 (空白・日本語など) は変えずに
+ * 残し、形の確かめ (`isValidCategorySlug`) で知らせる。
+ */
+export function normalizeCategorySlugInput(raw: string): string {
+  return raw.normalize("NFKC").toLowerCase();
+}
+
+/** 既にある slug と同じか (大文字・小文字は区別しない)。 */
+export function isTakenCategorySlug(
+  slug: string,
+  existing: readonly string[],
+): boolean {
+  const s = slug.trim().toLowerCase();
+  return s !== "" && existing.some((e) => e.toLowerCase() === s);
+}
