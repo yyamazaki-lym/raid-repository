@@ -86,7 +86,8 @@ export function LocaleSwitcher({
     <DropdownMenu>
       <DropdownMenuTrigger
         className={cn(
-          "group flex items-center gap-2 rounded-md border border-border/40 bg-background/30 px-2.5 py-1.5 text-[11px] tracking-normal text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/40 hover:text-foreground",
+          // スマホの幅では左右の余白を詰める (ヘッダーの列が 360 以下で収まるように。site-header.tsx)
+          "group flex items-center gap-2 rounded-md border border-border/40 bg-background/30 px-2 py-1.5 text-[11px] sm:px-2.5 tracking-normal text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/40 hover:text-foreground",
           pending && "opacity-70",
           className,
         )}

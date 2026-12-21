@@ -378,7 +378,7 @@ export function AttendanceReminderSection({
             {m.attendanceReminder.cadenceHint(settings?.cadence ?? "once")}
           </p>
         </div>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="flex flex-col gap-1">
             <Label htmlFor="reminder-lead" className="text-[11px]">
               {m.attendanceReminder.leadLabel}

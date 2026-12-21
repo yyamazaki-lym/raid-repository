@@ -33,7 +33,7 @@ export default function CategoryTabLoading() {
       </div>
 
       {/* カードリストの placeholder (videos / strategy のカード grid と同形) */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {[0, 1, 2, 3].map((i) => (
           <Card key={i} className="glass gap-3 p-4">
             <div className="flex items-start gap-2">

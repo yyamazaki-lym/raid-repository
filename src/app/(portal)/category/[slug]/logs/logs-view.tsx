@@ -1729,7 +1729,7 @@ export function LogsView({
       {(wipeCauses.length > 0 ||
         phaseTotals.length > 1 ||
         floorClears.length > 0) && (
-        <section className="grid gap-2 sm:grid-cols-2">
+        <section className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {wipeCauses.length > 0 && (
             <WipeCausesCard
               causes={wipeCauses}

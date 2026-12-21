@@ -132,10 +132,16 @@ export async function SiteHeader() {
   const m = await getMessages();
   return (
     <header className="glass-bar sticky top-0 z-30">
-      <div className="mx-auto flex h-[var(--header-h)] max-w-5xl items-center gap-3 px-4 sm:px-6">
+      {/* 2026-12-21: 幅 360 以下 (Android に多い) で、この列が 363px より縮まず
+          画面からはみ出していた。はみ出すと Android の Chrome は画面の基準の幅ごと
+          広げるので、幅を画面に合わせている設定のダイアログも一緒に広がって右へ
+          はみ出した (幅 344 でダイアログの右端 351)。右のボタンの塊は縮めない
+          (`shrink-0`)、ロゴの側は縮められる (`min-w-0`。端末の文字の拡大で広がっても
+          列は画面を越えない)。スマホの幅だけ間隔と余白を詰め、360 未満ではアプリ名を隠す。 */}
+      <div className="mx-auto flex h-[var(--header-h)] max-w-5xl items-center gap-2 px-4 sm:gap-3 sm:px-6">
         <Link
           href="/"
-          className="group flex items-center gap-2.5"
+          className="group flex min-w-0 items-center gap-2 sm:gap-2.5"
           aria-label={m.header.homeAria}
         >
           {/* 2026-09-06: ロゴマーク (public/brand/logo-mark.svg)。マーク自体が
@@ -151,7 +157,10 @@ export async function SiteHeader() {
               className="h-8 w-8"
             />
           </span>
-          <div className="flex flex-col gap-0.5 leading-none">
+          {/* 2026-12-21: スマホではアプリ名が 2 行 (RAID / REPOSITORY) に折り返す。
+              2 行で右のボタンと並べて収まるのは幅 353 から (実測) なので、360 未満では
+              アプリ名と版の札を隠してロゴの印だけにする (リンクの名前は aria-label)。 */}
+          <div className="flex min-w-0 flex-col gap-0.5 leading-none max-[359px]:hidden">
             <span className="font-display text-[13px] font-semibold tracking-[0.2em] text-foreground sm:text-sm">
               {m.common.appName}
             </span>
@@ -173,7 +182,7 @@ export async function SiteHeader() {
           </div>
         </Link>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           {/* L-9 (2026-09-09): 自分のページ (/me) への導線。実機報告
               「自分のページへの導線がわかりにくい」への対応 — これまでは
               コマンドパレット (Ctrl+K) からしか到達できず、パレット自体を
@@ -182,13 +191,16 @@ export async function SiteHeader() {
               L-17 (2026-09-09): コマンドパレットをナビ行へ移したので、
               ここは**どの幅でも出す** (以前はスマホで 6 個目が入らず
               実測 33px はみ出したため `sm` 以上限定にしていた。
-              パレットが抜けた分でちょうど収まる)。 */}
+              パレットが抜けた分でちょうど収まる)。
+              2026-12-21: 「ちょうど収まる」は幅 375 の話で、360 以下では
+              はみ出していた (上の列のコメント)。スマホの幅では左右の余白を
+              px-2 に詰める (言語・テーマのボタンも同じ)。 */}
           <Link
             href="/me"
             prefetch={false}
             aria-label={m.header.myPageAria}
             title={m.header.myPageAria}
-            className="flex items-center rounded-md border border-border/40 bg-background/30 px-2.5 py-1.5 text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/40 hover:text-foreground"
+            className="flex items-center rounded-md border border-border/40 bg-background/30 px-2 py-1.5 text-muted-foreground sm:px-2.5 transition-colors hover:border-[var(--neon-cyan)]/40 hover:text-foreground"
           >
             <UserRound className="h-3.5 w-3.5" aria-hidden />
           </Link>

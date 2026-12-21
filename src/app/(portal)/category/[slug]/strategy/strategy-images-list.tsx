@@ -234,7 +234,7 @@ export function StrategyImagesList({
               onDragEnd={(e) => handleDragEnd(e, looseLinks)}
             >
               <SortableContext items={looseIds} strategy={rectSortingStrategy}>
-                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {looseLinks.map((link) => (
                     <SortableImageCard
                       key={link.id}
@@ -731,7 +731,7 @@ function AlbumSection({
               {m.images.albumEmpty}
             </p>
           ) : (
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {links.map((link) => (
                 <AlbumImageCard
                   key={link.id}
