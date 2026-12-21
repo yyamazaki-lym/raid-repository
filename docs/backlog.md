@@ -152,7 +152,8 @@ W-17 は不採用、UI-11 は既に実装済みだったことが分かった。
 
 ⚠ **next を上げるときは、`/api/fflogs/scrape-proxy` が Edge のまま出るかを必ず見る。**
 この route だけ `runtime = "edge"` で、FFLogs の Private / Unlisted の取得は Edge の IP から
-でしか通らない (Node の IP は恒常的に 403。`.claude/HANDOFF.md` の「FFLogs マッチング」)。
+でしか通らない (2026-06 の観測。Node の IP は恒常的に 403。`.claude/HANDOFF.md` の「FFLogs マッチング」。
+2026-12-21 の実測で、cookie なしでは Edge も FFLogs の人の確認で止まると分かった = 下の「実測の結果」)。
 Next 16.4 の同梱 docs (`route-segment-config/runtime.md`) は Edge Runtime を **deprecated** と
 書いていて、いずれ外れる前提で見ておく必要がある。2026-12-09 時点 (16.4.6) では Edge のまま:
 
@@ -165,7 +166,7 @@ Next 16.4 の同梱 docs (`route-segment-config/runtime.md`) は Edge Runtime �
 版を上げた後に同じ 2 つを見て、Node に落ちていたら取得が 403 になる。
 **2026-12-15 (16.5.1) も 2 つとも同じ結果だった** (上の「next と react を上げた」の箇条)。
 
-**代わりの中継の置き場の下調べ (2026-12-09。文書だけ。どれも実測はしていない)**
+**代わりの中継の置き場の下調べ (2026-12-09 は文書だけ → 2026-12-21 に実測した。下の「実測の結果」)**
 
 分かったこと:
 
@@ -188,14 +189,34 @@ Next 16.4 の同梱 docs (`route-segment-config/runtime.md`) は Edge Runtime �
   Functions は呼び出しに近いリージョンで動き、リージョンは固定できるが、出口の IP の文書は無い
   (どちらも調査役の報告)
 
-次にやるなら (**決めること**: 試すか):
+このとき挙げた案は 3 つ: (1) プレビューに状態コードだけを返す一時の route を置いて比べる、
+(2) 別の地域の Node で通るなら `scrape-proxy` を Node のまま 1 route だけその地域へ置く、
+(3) 通らないなら Vercel の外 (Cloudflare Workers など) の中継を比べる。
 
-1. PR のプレビューのデプロイで、**状態コードだけを返す一時の route** を 3 つ置く
-   (Node の hnd1 / Node で `functions.<glob>.regions` を別のリージョンにしたもの / Edge)。
-   FFLogs の公開ページ 1 つへ GET して、通るかを比べる。資格情報は使わない。測ったら PR ごと閉じる
-2. 別のリージョンの Node で通るなら、`scrape-proxy` を Node のまま `vercel.json` で 1 route だけ
-   そのリージョンへ置く形が、いちばん変更が小さい (Edge runtime への依存が無くなる)
-3. 通らないなら、Vercel の外 (Cloudflare Workers など) の中継を同じ一時の route で比べる
+**実測の結果 (2026-12-21。利用者の許可「中継の実測を試して良い」で (1) を行った)**
+
+枝 `exp/relay-probe` (マージしない) のプレビューのデプロイ (デモの project) に一時の route を 4 つ置き、
+FFLogs のトップと reports-list の 1 ページ目を、scrape と同じヘッダー・cookie なしで GET した。
+
+| 取り方 | 結果 |
+|---|---|
+| Node・hnd1 (project の既定) | 403・`cf-mitigated: challenge` (Cloudflare の拠点 NRT) |
+| Node・sin1 (`vercel.json` の `functions.<パス>.regions`) | 403・challenge (SIN) |
+| Node・iad1 (同) | 403・challenge (IAD) |
+| Edge (hnd1 で動いた) | Cloudflare の印 (`cf-ray`) の無い 302 → `https://www.fflogs.com/human-challenge` (FFLogs 自身の人の確認。たどると確認のページ) |
+| 比べる基準: 手元の PC (家庭の回線) の Node | 403・challenge (NRT) |
+
+- Node は地域を変えても、家庭の回線からでも同じ 403。**出口の IP ではなく取り方で弾かれている**ので、
+  (2) 別の地域の Node と (3) Vercel の外の中継への置き直しは効かない見込み。**(2)・(3) は進めない**
+- Edge は Cloudflare の challenge は越えるが、cookie なしでは FFLogs の人の確認で止まる。cookie
+  (ログイン済み) を付けた取得が今も通るかは測っていない (資格情報を使わない実測にしたため)。
+  2026-08-28 には本番で「edge 経由でも 403」が出ている (`fflogs-scrape-request.ts` のコメント)
+- Hobby でも `functions.<パス>.regions` で関数ごとの地域を指定してデプロイでき、指定した地域で動いた
+  (上の「Hobby で通るかは書かれていない」の答え)
+- ⚠ 上の「Edge の IP からでしか通らない」は 2026-06 の観測。Edge runtime が外れたときに失うのは
+  「cookie ありの取得が Edge なら通る」場合だけ。それが今も通るかは、利用者が FFLogs 連動
+  (cookie を使う取得) を次に使ったときの結果で分かる。通らなければ、scrape の経路ごと外して
+  URL を手で貼る紐づけだけにする案を検討する (**決めること**)
 
 ### 持ち越し
 

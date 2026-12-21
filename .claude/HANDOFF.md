@@ -246,6 +246,7 @@
 - 1 レポート → N 動画 OK (`usedReports` 撤廃)
 - 取得経路: v2 GraphQL (Public のみ) + HTML scrape (Public + Unlisted + Private、session cookie 必要)
 - **scrape の外向き fetch は `/api/fflogs/scrape-proxy` (Edge runtime) 経由必須** — Cloudflare bot 判定は Edge IP を通すが Node Lambda IP を**恒常 403** (2026-06-11 実測確定、「間欠的」ではない)。ポータルページ自体は 2.9 で全て Node runtime 化済み (cold start 対策) なので、scrape 系コードを Node 直 fetch に変えてはいけない。エラー reason の経路表記 (`edge 経由` / `direct`) で切り分け可能
+- **2026-12-21 の実測 (cookie なし)**: Node は hnd1・sin1・iad1 とも、手元の PC (家庭の回線) からも 403 `cf-mitigated: challenge` で、出口の IP ではなく取り方で弾かれている。Edge は Cloudflare は越えるが FFLogs 自身の人の確認 (`/human-challenge`) へ 302。別の地域・Vercel の外への中継の置き直しは効かない見込み (`docs/backlog.md` の「実測の結果」)。cookie ありの取得が Edge で今も通るかは未実測
 
 ### 認証 / 認可 — 4 層防御
 
