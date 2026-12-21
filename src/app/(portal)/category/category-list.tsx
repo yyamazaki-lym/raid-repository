@@ -206,7 +206,7 @@ export function CategoryList({
         onDragEnd={canEdit ? (e) => handleDragEnd(e, sorted) : undefined}
       >
         <SortableContext items={slugIds} strategy={rectSortingStrategy}>
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {sorted.map((cat) => (
               <SortableCategoryCard
                 key={cat.id}

@@ -20,7 +20,8 @@ export function ThemeSwitcher() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className="group flex items-center gap-2 rounded-md border border-border/40 bg-background/30 px-2.5 py-1.5 text-[11px] tracking-normal text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/40 hover:text-foreground"
+        // スマホの幅では左右の余白と間を詰める (ヘッダーの列が 360 以下で収まるように。site-header.tsx)
+        className="group flex items-center gap-1.5 rounded-md border border-border/40 bg-background/30 px-2 py-1.5 text-[11px] tracking-normal text-muted-foreground transition-colors hover:border-[var(--neon-cyan)]/40 hover:text-foreground sm:gap-2 sm:px-2.5"
         aria-label={m.header.themeAria}
       >
         <Palette className="h-3.5 w-3.5 text-[var(--neon-cyan)]" aria-hidden />

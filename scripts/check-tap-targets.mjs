@@ -11,6 +11,10 @@
  *   3. U-2: ヘッダーの版数の日付は sm 以上だけ・折り返さない
  *   4. U-3: 練習ログのツールバーは折り返す
  *   5. U-10: 過去詳細表は md 未満で横スクロールの一言を出し、表そのものは残す
+ *   6. 2026-12-21: 狭いスマホ (幅 360 以下) でページが横にはみ出さない。はみ出すと
+ *      Android の Chrome は画面の基準の幅ごと広げ、幅を画面に合わせている設定の
+ *      ダイアログも右へはみ出す。ヘッダーの列 (ロゴは縮められる・右の塊は縮めない・
+ *      360 未満でアプリ名を隠す) と、列を指定しない grid に sm: などで列を足さない
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -177,6 +181,38 @@ console.log("5. U-10 過去詳細表");
   check("表は全幅で残す (md:block に限定しない)", /<div (?:ref=\{\w+\} )?className="overflow-x-auto">\s*<table className="w-full min-w-\[640px\]/.test(after), true);
   const core = readFileSync("src/lib/i18n/dict/core.ts", "utf8");
   check("ja / en の文言", (core.match(/pastTableScrollHint:/g) ?? []).length, 2);
+}
+
+console.log("6. 狭いスマホの幅で横にはみ出さない (2026-12-21)");
+{
+  // 実測 (直す前): ヘッダーの列が 363px より縮まず、幅 360 で 3px・320 で 43px はみ出し、
+  // 幅 344 で設定のダイアログの右端が 351 になった。動画の一覧は列の幅がカードの最小の幅
+  // (URL の行を折り返さない幅、359px) に合わさり、幅 360 でページが 376px になった。
+  const header = readFileSync("src/components/portal/site-header.tsx", "utf8").replace(/\r\n/g, "\n");
+  check("ロゴのリンクは縮められる (min-w-0)", /<Link\s+href="\/"\s+className="[^"]*\bmin-w-0\b/.test(header), true);
+  check("右のボタンの塊は縮めない (shrink-0)", /<div className="ml-auto flex shrink-0\b/.test(header), true);
+  check("幅 360 未満ではアプリ名と版の札を隠す", /<div className="[^"]*\bmin-w-0\b[^"]*\bmax-\[359px\]:hidden">/.test(header), true);
+
+  // 列を指定しない grid (= 列の幅が中身の最小の幅) に、sm: などで列を足すと、スマホの 1 列が
+  // 中身の最小の幅より縮まない。grid-cols-1 (列の最小 0) を付ける。
+  const bad = [];
+  let gridStrings = 0;
+  for (const file of walk("src")) {
+    const rel = relative(".", file).replace(/\\/g, "/");
+    const text = readFileSync(file, "utf8");
+    for (const m of text.matchAll(/"([^"\n]*)"/g)) {
+      const tokens = m[1].split(/\s+/);
+      if (!tokens.includes("grid")) continue;
+      gridStrings += 1;
+      const responsive = tokens.some((t) => /^(sm|md|lg|xl|2xl):grid-cols-/.test(t));
+      const base = tokens.some((t) => /^grid-cols-/.test(t));
+      if (responsive && !base) bad.push(`${rel}:${text.slice(0, m.index).split("\n").length}`);
+    }
+  }
+  check("grid の文字列を読めている (20 個以上)", gridStrings >= 20, true);
+  check("列を指定しない grid に sm: などで列を足していない (grid-cols-1 を付ける)", bad, []);
+  const videos = readFileSync("src/app/(portal)/category/[slug]/videos/videos-list.tsx", "utf8");
+  check("動画の一覧は 2 つとも grid-cols-1", (videos.match(/<ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">/g) ?? []).length, 2);
 }
 
 if (failures > 0) {

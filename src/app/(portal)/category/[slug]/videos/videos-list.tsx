@@ -947,7 +947,11 @@ export function VideosList({
           onDragEnd={(e) => handleDragEnd(e, videos, (ids) => [...ids].reverse())}
         >
           <SortableContext items={ids} strategy={rectSortingStrategy}>
-            <ul className="grid gap-4 sm:grid-cols-2">
+            {/* 2026-12-21: スマホの幅も grid-cols-1 (列の最小 0) にする。列を指定しないと
+                列の幅がカードの最小の幅 (URL の行を折り返さない幅、359px) に合わさり、
+                幅 360 以下でページが横にはみ出した (Android の Chrome は画面の基準の幅
+                ごと広げるので、設定のダイアログも右へはみ出す)。下の日付順の一覧も同じ。 */}
+            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {videos.map((v) => (
                 <SortableVideoCard
                   key={v.id}
@@ -971,7 +975,7 @@ export function VideosList({
         </DndContext>
       ) : (
         // Date-sorted layout — DnD makes no sense here so render plain cards.
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {videos.map((v) => (
             <li
               key={v.id}
