@@ -246,6 +246,12 @@ console.log("RF-5 / RH-5 コンテンツの URL 識別子はサーバーでも�
   const dialog = src("src/components/portal/category-form-dialog.tsx");
   check("画面: サーバーと同じ式で見る", has(dialog, "if (!isValidCategorySlug(trimmedSlug))") && !dialog.includes("SLUG_RE"));
   check("画面: 重複の案内は理由の duplicate を見る", has(dialog, 'result.reason.includes("duplicate")'));
+  // 2026-12-21: 作成のときは打っている途中から形と重複を欄の下に出し、誤りの間は作成を押せない。
+  check("画面: 打っている途中で重複を見る (既にある識別子を受け取る)", has(dialog, "isTakenCategorySlug(trimmedSlugInput, existingSlugs)"));
+  check("画面: 誤りの間は作成を押せない", has(dialog, "disabled={busy || slugProblem !== null}"));
+  check("画面: 誤りを欄に結び付けて読ませる", has(dialog, 'aria-describedby={slugProblem !== null ? "category-slug-problem" : undefined}'));
+  check("画面: 変換中は値をそろえない", has(dialog, "(e.nativeEvent as InputEvent).isComposing === true") && has(dialog, "onCompositionEnd="));
+  check("一覧のページ: 作成のダイアログへ既にある識別子を渡す", has(src("src/app/(portal)/category/page.tsx"), "existingSlugs={result.categories.map((c) => c.slug)}"));
   const link = between(actions, "export async function createCategoryLinkAction(", "export async function updateCategoryLinkAction(");
   check("リンクの二重登録は原因が分かる文で返す", has(link, 'reason: "同じ URL が既に登録されています"'));
 }
@@ -363,6 +369,13 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
       const bad = ["", "a", "a/b", "A-b", " ab", "ab ", "-ab", "a..b", "a".repeat(43), null, 12];
       check("受け付ける形", good.every((s) => slug.isValidCategorySlug(s)));
       check("断る形", bad.every((s) => !slug.isValidCategorySlug(s)));
+      // 2026-12-21: 入力のそろえ方と重複の判定
+      check("全角・大文字を半角の小文字に", slug.normalizeCategorySlugInput("ＡｒＣ－１2") === "arc-12");
+      check("空白と日本語はそろえずに残す", slug.normalizeCategorySlugInput("a b絶") === "a b絶");
+      check("重複: 大文字・小文字を区別しない", slug.isTakenCategorySlug("Arcadion-Heavy", ["arcadion-heavy"]) === true);
+      check("重複: 前後の空白を除いて見る", slug.isTakenCategorySlug(" p1 ", ["p1"]) === true);
+      check("重複: 無いものは false", slug.isTakenCategorySlug("p2", ["p1", "p10"]) === false);
+      check("重複: 空は false", slug.isTakenCategorySlug("  ", ["p1"]) === false);
     }
   } finally {
     rmSync(outDir, { recursive: true, force: true });
