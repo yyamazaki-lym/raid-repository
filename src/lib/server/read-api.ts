@@ -373,10 +373,16 @@ export type PullRecord = {
     total: number;
     phase: number | null;
   } | null;
-  /** チーム共有のミス注釈 (タグの id と一言)。個人の注釈は入らない。 */
-  teamNotes: { tag: string; note: string | null }[];
-  /** 「数えない」(捨て・リセット) の印がチームで付いた pull か。 */
-  discarded: boolean;
+  /**
+   * チーム共有のミス注釈 (タグの id と一言)。個人の注釈は入らない。
+   * 注釈を読む範囲 (`read:docs`) が無いキーには null (注釈の表を読まない)。
+   */
+  teamNotes: { tag: string; note: string | null }[] | null;
+  /**
+   * 「数えない」(捨て・リセット) の印がチームで付いた pull か。注釈の表から
+   * 出す値なので、注釈を読む範囲が無いキーには null。
+   */
+  discarded: boolean | null;
   /**
    * 別のログと同じ pull で、集計に数えない側のとき、数える側の pull。
    * 同じ夜を 2 人が上げると同じ pull が 2 行になる (`fflogs-duplicate-pulls.ts`)。
@@ -492,6 +498,12 @@ async function duplicateMapForCategories(
  * - 行は `fflogs_fights` のまま返す (`practice-sessions` の pulls と同じ数え方)。
  *   別のログと同じ pull は 2 行とも返し、数えない側に `duplicateOf` を付ける
  * - プレイヤー名・Discord ID・個人の注釈は返さない (`PullRecord` の注記)
+ *
+ * ⚠ **チーム共有の注釈は `includeTeamNotes` のときだけ読む。** 注釈は今まで
+ * `read:docs` の範囲 (`searchDocs` の `pullNotes`) でだけ読めた。この口は
+ * `read:practice` なので、呼び出し側 (REST / MCP) が「キーに `read:docs` も
+ * あるか」を渡す。無いキーには注釈の表を読まず、`teamNotes` と `discarded` を
+ * null で返す (練習ログだけを許したキーで、人が書いた一言まで読めないように)。
  */
 export async function listPulls(input: {
   categorySlug: string | null;
@@ -499,15 +511,25 @@ export async function listPulls(input: {
   from: string | null;
   to: string | null;
   page: PageParams;
+  /** キーに注釈を読む範囲 (`read:docs`) があるか。 */
+  includeTeamNotes: boolean;
 }): Promise<{
   pulls: PullRecord[];
   total: number;
   /** 別のログと同じ pull の判定ができたか (false のとき `duplicateOf` は全部 null)。 */
   duplicatesChecked: boolean;
+  /** チーム共有の注釈を付けたか (false のとき `teamNotes` / `discarded` は全部 null)。 */
+  teamNotesIncluded: boolean;
   /** 注釈が多すぎて読み切れなかったか (ふつうは false)。 */
   teamNotesTruncated: boolean;
 }> {
-  const empty = { pulls: [], total: 0, duplicatesChecked: true, teamNotesTruncated: false };
+  const empty = {
+    pulls: [],
+    total: 0,
+    duplicatesChecked: true,
+    teamNotesIncluded: input.includeTeamNotes,
+    teamNotesTruncated: false,
+  };
   const categoryId = await categoryIdBySlug(input.categorySlug);
   if (categoryId === null) return empty;
   const supabase = createSupabaseServiceRoleClient();
@@ -538,7 +560,8 @@ export async function listPulls(input: {
   ];
   const [categories, teamNotes, duplicateOf] = await Promise.all([
     categoryMap(),
-    teamNotesForPulls(reportCodes, fightIds),
+    // 注釈を読む範囲が無いキーでは、注釈の表を読まない。
+    input.includeTeamNotes ? teamNotesForPulls(reportCodes, fightIds) : null,
     duplicateMapForCategories(categoryIds),
   ]);
 
@@ -552,7 +575,7 @@ export async function listPulls(input: {
     const deathEvents = asDeathEvents(r.death_events);
     const transitions = asPhaseTransitions(r.phase_transitions);
     const wipe = summarizeWipe(deathEvents, transitions, kill);
-    const notes = teamNotes.notes.get(key) ?? [];
+    const notes = teamNotes ? (teamNotes.notes.get(key) ?? []) : null;
     const counted = duplicateOf?.get(key) ?? null;
     const countedSplit = counted ? counted.lastIndexOf(":") : -1;
     return {
@@ -599,7 +622,7 @@ export async function listPulls(input: {
           }
         : null,
       teamNotes: notes,
-      discarded: notes.some((n) => isDiscardTag(n.tag)),
+      discarded: notes ? notes.some((n) => isDiscardTag(n.tag)) : null,
       duplicateOf:
         counted && countedSplit > 0
           ? {
@@ -613,7 +636,8 @@ export async function listPulls(input: {
     pulls,
     total: count ?? pulls.length,
     duplicatesChecked: duplicateOf !== null,
-    teamNotesTruncated: teamNotes.truncated,
+    teamNotesIncluded: teamNotes !== null,
+    teamNotesTruncated: teamNotes?.truncated ?? false,
   };
 }
 

@@ -11,6 +11,7 @@
  *   1. pull 1 本の形 (時刻・残り HP の直し・死亡の並べ直し・フェーズ・ワイプ原因)
  *   2. 絞り込み (コンテンツ・1 日・範囲) と並び・ページ送り
  *   3. チーム共有の注釈だけを付ける (個人の注釈・ID を返さない) / 「数えない」の印
+ *      / 注釈を読む範囲 (read:docs) が無いキーには、注釈の表を読まず null で返す
  *   4. 別のログと同じ pull の印 (相手がページの外にあっても付く)
  *   5. 注釈が 1000 行を超えても読み切る / 上限まで読んだら印を立てる
  *   6. 読み取りの失敗 (同じ pull の判定だけ失敗したら、印なしで返す)
@@ -391,7 +392,16 @@ try {
   const { listPulls: listPullsNoPaging } = await import(pathToFileURL(noPaging.entry).href);
 
   const page = (limit = 50, offset = 0) => ({ limit, offset });
-  const input = (over = {}) => ({ categorySlug: null, date: null, from: null, to: null, page: page(), ...over });
+  const input = (over = {}) => ({
+    categorySlug: null,
+    date: null,
+    from: null,
+    to: null,
+    page: page(),
+    includeTeamNotes: true,
+    ...over,
+  });
+  const EMPTY = { pulls: [], total: 0, duplicatesChecked: true, teamNotesIncluded: true, teamNotesTruncated: false };
   /** 偽の DB を付け替えて 1 回呼ぶ。返り値と、その呼び出しの照会の記録を返す。 */
   async function run(db, args, fn = listPulls) {
     const before = db.state.requests.length;
@@ -542,7 +552,7 @@ try {
   check(
     "無いコンテンツは空で返し、pull の表を読まない",
     [r2d.result, r2d.requests.map((q) => q.table)],
-    [{ pulls: [], total: 0, duplicatesChecked: true, teamNotesTruncated: false }, ["categories"]],
+    [EMPTY, ["categories"]],
   );
   const r2e = await run(night(), input());
   const p2e = byKey(r2e.result);
@@ -560,7 +570,7 @@ try {
   check(
     "当たる pull が無ければ空 (注釈も同じ pull の判定も読まない)",
     [r2f.result, r2f.requests.map((q) => q.table)],
-    [{ pulls: [], total: 0, duplicatesChecked: true, teamNotesTruncated: false }, ["categories", "fflogs_fights"]],
+    [EMPTY, ["categories", "fflogs_fights"]],
   );
 
   // --- 3. 注釈 ---
@@ -603,6 +613,37 @@ try {
     [SELF_NOTE, DISCORD_ID, CREATOR_ID].map((m) => JSON.stringify(leaked.result).includes(m)),
     [true, false, false],
   );
+
+  // 注釈は今まで read:docs の範囲でだけ読めた。read:practice だけのキーには付けない。
+  const r3n = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", includeTeamNotes: false }));
+  check(
+    "注釈を読む範囲が無いキーでは、注釈の表を読まない",
+    r3n.requests.filter((q) => q.table === "fflogs_pull_notes").length,
+    0,
+  );
+  check(
+    "そのとき teamNotes と discarded は全部 null で、付けていないと伝える (pull は 9 本とも返す)",
+    [
+      r3n.result.pulls.length,
+      r3n.result.pulls.every((p) => p.teamNotes === null && p.discarded === null),
+      r3n.result.teamNotesIncluded,
+      r3n.result.teamNotesTruncated,
+    ],
+    [9, true, false, false],
+  );
+  check(
+    "そのとき返す中身に、チームの注釈の一言も「数えない」の印も無い (死亡・同じ pull の印は残る)",
+    [
+      JSON.stringify(r3n.result).includes("バリア忘れ"),
+      JSON.stringify(r3n.result).includes("discard\""),
+      r3n.result.pulls.filter((p) => p.duplicateOf).length,
+      r3n.result.pulls.filter((p) => p.wipe).length,
+    ],
+    [false, false, 3, 2],
+  );
+  check("範囲があるキーには、付けたと伝える", r1.result.teamNotesIncluded, true);
+  const r3e = await run(night(), input({ categorySlug: "no-such-content", includeTeamNotes: false }));
+  check("範囲が無いキーの空の結果も、付けていないと伝える", r3e.result, { ...EMPTY, teamNotesIncluded: false });
 
   // --- 4. 別のログと同じ pull ---
   console.log("\n4. 別のログと同じ pull");
@@ -732,6 +773,12 @@ try {
     ],
     [true, true, true, true, true, true],
   );
+  const NOTES_BY_SCOPE = 'includeTeamNotes: principal.scopes.includes("read:docs"),';
+  check(
+    "REST: 注釈は、キーに read:docs もあるときだけ付ける",
+    [route.includes(NOTES_BY_SCOPE), /includeTeamNotes:\s*true/.test(route)],
+    [true, false],
+  );
   const mcp = read("src/app/api/mcp/route.ts");
   const tool = mcp.slice(mcp.indexOf('name: "list_pulls"'), mcp.indexOf('name: "get_schedule"'));
   check(
@@ -744,6 +791,11 @@ try {
       tool.includes("Math.min(200, Math.max(1, Math.floor(num(args.limit, 50))))"),
     ],
     [true, true, true, true, true],
+  );
+  check(
+    "MCP: 注釈は、キーに read:docs もあるときだけ付ける",
+    [tool.includes(NOTES_BY_SCOPE), /includeTeamNotes:\s*true/.test(tool)],
+    [true, false],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

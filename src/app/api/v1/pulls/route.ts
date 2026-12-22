@@ -11,8 +11,12 @@ export const dynamic = "force-dynamic";
  * pull ごとの練習ログ (1 行 = 1 pull。新しい順)。戦闘時間・到達フェーズ・残り HP・
  * 死亡の時系列 (ジョブと致命技)・フェーズの切り替わり・チーム共有の注釈を返す。
  * プレイヤー名・Discord ID・個人の注釈は返さない。`date` があれば `from` / `to` より優先。
+ *
+ * チーム共有の注釈は、今まで `read:docs` の範囲 (`/api/v1/docs`) でだけ読めた。
+ * ここでも `read:docs` を持つキーにだけ付け、無いキーには `teamNotes` /
+ * `discarded` を null で返す (`read:practice` だけのキーで注釈まで読めないように)。
  */
-export const GET = readApiRoute("read:practice", async (req: NextRequest) => {
+export const GET = readApiRoute("read:practice", async (req: NextRequest, principal) => {
   const params = req.nextUrl.searchParams;
   return listPulls({
     categorySlug: params.get("category"),
@@ -20,5 +24,6 @@ export const GET = readApiRoute("read:practice", async (req: NextRequest) => {
     from: validDate(params.get("from")),
     to: validDate(params.get("to")),
     page: parsePageParams(params),
+    includeTeamNotes: principal.scopes.includes("read:docs"),
   });
 });

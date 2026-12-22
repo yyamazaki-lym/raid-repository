@@ -85,7 +85,11 @@ MCP に書き込みツールは出さない。
   - `teamNotes`: チーム共有のミス注釈 `{ tag, note }`。`tag` は
     `aoe-hit` / `mit-missing` / `switch-late` / `position` / `knockback` /
     `add-handling` / `heal-timing` / `call-missed` / `downtime` / `other` /
-    `discard`。`discarded` は「数えない」（捨て・リセット）の印が付いた pull
+    `discard`。`discarded` は「数えない」（捨て・リセット）の印が付いた pull。
+    **この 2 つは、キーに `read:docs` もあるときだけ返す**（注釈は
+    `docs` の `pullNotes` と同じく `read:docs` の範囲）。`read:practice`
+    だけのキーには注釈の表を読まず、どちらも `null` で返し、応答の
+    `teamNotesIncluded` が `false` になる
   - `duplicateOf`: 同じ夜を 2 人が上げると同じ pull が 2 行になる。
     集計に数えない側の行に、数える側の pull（`reportCode` / `fightId`）を
     付ける。件数や原因を数えるときは、`duplicateOf` が `null` の行だけを
@@ -157,7 +161,7 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 | `list_categories` | read:practice |
 | `list_practice_sessions` | read:practice |
 | `get_progress_summary` | read:practice |
-| `list_pulls` | read:practice |
+| `list_pulls` | read:practice（チームの注釈は `read:docs` もあるキーだけ） |
 | `get_schedule` | read:schedule |
 | `get_mitigation_sheet` | read:mitigation |
 | `get_loot_history` | read:loot |
@@ -242,6 +246,7 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
 - pull ごとの読み取り: `node scripts/check-api-pulls.mjs`
   （読み取りの実物を偽の DB につないで動かし、返す形・絞り込み・
   チームの注釈だけを返すこと・個人の注釈と ID を返さないこと・
+  `read:docs` の無いキーには注釈を返さないこと・
   別のログと同じ pull の印・1000 行を超える注釈の読み切りを確認。
   API キーの発行は共有の DB への書き込みになるので、本物の口は叩かない）
 - 認証なし: `curl -i https://<本番ドメイン>/api/v1/categories` が 401
