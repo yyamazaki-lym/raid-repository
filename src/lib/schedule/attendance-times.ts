@@ -158,6 +158,19 @@ export function dateLabelWithTimes(
 /** 日付の文字の末尾に `21:30~0:00` の形の時刻があるか (`rawDateWithTimes` と同じ形)。 */
 const TIME_RANGE_AT_END_RE = /^(.*\S)\s+(\d{1,2}:\d{2})\s*[~〜]\s*(\d{1,2}:\d{2})$/;
 
+/**
+ * 日付の文字から、末尾の時刻 (`21:30~0:00`) を外した部分を返す (2026-12-22)。
+ * 時刻が付いていなければそのまま。
+ *
+ * 画面で「日付」と「いまの時刻」を別々に出す所 (TOP の次回開催日のカード) で使う。
+ * `raw_date` は作った時の時刻を含むので、そのまま出して横にいまの時刻を並べると、
+ * 時刻が 2 回出る。時刻を変えた予定では、古い時刻と新しい時刻が並んでいた。
+ */
+export function dateLabelWithoutTimes(rawDate: string): string {
+  const m = TIME_RANGE_AT_END_RE.exec(rawDate.trim());
+  return m ? m[1]! : rawDate;
+}
+
 /** 日付の文字に、括弧つきの曜日 (`(土)`・`（土）`・英語表示の `(Sat)`) が入っているか。 */
 const WEEKDAY_IN_PARENS_RE = /[(（](?:[月火水木金土日]|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[)）]/;
 

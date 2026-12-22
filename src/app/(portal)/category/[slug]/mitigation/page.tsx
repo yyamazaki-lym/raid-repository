@@ -91,6 +91,7 @@ export default async function MitigationPage({
         categoryId={category.id}
         categoryName={category.name}
         kind="mitigation"
+        canEdit={canEdit}
       />
     );
   }

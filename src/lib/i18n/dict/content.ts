@@ -141,6 +141,9 @@ export const ja = {
     notConfigured: (label: string) => `${label} 未設定`,
     intro: (name: string, label: string) =>
       `「${name}」の${label}スプレッドシートURLを登録すると、 このページに埋め込み表示されます。`,
+    // 2026-12-22: 登録できない人 (管理者でない人) に出す案内。
+    readOnly: (name: string, label: string) =>
+      `「${name}」の${label}はまだ登録されていません。管理者がスプレッドシートのURLを登録すると、このページに表示されます。`,
     urlLabel: (label: string) => `${label} URL`,
     urlHelp:
       "Google Sheets の「ウェブに公開」/「埋め込み」URLか、共有URLを指定してください。",
@@ -1067,6 +1070,8 @@ export const en: ContentMessages = {
     notConfigured: (label) => `${label} not set`,
     intro: (name, label) =>
       `Register the ${label} spreadsheet URL for "${name}" and it will be embedded on this page.`,
+    readOnly: (name, label) =>
+      `The ${label} for "${name}" has not been set up yet. Once an admin registers the spreadsheet URL, it will be shown on this page.`,
     urlLabel: (label) => `${label} URL`,
     urlHelp:
       'Use the Google Sheets "Publish to web" / "Embed" URL, or a share URL.',

@@ -138,6 +138,22 @@ try {
     resolveDifficultyLabel("新難易度 (仮)", "何か", "en"),
     "新難易度 (仮)",
   );
+  // 2026-12-22: 明示の値が推測と同じ 2 つの語そのものなら、英語表示では英語の名前。
+  check(
+    "明示の「絶」「零式」は英語表示で英語の名前 (前後の空白つきも)",
+    [resolveDifficultyLabel("絶", "何か", "en"), resolveDifficultyLabel(" 零式 ", "何か", "en")],
+    ["Ultimate", "Savage"],
+  );
+  check(
+    "明示の「絶」「零式」は日本語表示ではそのまま",
+    [resolveDifficultyLabel("絶", "何か"), resolveDifficultyLabel("零式", "何か", "ja")],
+    ["絶", "零式"],
+  );
+  check(
+    "「絶」「零式」を含むだけの明示 (零式 4 層 など) は英語でも書いたとおり",
+    resolveDifficultyLabel("零式 4 層", "何か", "en"),
+    "零式 4 層",
+  );
 
   console.log("\n難易度バッジの色");
   check(

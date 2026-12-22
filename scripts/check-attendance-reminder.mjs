@@ -111,6 +111,27 @@ try {
     check("時刻の付いていない形には開始〜終了を足す", d("2026/12/10(木)", "22:00", "23:00"), "2026/12/10(木) 22:00~23:00");
     check("時刻の付いていない形で時刻が解釈できなければそのまま", [d("2026/12/10(木)", null, "23:00"), d("2026/12/10(木)", "25:00", "23:00")], ["2026/12/10(木)", "2026/12/10(木)"]);
     check("全角の 〜 の時刻も時刻の付いた形と見る", d("2026/12/10(木) 21:00〜23:00", "21:00", "23:00"), "2026/12/10(木) 21:00〜23:00");
+    // 2026-12-22: TOP の次回開催日のカードは、日付と「いまの時刻」を別々に出す。
+    const n = times.dateLabelWithoutTimes;
+    check(
+      "日付の文字から末尾の時刻を外す (半角・全角・英語の曜日・時刻なし・前後の空白)",
+      [n("2026/12/23(水) 21:00~23:00"), n("2026/12/10(木) 21:00〜23:00"), n("2026/12/23(Wed) 21:00~0:00"), n("2026/12/23(水)"), n(" 2026/12/23(水) 9:00 ~ 11:30 ")],
+      ["2026/12/23(水)", "2026/12/10(木)", "2026/12/23(Wed)", "2026/12/23(水)", "2026/12/23(水)"],
+    );
+    {
+      const card = readFileSync("src/components/portal/next-session-card.tsx", "utf8").replace(/\r\n/g, "\n");
+      check(
+        "次回開催日のカード: 見出しは日付だけ・時刻は横の 1 か所・カレンダーの題はいまの時刻",
+        [
+          /const dateOnly =\s*startTime \|\| endTime \? dateLabelWithoutTimes\(rawDate\) : rawDate;/.test(card),
+          /<Value highlight=\{isToday\} inSession=\{inSession\}>\s*\{dateOnly\}\s*<\/Value>/.test(card),
+          // 見出しに時刻入りの文字をそのまま出していない
+          /<Value[^>]*>\s*\{rawDate\}\s*<\/Value>/.test(card),
+          /calendarEventTitle\(\s*dateLabelWithTimes\(rawDate, startTime, endTime\),\s*\)/.test(card),
+        ],
+        [true, true, false, true],
+      );
+    }
     const notify = readFileSync("src/lib/server/native-schedule-discord.ts", "utf8").replace(/\r\n/g, "\n");
     check(
       "確定の通知: {date} と既定の文面の日付の行に通している",

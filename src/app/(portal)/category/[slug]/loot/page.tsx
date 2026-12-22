@@ -134,6 +134,7 @@ export default async function LootPage({
           categoryId={category.id}
           categoryName={category.name}
           kind="loot"
+          canEdit={canEdit}
         />
       </div>
     );

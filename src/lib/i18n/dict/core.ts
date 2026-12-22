@@ -54,6 +54,12 @@ export const ja = {
     pageErrorText: "ページの描画でエラーが発生しました。リトライしてください。",
     pageErrorTitle: "ページを表示できませんでした",
     retry: "もう一度読み込む",
+    // 2026-12-22: 404 のページ (存在しない URL・無効にしたタブ)。
+    notFoundTitle: "ページが見つかりません",
+    notFoundText:
+      "URL が違うか、このページは使われなくなりました。下のリンクから戻れます。",
+    notFoundHome: "スケジュールへ",
+    notFoundContents: "コンテンツの一覧へ",
     categoriesLoadingAria: "コンテンツ一覧を読み込み中",
     editFrameDescription: "編集後はそのままダイアログを閉じればスケジュールに戻れます",
     editFrameNewTabTitle: "埋め込みが表示されない場合は新しいタブで開いてください",
@@ -782,6 +788,11 @@ export const en: CoreMessages = {
     pageErrorText: "Something went wrong while rendering this page. Please retry.",
     pageErrorTitle: "Page could not be shown",
     retry: "Retry",
+    notFoundTitle: "Page not found",
+    notFoundText:
+      "The URL is wrong, or this page is no longer used. Use the links below to get back.",
+    notFoundHome: "Go to schedule",
+    notFoundContents: "Go to contents",
     categoriesLoadingAria: "Loading contents",
     editFrameDescription: "Close this dialog when you are done editing to return to the schedule",
     editFrameNewTabTitle: "If the embed does not show, open it in a new tab",

@@ -243,7 +243,8 @@ export function LinkCardFooter({
             disabled={pending}
             title={readState.read ? m.linkCard.unreadTitle : m.linkCard.markReadTitle}
             className={
-              "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[11px] whitespace-nowrap transition-colors disabled:opacity-50 " +
+              // tap-target: 高さ 22px。タッチ端末でだけ当たり判定を上下に広げる (2026-12-22)。
+              "tap-target relative inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[11px] whitespace-nowrap transition-colors disabled:opacity-50 " +
               (readState.read
                 ? "border-emerald-400/45 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/20"
                 : "border-border/60 text-muted-foreground hover:border-emerald-400/40 hover:text-emerald-200")
