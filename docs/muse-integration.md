@@ -16,6 +16,7 @@ MCP に書き込みツールは出さない。
 ## 目的
 
 - 練習ログ（到達フェーズ・残 HP・pull 数）から攻略進捗を分析する
+- pull 1 本ごとの死亡・フェーズ・チームの注釈から、どこで何に崩れているかを分析する
 - スケジュールと出席から次回日程の候補を出す
 - 軽減表の抜け・重なり、ロット取得の偏りを集計する
 - 定期タスクで自動取得し、進捗トラッカー等を更新する
@@ -49,6 +50,7 @@ MCP に書き込みツールは出さない。
 | `GET /api/v1/categories` | read:practice | カテゴリ一覧 |
 | `GET /api/v1/practice-sessions?from=&to=&category=&limit=&offset=` | read:practice | 練習セッション一覧（日付×カテゴリ集計） |
 | `GET /api/v1/progress-summary?category=` | read:practice | カテゴリ別攻略進捗 |
+| `GET /api/v1/pulls?category=&date=&from=&to=&limit=&offset=` | read:practice | pull ごとの練習ログ（下記） |
 | `GET /api/v1/schedule?from=&days=` | read:schedule | スケジュールと出席（下記） |
 | `GET /api/v1/mitigation?category=` | read:mitigation | 軽減表（DB 分 + シート CSV） |
 | `GET /api/v1/loot?category=&status=&limit=&offset=` | read:loot | ロット履歴（DB 分 + シート CSV + 週次チェック） |
@@ -64,6 +66,40 @@ MCP に書き込みツールは出さない。
 - `progress-summary` には直近 10 セッションの死亡イベント集計
   `recentDeaths`（ジョブ別・致命技別）も含まれる。プレイヤー名は
   保存も返却もしない（練習ログの設計原則どおり）。
+- `pulls` は `fflogs_fights` の 1 行を 1 本の pull として、新しい順に返す
+  （2026-12-22 追加。スコープは既存の `read:practice` なので、
+  発行済みのキーでそのまま読める）。`date` で 1 日、`from` / `to` で
+  範囲を絞る（`date` があれば `from` / `to` は使わない）。1 本ごとに
+  次を返す。
+  - `reportCode` / `fightId` / `fflogsUrl`（その pull を FFLogs で開く URL）
+  - `sessionDate` / `category` / `name`（ボス名）/ `encounterId`
+  - `startedAt`（開始、ISO 8601 の UTC）/ `durationSeconds`
+  - `kill` / `lastPhase` / `fightPercentage`（終了時点の残り HP、0〜100）
+  - `partyDps`（PT 合計。個人の内訳は持たない）/ `deaths`
+  - `deathEvents`: 死亡の時系列 `{ tSeconds, job, ability, phase }`。
+    `ability` は致命の一撃の技名（日本語の名前が解決済みならそれ）。
+    未取得の pull は `null`、死亡 0 件は空の配列
+  - `phaseTransitions`: フェーズの切り替わり `{ id, tSeconds }`
+  - `wipe`: ワイプ原因の要約（画面の「崩れ方」と同じ決め方。最初の死亡と、
+    そこから 10 秒以内の死亡数 `cluster`、その pull の死亡の総数 `total`）
+  - `teamNotes`: チーム共有のミス注釈 `{ tag, note }`。`tag` は
+    `aoe-hit` / `mit-missing` / `switch-late` / `position` / `knockback` /
+    `add-handling` / `heal-timing` / `call-missed` / `downtime` / `other` /
+    `discard`。`discarded` は「数えない」（捨て・リセット）の印が付いた pull。
+    **この 2 つは、キーに `read:docs` もあるときだけ返す**（注釈は
+    `docs` の `pullNotes` と同じく `read:docs` の範囲）。`read:practice`
+    だけのキーには注釈の表を読まず、どちらも `null` で返し、応答の
+    `teamNotesIncluded` が `false` になる
+  - `duplicateOf`: 同じ夜を 2 人が上げると同じ pull が 2 行になる。
+    集計に数えない側の行に、数える側の pull（`reportCode` / `fightId`）を
+    付ける。件数や原因を数えるときは、`duplicateOf` が `null` の行だけを
+    数える（`practice-sessions` の `pulls` は行のまま数えるので、
+    そういう夜は 2 重になる）
+
+  プレイヤー名・Discord ID・個人の注釈（`scope='self'`）は返さない。
+  応答の `duplicatesChecked` が `false` のときは同じ pull の判定を
+  読めておらず、`duplicateOf` は全部 `null`。`teamNotesTruncated` は
+  注釈が 1 万行を超えて読み切れなかったとき（ふつうは `false`）。
 - `schedule` は `app_settings.schedule_source_mode` で読む先が変わり、
   応答の `sourceMode` に出る。`native` は今後の予定と出席
   （`sessions`）、`sync` は未来の予定が DB に無いため
@@ -111,7 +147,7 @@ MCP に書き込みツールは出さない。
   動画ごとの `added` / `removed` と適用後の `tags` を返す。
   存在しないタグの削除は冪等に成功する。
 
-`from` / `to` は `YYYY-MM-DD`、`limit` は最大 200。
+`date` / `from` / `to` は `YYYY-MM-DD`、`limit` は最大 200（既定 50）。
 
 ## MCP サーバー（`/api/mcp`）
 
@@ -125,6 +161,7 @@ Streamable HTTP の最小実装（JSON-RPC 2.0、`initialize` / `ping` /
 | `list_categories` | read:practice |
 | `list_practice_sessions` | read:practice |
 | `get_progress_summary` | read:practice |
+| `list_pulls` | read:practice（チームの注釈は `read:docs` もあるキーだけ） |
 | `get_schedule` | read:schedule |
 | `get_mitigation_sheet` | read:mitigation |
 | `get_loot_history` | read:loot |
@@ -206,6 +243,12 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
   `videos` / `docs` がそれぞれ `read:videos` / `read:docs` で
   守られること、MCP に書き込み系ツールが無いこと、キー表 SQL の
   ハッシュ保存・権限剥奪を確認）
+- pull ごとの読み取り: `node scripts/check-api-pulls.mjs`
+  （読み取りの実物を偽の DB につないで動かし、返す形・絞り込み・
+  チームの注釈だけを返すこと・個人の注釈と ID を返さないこと・
+  `read:docs` の無いキーには注釈を返さないこと・
+  別のログと同じ pull の印・1000 行を超える注釈の読み切りを確認。
+  API キーの発行は共有の DB への書き込みになるので、本物の口は叩かない）
 - 認証なし: `curl -i https://<本番ドメイン>/api/v1/categories` が 401
 - 誤ったキー: `curl -i -H "Authorization: Bearer rrk_invalid" ...` が 401
 - 書き込み試行: `curl -i -X POST -H "Authorization: Bearer <key>" /api/v1/categories`

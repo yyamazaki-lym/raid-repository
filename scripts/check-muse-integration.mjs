@@ -36,6 +36,16 @@ for (const entry of readdirSync(v1Dir, { withFileTypes: true })) {
   if (entry.name === "docs") {
     check("docs: read:docs スコープ", src.includes('readApiRoute("read:docs"'));
   }
+  if (entry.name === "pulls") {
+    // pull ごとの読み取り (2026-12-22)。返す中身は check-api-pulls.mjs が動かして確かめる。
+    check("pulls: read:practice スコープ", src.includes('readApiRoute("read:practice"'));
+    // チームの注釈は read:docs の範囲 (docs の pullNotes)。read:practice だけのキーには付けない。
+    check(
+      "pulls: 注釈は read:docs もあるキーだけ",
+      src.includes('includeTeamNotes: principal.scopes.includes("read:docs"),') &&
+        !/includeTeamNotes:\s*true/.test(src),
+    );
+  }
   check(`${entry.name}: GET のみ`, /export const GET/.test(src) && !/export (const|async function) (POST|PUT|PATCH|DELETE)/.test(src));
   check(`${entry.name}: readApiRoute 経由`, src.includes("readApiRoute("));
 }
@@ -57,7 +67,37 @@ const mcp = readFileSync(join(root, "src/app/api/mcp/route.ts"), "utf8");
 check("mcp: 認可を通る", mcp.includes("authorizeReadApi"));
 check("mcp: list_videos ツール", mcp.includes('name: "list_videos"') && mcp.includes('scope: "read:videos"'));
 check("mcp: search_docs ツール", mcp.includes('name: "search_docs"') && mcp.includes('scope: "read:docs"'));
+check("mcp: list_pulls ツール", mcp.includes('name: "list_pulls"') && mcp.includes("listPulls({"));
+check(
+  "mcp: list_pulls の注釈は read:docs もあるキーだけ",
+  mcp.includes('includeTeamNotes: principal.scopes.includes("read:docs"),') &&
+    !/includeTeamNotes:\s*true/.test(mcp),
+);
 check("mcp: 書き込み系ツールなし", !/name: "(create|update|delete|set|add|remove)_/.test(mcp));
+
+// pull ごとの読み取りは、個人の注釈と ID を返さない (2026-12-22)。
+// 書き方だけをここで見る。動かした結果は check-api-pulls.mjs。
+{
+  const readApi = readFileSync(join(root, "src/lib/server/read-api.ts"), "utf8").replace(/\r\n/g, "\n");
+  const start = readApi.indexOf("async function teamNotesForPulls(");
+  const end = readApi.indexOf("async function duplicateMapForCategories(");
+  const notes = start >= 0 && end > start ? readApi.slice(start, end) : "";
+  check("read-api: pull の注釈はチームの帰属で絞る", notes.includes('.eq("scope", "team")'));
+  check(
+    "read-api: 注釈を読む範囲が無いときは注釈の表を読まない",
+    readApi.includes("input.includeTeamNotes ? teamNotesForPulls(reportCodes, fightIds) : null,"),
+  );
+  check(
+    "read-api: pull の注釈で ID の列を選ばない",
+    notes.includes('.select("report_code, fight_id, tag, note")') &&
+      !/discord_user_id|created_by_id/.test(notes),
+  );
+  const columns = /const PULL_COLUMNS =\s*"([^"]+)"/.exec(readApi)?.[1] ?? "";
+  check(
+    "read-api: pull で選ぶ列に ID・名前の列が無い",
+    columns !== "" && !/(^|, )(id|created_by\w*|discord\w*|player\w*)(,|$)/.test(columns),
+  );
+}
 
 const sql = readFileSync(join(root, "supabase/muse-integration.sql"), "utf8");
 check("sql: ハッシュ保存", sql.includes("key_hash"));

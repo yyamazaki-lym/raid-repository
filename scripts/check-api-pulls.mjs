@@ -1,0 +1,809 @@
+/**
+ * 外部連携の pull ごとの読み取り (`listPulls`、2026-12-22) を、偽の DB につないで
+ * 実際に動かす検証。
+ * 実行: `node scripts/check-api-pulls.mjs`
+ *
+ * `scripts/check-muse-integration.mjs` は、口の **書き方** (GET だけ・認可を通る)
+ * を固定している。ここでは `src/lib/server/read-api.ts` の実物を動かして、
+ * **返す中身** を固定する。API キーの発行は共有の DB への書き込みになるので、
+ * 本物の口は叩かずに確かめる。
+ *
+ *   1. pull 1 本の形 (時刻・残り HP の直し・死亡の並べ直し・フェーズ・ワイプ原因)
+ *   2. 絞り込み (コンテンツ・1 日・範囲) と並び・ページ送り
+ *   3. チーム共有の注釈だけを付ける (個人の注釈・ID を返さない) / 「数えない」の印
+ *      / 注釈を読む範囲 (read:docs) が無いキーには、注釈の表を読まず null で返す
+ *   4. 別のログと同じ pull の印 (相手がページの外にあっても付く)
+ *   5. 注釈が 1000 行を超えても読み切る / 上限まで読んだら印を立てる
+ *   6. 読み取りの失敗 (同じ pull の判定だけ失敗したら、印なしで返す)
+ *   7. 対照: 帰属で絞らない写し・ページを送らない写しでは、結果が変わる
+ *      (この検査が、そこが壊れたら赤くなることの確かめ)
+ *
+ * 偽の DB は PostgREST と同じく、絞り・並べ・`range()` の範囲を **1 回 1000 行
+ * まで** 返す。**選んだ列に関係なく行の全部の列を返す** (列の選び方に頼らず、
+ * 返す形の組み立てで ID を落としていることを確かめるため)。
+ *
+ * .ts は typescript の transpileModule で一時ディレクトリへ JS にして import する
+ * (依存追加なし)。`read-api.ts` から import をたどり、DB のクライアントと、
+ * この検査で使わない外への読み取り (シート・設定) だけを偽物に差し替える。
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
+
+let failures = 0;
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) {
+    console.log(`  ok   ${name}`);
+  } else {
+    failures += 1;
+    console.log(`  FAIL ${name}\n       expected: ${e}\n       actual:   ${a}`);
+  }
+}
+const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+
+/** PostgREST の既定の 1 回の行数 (Supabase の Max rows の既定)。 */
+const DB_MAX_ROWS = 1000;
+
+const READ_API = "src/lib/server/read-api.ts";
+/** read-api.ts が import してよいもの。増えたら、ここで差し替えるか実物かを決める。 */
+const EXPECTED_IMPORTS = [
+  "server-only",
+  "@/lib/supabase/server",
+  "./sheet-table",
+  "@/lib/schedule/source-mode",
+  "@/lib/supabase/fflogs-fights",
+  "@/lib/fflogs-duplicate-pulls",
+  "@/lib/fflogs-fight-detail",
+  "@/lib/fflogs-progress",
+  "@/lib/fflogs-url",
+  "@/lib/logs/pull-note-tags",
+];
+/**
+ * import をたどって届くファイルの全部。認証・キャッシュ・外への通信を持つ
+ * モジュールが増えたら、ここで赤くなる (気付かずに本物を読みに行かない)。
+ */
+const EXPECTED_CLOSURE = [
+  "src/lib/app-timezone.ts",
+  "src/lib/discord-text.ts",
+  "src/lib/fflogs-duplicate-pulls.ts",
+  "src/lib/fflogs-fight-detail.ts",
+  "src/lib/fflogs-phase-totals.ts",
+  "src/lib/fflogs-progress.ts",
+  "src/lib/fflogs-session.ts",
+  "src/lib/fflogs-url.ts",
+  "src/lib/jst-date.ts",
+  "src/lib/logs/pull-note-tags.ts",
+  "src/lib/perf-tone.ts",
+  "src/lib/practice-log-manual.ts",
+  "src/lib/schedule/source-mode.ts",
+  "src/lib/server/read-api.ts",
+  "src/lib/server/sheet-table.ts",
+  "src/lib/session-date.ts",
+  "src/lib/supabase/fflogs-fights.ts",
+  "src/lib/supabase/server.ts",
+];
+/** 偽物に差し替えるもの (中身は読まない)。 */
+const STUBS = new Map([
+  [
+    "src/lib/supabase/server.ts",
+    [
+      "export function createSupabaseServiceRoleClient() { return globalThis.__apiPullsCheck.client(); }",
+      'export async function createClient() { throw new Error("cookie の client はこの検査では使わない"); }',
+      "",
+    ].join("\n"),
+  ],
+  [
+    "src/lib/server/sheet-table.ts",
+    'export async function fetchSheetTable() { throw new Error("シートの読み取りはこの検査では使わない"); }\n',
+  ],
+  [
+    "src/lib/schedule/source-mode.ts",
+    'export async function getScheduleSourceMode() { throw new Error("設定の読み取りはこの検査では使わない"); }\n',
+  ],
+]);
+
+/**
+ * `read-api.ts` から import をたどって、`outRoot` の下へ JS を出す。
+ * `patch` は read-api.ts のソースを書き換える関数 (対照の写しを作るとき)。
+ */
+function build(outRoot, patch) {
+  const done = new Map();
+  const external = new Set();
+  const visit = (srcPath) => {
+    if (done.has(srcPath)) return done.get(srcPath);
+    const outPath = join(outRoot, srcPath.replace(/\.ts$/, ".js"));
+    done.set(srcPath, outPath);
+    mkdirSync(dirname(outPath), { recursive: true });
+    const stub = STUBS.get(srcPath);
+    if (stub !== undefined) {
+      writeFileSync(outPath, stub);
+      return outPath;
+    }
+    let source = read(srcPath);
+    if (patch && srcPath === READ_API) source = patch(source);
+    let js = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        verbatimModuleSyntax: false,
+      },
+      fileName: posix.basename(srcPath),
+    }).outputText;
+    js = js.replace(/^import\s+["']server-only["'];?[ \t]*$/m, "");
+    // 行の頭が import / export の文だけを書き換える (コメントの中の from "…" を拾わない)。
+    js = js.replace(
+      /^([ \t]*(?:import|export)\b[^;]*?\bfrom\s+|[ \t]*import\s+)(["'])([^"']+)\2/gm,
+      (all, lead, quote, spec) => {
+        let target;
+        if (spec.startsWith("@/")) target = `src/${spec.slice(2)}.ts`;
+        else if (spec.startsWith(".")) target = `${posix.join(posix.dirname(srcPath), spec)}.ts`;
+        else {
+          external.add(spec);
+          return all;
+        }
+        visit(target);
+        let rel = posix.relative(posix.dirname(srcPath), target.replace(/\.ts$/, ".js"));
+        if (!rel.startsWith(".")) rel = `./${rel}`;
+        return `${lead}${quote}${rel}${quote}`;
+      },
+    );
+    writeFileSync(outPath, js);
+    return outPath;
+  };
+  const entry = visit(READ_API);
+  return { entry, closure: [...done.keys()].sort(), external: [...external].sort() };
+}
+
+/**
+ * 偽の DB。`tables[表]` の行を PostgREST と同じ形で返し、照会を記録する。
+ * `state.fail(q)` が true を返した照会は失敗で返す。
+ */
+function makeDb(tables) {
+  const state = { tables, requests: [], fail: null };
+  const client = () => ({
+    from(table) {
+      const q = { table, columns: null, count: false, filters: [], orders: [], range: null, single: false };
+      const run = () => {
+        state.requests.push({
+          table,
+          columns: q.columns,
+          filters: q.filters.map((f) => [f.op, f.column, f.value]),
+          orders: q.orders.map(([c, asc]) => (asc ? c : `${c} desc`)),
+          range: q.range,
+        });
+        if (state.fail?.(q)) return { data: null, error: { message: "boom (偽の DB の失敗)" }, count: null };
+        const rows = (state.tables[table] ?? []).filter((r) => q.filters.every((f) => f.test(r)));
+        rows.sort((a, b) => {
+          for (const [c, asc] of q.orders) {
+            if (a[c] < b[c]) return asc ? -1 : 1;
+            if (a[c] > b[c]) return asc ? 1 : -1;
+          }
+          return 0;
+        });
+        const from = q.range ? q.range[0] : 0;
+        const to = q.range ? q.range[1] : Infinity;
+        const data = rows.slice(from, Math.min(to + 1, from + DB_MAX_ROWS));
+        if (q.single) return { data: data[0] ?? null, error: null };
+        return { data, error: null, count: q.count ? rows.length : null };
+      };
+      const add = (op, column, value, test) => {
+        q.filters.push({ op, column, value, test });
+        return api;
+      };
+      const api = {
+        select(columns, opts) {
+          q.columns = columns;
+          q.count = opts?.count === "exact";
+          return api;
+        },
+        eq: (column, value) => add("eq", column, value, (r) => r[column] === value),
+        gte: (column, value) => add("gte", column, value, (r) => r[column] != null && r[column] >= value),
+        lte: (column, value) => add("lte", column, value, (r) => r[column] != null && r[column] <= value),
+        in(column, values) {
+          const wanted = new Set(values);
+          return add("in", column, [...values], (r) => wanted.has(r[column]));
+        },
+        order(column, opts) {
+          q.orders.push([column, opts?.ascending !== false]);
+          return api;
+        },
+        range(from, to) {
+          q.range = [from, to];
+          return api;
+        },
+        maybeSingle() {
+          q.single = true;
+          return Promise.resolve().then(run);
+        },
+        then(resolve, reject) {
+          return Promise.resolve().then(run).then(resolve, reject);
+        },
+      };
+      return api;
+    },
+  });
+  return { state, client };
+}
+
+// --- 偽のデータ ---
+/** 出力に出てはいけない値の目印。 */
+const SELF_NOTE = "SELF-NOTE-MARKER";
+const DISCORD_ID = "DISCORD-ID-MARKER";
+const CREATOR_ID = "CREATOR-ID-MARKER";
+const ROW_ID = "ROW-UUID-MARKER";
+
+const A = "AAAAaaaa11112222";
+const B = "BBBBbbbb33334444";
+const C = "CCCCcccc55556666";
+const D = "DDDDdddd77778888";
+/** 2026-12-20 21:00 JST。 */
+const T0 = Date.UTC(2026, 11, 20, 12, 0, 0);
+const DAY = 24 * 60 * 60 * 1000;
+
+const CATEGORIES = [
+  { id: "c-fru", slug: "fru", name: "絶もうひとつの未来", status: "active" },
+  { id: "c-m9", slug: "m9s", name: "ヘビー級", status: "active" },
+];
+
+function fight(code, id, startS, durS, extra = {}) {
+  return {
+    id: `${ROW_ID}-${code}-${id}`,
+    report_code: code,
+    fight_id: id,
+    category_id: "c-fru",
+    session_date: "2026-12-20",
+    name: "Futures Rewritten",
+    kill: false,
+    fight_percentage: 60,
+    last_phase: 2,
+    difficulty: 100,
+    encounter_id: 1079,
+    party_dps: 150000,
+    deaths: 1,
+    death_events: [],
+    phase_transitions: null,
+    start_ms: T0 + startS * 1000,
+    end_ms: T0 + (startS + durS) * 1000,
+    report_start_ms: T0,
+    created_at: "2026-12-20T15:00:00+00:00",
+    ...extra,
+  };
+}
+function note(code, fightId, tag, extra = {}) {
+  return {
+    id: `${ROW_ID}-note-${code}-${fightId}-${tag}-${extra.scope ?? "team"}`,
+    report_code: code,
+    fight_id: fightId,
+    category_id: "c-fru",
+    tag,
+    scope: "team",
+    discord_user_id: null,
+    note: null,
+    created_by_id: CREATOR_ID,
+    created_at: "2026-12-20T16:00:00+00:00",
+    ...extra,
+  };
+}
+
+const NIGHT_FIGHTS = [
+  // A: その夜を長く録ったログ (6 本)。
+  fight(A, 1, 0, 300, { death_events: null, phase_transitions: null, deaths: null, party_dps: null }),
+  fight(A, 2, 600, 420, { death_events: [], phase_transitions: [{ id: 1, t: 0 }], deaths: 0 }),
+  fight(A, 3, 1200, 480, {
+    fight_percentage: 5550,
+    deaths: 2,
+    death_events: [
+      { t: 65432, job: "WhiteMage", ability: "Cyclonic Break", id: 40144, ja: "サイクロニックブレイク" },
+      { t: 61000, job: "Paladin", ability: "Fulgent Blade" },
+    ],
+    phase_transitions: [
+      { id: 1, t: 0 },
+      { id: 2, t: 60000 },
+    ],
+  }),
+  fight(A, 4, 1800, 500, {
+    last_phase: 3,
+    fight_percentage: 41.2,
+    deaths: 3,
+    death_events: [
+      { t: 100000, job: "Scholar", ability: "Dark Water III", ja: "ダークウォタガ" },
+      { t: 104000, job: "Dragoon", ability: null },
+      { t: 130000, job: "Ninja", ability: "Akh Morn", ja: "アク・モーン" },
+    ],
+    phase_transitions: [
+      { id: 1, t: 0 },
+      { id: 2, t: 90000 },
+      { id: 3, t: 120000 },
+    ],
+  }),
+  fight(A, 5, 2400, 510, { fight_percentage: "33.3", start_ms: String(T0 + 2400 * 1000) }),
+  fight(A, 6, 3000, 620, {
+    kill: true,
+    fight_percentage: 0,
+    last_phase: 5,
+    death_events: [{ t: 500000, job: "Bard", ability: "Paradise Regained" }],
+  }),
+  // B: 別の人が同じ夜に上げたログ (3 本。A の 2・3・4 本目と同じ pull、時計が数秒ずれている)。
+  fight(B, 1, 603, 420),
+  fight(B, 2, 1204, 480),
+  fight(B, 3, 1795, 500),
+];
+const OTHER_FIGHTS = [
+  // 前の日・別のコンテンツ・コンテンツ未割り当て。
+  fight(D, 1, 0, 200, { session_date: "2026-12-19", start_ms: T0 - DAY, end_ms: T0 - DAY + 200000 }),
+  fight(D, 2, 0, 200, {
+    category_id: "c-m9",
+    session_date: "2026-12-18",
+    name: "Vamp Fatale",
+    encounter_id: 101,
+    start_ms: T0 - 2 * DAY,
+    end_ms: T0 - 2 * DAY + 200000,
+  }),
+  fight(D, 3, 0, 200, {
+    category_id: null,
+    session_date: null,
+    start_ms: T0 - 3 * DAY,
+    end_ms: T0 - 3 * DAY + 200000,
+  }),
+];
+const NIGHT_NOTES = [
+  note(A, 3, "mit-missing", { note: "  バリア忘れ  ", created_at: "2026-12-20T16:00:00+00:00" }),
+  note(A, 3, "discard", { created_at: "2026-12-20T16:05:00+00:00" }),
+  // 個人の注釈 (本人が自分に付けた印)。返してはいけない。
+  note(A, 3, "position", { scope: "self", discord_user_id: DISCORD_ID, note: SELF_NOTE }),
+  // 同じ番号の pull でも、別のレポートの注釈は付けない。
+  note(B, 3, "call-missed", { note: "別のログの注釈" }),
+  // 空のタグは捨てる。
+  note(A, 4, "   "),
+  note(A, 4, "heal-timing"),
+];
+
+const outDir = mkdtempSync(join(tmpdir(), "api-pulls-check-"));
+try {
+  // --- 0. 組み立て ---
+  console.log("0. 組み立て (read-api.ts の実物を、偽の DB につなぐ)");
+  const source = read(READ_API);
+  check(
+    "read-api.ts の import は、差し替えるものと実物を用意したものだけ",
+    [...source.matchAll(/^import\s+(?:[^"';]*?\bfrom\s+)?"([^"]+)";/gm)].map((m) => m[1]),
+    EXPECTED_IMPORTS,
+  );
+  const real = build(join(outDir, "real"));
+  check("import をたどって届くファイル", real.closure, EXPECTED_CLOSURE);
+  check("パッケージの import は残っていない (server-only は外す)", real.external, []);
+
+  // 対照 1: チームの帰属で絞らない写し。
+  const SCOPE_LINES = '.select("report_code, fight_id, tag, note")\n      .eq("scope", "team")';
+  check("対照 1 を作る行が、1 か所だけある", source.split(SCOPE_LINES).length - 1, 1);
+  const noScope = build(join(outDir, "noscope"), (s) =>
+    s.replace(SCOPE_LINES, '.select("report_code, fight_id, tag, note")'),
+  );
+  // 対照 2: 注釈のページを送らない写し (1 ページ目だけ読んで抜ける)。
+  const PAGING_LINE = "if (got.length < PULL_NOTE_PAGE_SIZE) break;";
+  check("対照 2 を作る行が、1 か所だけある", source.split(PAGING_LINE).length - 1, 1);
+  const noPaging = build(join(outDir, "nopaging"), (s) => s.replace(PAGING_LINE, "break;"));
+
+  const { listPulls } = await import(pathToFileURL(real.entry).href);
+  const { listPulls: listPullsNoScope } = await import(pathToFileURL(noScope.entry).href);
+  const { listPulls: listPullsNoPaging } = await import(pathToFileURL(noPaging.entry).href);
+
+  const page = (limit = 50, offset = 0) => ({ limit, offset });
+  const input = (over = {}) => ({
+    categorySlug: null,
+    date: null,
+    from: null,
+    to: null,
+    page: page(),
+    includeTeamNotes: true,
+    ...over,
+  });
+  const EMPTY = { pulls: [], total: 0, duplicatesChecked: true, teamNotesIncluded: true, teamNotesTruncated: false };
+  /** 偽の DB を付け替えて 1 回呼ぶ。返り値と、その呼び出しの照会の記録を返す。 */
+  async function run(db, args, fn = listPulls) {
+    const before = db.state.requests.length;
+    globalThis.__apiPullsCheck = { client: db.client };
+    const result = await fn(args);
+    return { result, requests: db.state.requests.slice(before) };
+  }
+  const keyOf = (p) => `${p.reportCode}:${p.fightId}`;
+  const byKey = (result) => new Map(result.pulls.map((p) => [keyOf(p), p]));
+
+  const night = () =>
+    makeDb({
+      categories: CATEGORIES,
+      fflogs_fights: [...NIGHT_FIGHTS, ...OTHER_FIGHTS],
+      fflogs_pull_notes: NIGHT_NOTES,
+    });
+
+  // --- 1. pull 1 本の形 ---
+  console.log("\n1. pull 1 本の形");
+  const db1 = night();
+  const r1 = await run(db1, input({ categorySlug: "fru", date: "2026-12-20" }));
+  const p1 = byKey(r1.result);
+  check("その夜の pull を新しい順に返す (2 本のログの 9 行)", r1.result.pulls.map(keyOf), [
+    `${A}:6`,
+    `${A}:5`,
+    `${A}:4`,
+    `${B}:3`,
+    `${B}:2`,
+    `${A}:3`,
+    `${B}:1`,
+    `${A}:2`,
+    `${A}:1`,
+  ]);
+  check("件数は絞った行の全部", r1.result.total, 9);
+  check("3 本目: 死亡を時刻の順に並べ、技名は日本語があればそれ、フェーズを付ける", p1.get(`${A}:3`), {
+    reportCode: A,
+    fightId: 3,
+    fflogsUrl: `https://ja.fflogs.com/reports/${A}#fight=3`,
+    sessionDate: "2026-12-20",
+    category: { slug: "fru", name: "絶もうひとつの未来" },
+    name: "Futures Rewritten",
+    encounterId: 1079,
+    startedAt: "2026-12-20T12:20:00.000Z",
+    durationSeconds: 480,
+    kill: false,
+    lastPhase: 2,
+    fightPercentage: 55.5,
+    partyDps: 150000,
+    deaths: 2,
+    deathEvents: [
+      { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", phase: 2 },
+      { tSeconds: 65.4, job: "WhiteMage", ability: "サイクロニックブレイク", phase: 2 },
+    ],
+    phaseTransitions: [
+      { id: 1, tSeconds: 0 },
+      { id: 2, tSeconds: 60 },
+    ],
+    wipe: { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", cluster: 2, total: 2, phase: 2 },
+    teamNotes: [
+      { tag: "mit-missing", note: "バリア忘れ" },
+      { tag: "discard", note: null },
+    ],
+    discarded: true,
+    duplicateOf: null,
+  });
+  check("4 本目: 最初の死亡から 10 秒以内だけをまとめ、後の死亡は総数に入れる (技名は日本語)", p1.get(`${A}:4`).wipe, {
+    tSeconds: 100,
+    job: "Scholar",
+    ability: "ダークウォタガ",
+    cluster: 2,
+    total: 3,
+    phase: 2,
+  });
+  check(
+    "4 本目: 死亡ごとのフェーズ (技名が無い死亡は null)",
+    p1.get(`${A}:4`).deathEvents.map((d) => [d.tSeconds, d.ability, d.phase]),
+    [
+      [100, "ダークウォタガ", 2],
+      [104, null, 2],
+      [130, "アク・モーン", 3],
+    ],
+  );
+  check(
+    "1 本目: 詳細が未取得の pull は null のまま (0 件と分ける)",
+    [p1.get(`${A}:1`).deathEvents, p1.get(`${A}:1`).phaseTransitions, p1.get(`${A}:1`).wipe, p1.get(`${A}:1`).partyDps, p1.get(`${A}:1`).deaths],
+    [null, null, null, null, null],
+  );
+  check(
+    "2 本目: 死亡 0 件は空の配列で、ワイプ原因は無し",
+    [p1.get(`${A}:2`).deathEvents, p1.get(`${A}:2`).wipe, p1.get(`${A}:2`).deaths],
+    [[], null, 0],
+  );
+  check(
+    "6 本目: 討伐の pull はワイプ原因を出さない (死亡の時系列は出す)",
+    [p1.get(`${A}:6`).kill, p1.get(`${A}:6`).fightPercentage, p1.get(`${A}:6`).wipe, p1.get(`${A}:6`).deathEvents.length],
+    [true, 0, null, 1],
+  );
+  check(
+    "5 本目: 数値が文字列で来ても読む (numeric / bigint)",
+    [p1.get(`${A}:5`).fightPercentage, p1.get(`${A}:5`).startedAt, p1.get(`${A}:5`).durationSeconds],
+    [33.3, "2026-12-20T12:40:00.000Z", 510],
+  );
+
+  // --- 2. 絞り込み・並び・ページ送り ---
+  console.log("\n2. 絞り込み・並び・ページ送り");
+  const main1 = r1.requests.find((q) => q.table === "fflogs_fights" && q.columns.includes("death_events"));
+  check("コンテンツと 1 日で絞る", main1.filters, [
+    ["eq", "category_id", "c-fru"],
+    ["eq", "session_date", "2026-12-20"],
+  ]);
+  check("並びは開始の新しい順 → pull の番号 → レポート (ページの境目で行がずれない)", main1.orders, [
+    "start_ms desc",
+    "fight_id desc",
+    "report_code",
+  ]);
+  check("既定のページは先頭の 50 行", main1.range, [0, 49]);
+  check(
+    "選ぶ列に、内部の ID・レポートの開始を入れない",
+    main1.columns,
+    "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms",
+  );
+  const r2a = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", from: "2026-12-01", to: "2026-12-19" }));
+  check(
+    "date があれば from / to は使わない",
+    [r2a.requests.find((q) => q.columns?.includes("death_events")).filters.map((f) => f[0]), r2a.result.total],
+    [["eq", "eq"], 9],
+  );
+  const r2b = await run(night(), input({ categorySlug: "fru", from: "2026-12-19", to: "2026-12-19" }));
+  check(
+    "from / to の範囲で絞る (前の日の 1 本だけ)",
+    [r2b.requests.find((q) => q.columns?.includes("death_events")).filters, r2b.result.pulls.map(keyOf)],
+    [
+      [
+        ["eq", "category_id", "c-fru"],
+        ["gte", "session_date", "2026-12-19"],
+        ["lte", "session_date", "2026-12-19"],
+      ],
+      [`${D}:1`],
+    ],
+  );
+  const r2c = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", page: page(2, 3) }));
+  check(
+    "limit / offset をそのまま範囲にし、件数は全体のまま",
+    [r2c.requests.find((q) => q.columns?.includes("death_events")).range, r2c.result.pulls.map(keyOf), r2c.result.total],
+    [[3, 4], [`${B}:3`, `${B}:2`], 9],
+  );
+  const r2d = await run(night(), input({ categorySlug: "no-such-content" }));
+  check(
+    "無いコンテンツは空で返し、pull の表を読まない",
+    [r2d.result, r2d.requests.map((q) => q.table)],
+    [EMPTY, ["categories"]],
+  );
+  const r2e = await run(night(), input());
+  const p2e = byKey(r2e.result);
+  check("コンテンツを指定しなければ全部 (12 行)", [r2e.result.total, r2e.result.pulls.length], [12, 12]);
+  check(
+    "コンテンツ未割り当ての pull は category が null (日付も null のまま)",
+    [p2e.get(`${D}:3`).category, p2e.get(`${D}:3`).sessionDate, p2e.get(`${D}:3`).duplicateOf],
+    [null, null, null],
+  );
+  check("別のコンテンツの pull には、そのコンテンツの名前が付く", p2e.get(`${D}:2`).category, {
+    slug: "m9s",
+    name: "ヘビー級",
+  });
+  const r2f = await run(night(), input({ categorySlug: "fru", date: "2026-12-25" }));
+  check(
+    "当たる pull が無ければ空 (注釈も同じ pull の判定も読まない)",
+    [r2f.result, r2f.requests.map((q) => q.table)],
+    [EMPTY, ["categories", "fflogs_fights"]],
+  );
+
+  // --- 3. 注釈 ---
+  console.log("\n3. チーム共有の注釈だけを付ける");
+  const notes1 = r1.requests.filter((q) => q.table === "fflogs_pull_notes");
+  check("注釈の照会は 1 回で、チームの帰属と、返す pull のレポート・番号で絞る", notes1.map((q) => q.filters), [
+    [
+      ["eq", "scope", "team"],
+      ["in", "report_code", [A, B]],
+      ["in", "fight_id", [6, 5, 4, 3, 2, 1]],
+    ],
+  ]);
+  check("注釈で選ぶ列に、付けた人・対象の人の ID を入れない", notes1[0].columns, "report_code, fight_id, tag, note");
+  check("注釈は付けた順", notes1[0].orders, ["created_at", "id"]);
+  check(
+    "別のレポートの同じ番号の pull には付けない / 空のタグは捨てる",
+    [p1.get(`${B}:3`).teamNotes, p1.get(`${A}:4`).teamNotes],
+    [[{ tag: "call-missed", note: "別のログの注釈" }], [{ tag: "heal-timing", note: null }]],
+  );
+  check(
+    "「数えない」の印は、チームで付いた pull だけ true",
+    r1.result.pulls.filter((p) => p.discarded).map(keyOf),
+    [`${A}:3`],
+  );
+  const out1 = JSON.stringify(r1.result);
+  const dbDump = JSON.stringify(db1.state.tables);
+  check(
+    "偽の DB には、個人の注釈・Discord の ID・付けた人の ID・行の ID が入っている (下の検査が効く前提)",
+    [SELF_NOTE, DISCORD_ID, CREATOR_ID, ROW_ID].map((m) => dbDump.includes(m)),
+    [true, true, true, true],
+  );
+  check(
+    "返す中身に、個人の注釈・Discord の ID・付けた人の ID・行の ID が無い (チームの注釈はある)",
+    [SELF_NOTE, DISCORD_ID, CREATOR_ID, ROW_ID, "バリア忘れ"].map((m) => out1.includes(m)),
+    [false, false, false, false, true],
+  );
+  const leaked = await run(night(), input({ categorySlug: "fru", date: "2026-12-20" }), listPullsNoScope);
+  check(
+    "対照 1: 帰属で絞らない写しでは、個人の注釈が出てしまう (ID は形の組み立てで落ちる)",
+    [SELF_NOTE, DISCORD_ID, CREATOR_ID].map((m) => JSON.stringify(leaked.result).includes(m)),
+    [true, false, false],
+  );
+
+  // 注釈は今まで read:docs の範囲でだけ読めた。read:practice だけのキーには付けない。
+  const r3n = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", includeTeamNotes: false }));
+  check(
+    "注釈を読む範囲が無いキーでは、注釈の表を読まない",
+    r3n.requests.filter((q) => q.table === "fflogs_pull_notes").length,
+    0,
+  );
+  check(
+    "そのとき teamNotes と discarded は全部 null で、付けていないと伝える (pull は 9 本とも返す)",
+    [
+      r3n.result.pulls.length,
+      r3n.result.pulls.every((p) => p.teamNotes === null && p.discarded === null),
+      r3n.result.teamNotesIncluded,
+      r3n.result.teamNotesTruncated,
+    ],
+    [9, true, false, false],
+  );
+  check(
+    "そのとき返す中身に、チームの注釈の一言も「数えない」の印も無い (死亡・同じ pull の印は残る)",
+    [
+      JSON.stringify(r3n.result).includes("バリア忘れ"),
+      JSON.stringify(r3n.result).includes("discard\""),
+      r3n.result.pulls.filter((p) => p.duplicateOf).length,
+      r3n.result.pulls.filter((p) => p.wipe).length,
+    ],
+    [false, false, 3, 2],
+  );
+  check("範囲があるキーには、付けたと伝える", r1.result.teamNotesIncluded, true);
+  const r3e = await run(night(), input({ categorySlug: "no-such-content", includeTeamNotes: false }));
+  check("範囲が無いキーの空の結果も、付けていないと伝える", r3e.result, { ...EMPTY, teamNotesIncluded: false });
+
+  // --- 4. 別のログと同じ pull ---
+  console.log("\n4. 別のログと同じ pull");
+  check(
+    "pull の少ないログの 3 本に、数える側 (pull の多いログ) の pull を付ける",
+    r1.result.pulls.filter((p) => p.duplicateOf).map((p) => [keyOf(p), keyOf(p.duplicateOf)]),
+    [
+      [`${B}:3`, `${A}:4`],
+      [`${B}:2`, `${A}:3`],
+      [`${B}:1`, `${A}:2`],
+    ],
+  );
+  check("判定できたことを返す", r1.result.duplicatesChecked, true);
+  const dup1 = r1.requests.filter((q) => q.table === "fflogs_fights" && !q.columns.includes("death_events"));
+  check(
+    "判定はコンテンツの全部の pull を、要る列だけで読む",
+    dup1.map((q) => [q.columns, q.filters, q.range]),
+    [["report_code, fight_id, encounter_id, start_ms, end_ms", [["eq", "category_id", "c-fru"]], [0, 999]]],
+  );
+  const r4 = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", page: page(1, 3) }));
+  check(
+    "相手の pull がページの外でも付く (1 行だけのページ)",
+    r4.result.pulls.map((p) => [keyOf(p), p.duplicateOf]),
+    [[`${B}:3`, { reportCode: A, fightId: 4 }]],
+  );
+  check(
+    "コンテンツを指定しないときは、ページに出たコンテンツごとに判定する",
+    r2e.requests.filter((q) => q.table === "fflogs_fights" && !q.columns.includes("death_events")).map((q) => q.filters[0][2]),
+    ["c-fru", "c-m9"],
+  );
+
+  // --- 5. 注釈が多いとき ---
+  console.log("\n5. 注釈が 1000 行を超えても読み切る");
+  const TAGS = ["aoe-hit", "mit-missing", "switch-late", "position", "knockback", "add-handling"];
+  const manyFights = Array.from({ length: 200 }, (_, i) =>
+    fight(C, i + 1, i * 300, 240, { category_id: "c-m9", session_date: "2026-12-21", encounter_id: 101 }),
+  );
+  const many = (tags) =>
+    makeDb({
+      categories: CATEGORIES,
+      fflogs_fights: manyFights,
+      fflogs_pull_notes: manyFights.flatMap((f) =>
+        tags.map((tag, i) =>
+          note(C, f.fight_id, tag, { created_at: `2026-12-21T16:${String(i).padStart(2, "0")}:00+00:00` }),
+        ),
+      ),
+    });
+  const count = (result) => result.pulls.reduce((sum, p) => sum + p.teamNotes.length, 0);
+  const r5 = await run(many(TAGS), input({ categorySlug: "m9s", page: page(200) }));
+  check(
+    "200 本 × 6 個 = 1200 行を、2 ページで読み切る",
+    [r5.result.pulls.length, count(r5.result), r5.result.pulls.every((p) => p.teamNotes.length === 6), r5.result.teamNotesTruncated],
+    [200, 1200, true, false],
+  );
+  check(
+    "注釈の照会の範囲",
+    r5.requests.filter((q) => q.table === "fflogs_pull_notes").map((q) => q.range),
+    [
+      [0, 999],
+      [1000, 1999],
+    ],
+  );
+  const r5b = await run(many(TAGS), input({ categorySlug: "m9s", page: page(200) }), listPullsNoPaging);
+  check(
+    "対照 2: ページを送らない写しでは、1000 行で止まり 200 行が落ちる",
+    [count(r5b.result), r5b.requests.filter((q) => q.table === "fflogs_pull_notes").length],
+    [1000, 1],
+  );
+  const FIFTY_ONE = Array.from({ length: 51 }, (_, i) => `tag-${String(i).padStart(2, "0")}`);
+  const r5c = await run(many(FIFTY_ONE), input({ categorySlug: "m9s", page: page(200) }));
+  check(
+    "10 ページ (1 万行) まで読んでも埋まっていたら、そこで止めて印を立てる",
+    [count(r5c.result), r5c.requests.filter((q) => q.table === "fflogs_pull_notes").length, r5c.result.teamNotesTruncated],
+    [10000, 10, true],
+  );
+
+  // --- 6. 読み取りの失敗 ---
+  console.log("\n6. 読み取りの失敗");
+  const warn = console.warn;
+  const db6 = night();
+  db6.state.fail = (q) => q.table === "fflogs_fights" && !q.columns.includes("death_events");
+  let r6;
+  console.warn = () => {};
+  try {
+    r6 = await run(db6, input({ categorySlug: "fru", date: "2026-12-20" }));
+  } finally {
+    console.warn = warn;
+  }
+  check(
+    "同じ pull の判定だけ読めなかったら、印なしで pull は返し、判定できなかったと伝える",
+    [r6.result.pulls.length, r6.result.pulls.filter((p) => p.duplicateOf).length, r6.result.duplicatesChecked],
+    [9, 0, false],
+  );
+  const rejects = async (fail) => {
+    const db = night();
+    db.state.fail = fail;
+    try {
+      await run(db, input({ categorySlug: "fru", date: "2026-12-20" }));
+      return "返ってきた";
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+  check(
+    "pull の読み取りの失敗は、失敗で返す (空の結果に見せない)",
+    await rejects((q) => q.table === "fflogs_fights" && q.columns.includes("death_events")),
+    "boom (偽の DB の失敗)",
+  );
+  check(
+    "注釈の読み取りの失敗は、失敗で返す (注釈なしに見せない)",
+    await rejects((q) => q.table === "fflogs_pull_notes"),
+    "boom (偽の DB の失敗)",
+  );
+
+  // --- 7. 口 (REST / MCP) ---
+  console.log("\n7. 口 (REST / MCP) が listPulls へ渡すもの");
+  const route = read("src/app/api/v1/pulls/route.ts");
+  check(
+    "REST: read:practice の認可を通し、日付は形を確かめてから渡す",
+    [
+      route.includes('readApiRoute("read:practice"'),
+      route.includes('categorySlug: params.get("category")'),
+      route.includes('date: validDate(params.get("date"))'),
+      route.includes('from: validDate(params.get("from"))'),
+      route.includes('to: validDate(params.get("to"))'),
+      route.includes("page: parsePageParams(params)"),
+    ],
+    [true, true, true, true, true, true],
+  );
+  const NOTES_BY_SCOPE = 'includeTeamNotes: principal.scopes.includes("read:docs"),';
+  check(
+    "REST: 注釈は、キーに read:docs もあるときだけ付ける",
+    [route.includes(NOTES_BY_SCOPE), /includeTeamNotes:\s*true/.test(route)],
+    [true, false],
+  );
+  const mcp = read("src/app/api/mcp/route.ts");
+  const tool = mcp.slice(mcp.indexOf('name: "list_pulls"'), mcp.indexOf('name: "get_schedule"'));
+  check(
+    "MCP: list_pulls は read:practice で、日付は形を確かめ、limit は 200 まで",
+    [
+      tool.includes('scope: "read:practice"'),
+      tool.includes("date: validDate(str(args.date))"),
+      tool.includes("from: validDate(str(args.from))"),
+      tool.includes("to: validDate(str(args.to))"),
+      tool.includes("Math.min(200, Math.max(1, Math.floor(num(args.limit, 50))))"),
+    ],
+    [true, true, true, true, true],
+  );
+  check(
+    "MCP: 注釈は、キーに read:docs もあるときだけ付ける",
+    [tool.includes(NOTES_BY_SCOPE), /includeTeamNotes:\s*true/.test(tool)],
+    [true, false],
+  );
+} finally {
+  rmSync(outDir, { recursive: true, force: true });
+  delete globalThis.__apiPullsCheck;
+}
+
+if (failures > 0) {
+  console.error(`\ncheck-api-pulls: ${failures} failure(s)`);
+  process.exit(1);
+}
+console.log("\ncheck-api-pulls: ok");

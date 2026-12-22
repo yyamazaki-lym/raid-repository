@@ -93,7 +93,7 @@ const BASELINE = [
   // 2026-10-07: 画面へはコードだけを返すようにした (文言は辞書)。残る 2 件はログ用の詳細。
   ["src/app/api/auth/fflogs/callback/route.ts", 2, "E", "OAuth 失敗のログ用の詳細 (画面には出さない)"],
   ["src/components/portal/confirm-dialog.tsx", 1, "E", "Provider 外使用の開発時 throw"],
-  ["src/app/api/mcp/route.ts", 24, "E", "MCP ツールの説明文 (外部 AI クライアント向け。画面には出さない)"],
+  ["src/app/api/mcp/route.ts", 30, "E", "MCP ツールの説明文 (外部 AI クライアント向け。画面には出さない)"],
   ["src/app/api/admin/api-keys/route.ts", 1, "E", "外部連携キー発行の既定 label (運用者向け API)"],
 
   // ── F. 誤検出 ───────────────────────────────────────────────────────
