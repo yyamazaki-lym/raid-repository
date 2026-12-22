@@ -1,12 +1,12 @@
 ---
 name: check-next-docs
-description: Next.js 16 / React 19 のAPI（Server Actions, route handlers, async params/searchParams, cookies/headers, caching, revalidate, dynamic, middleware, Image など）に触れるコードを書く・編集する前に、該当する `node_modules/next/dist/docs/` のガイドを読み、学習データとの差分（特に async 化された API、caching デフォルト変更、Server Components の制約）を確認する
+description: Next.js 16 / React 19 のAPI（Server Actions, route handlers, async params/searchParams, cookies/headers, caching, revalidate, dynamic, proxy (旧 middleware), Image など）に触れるコードを書く・編集する前に、該当する `node_modules/next/dist/docs/` のガイドを読み、学習データとの差分（特に async 化された API、caching デフォルト変更、Server Components の制約）を確認する
 user-invocable: false
 ---
 
 # check-next-docs
 
-このプロジェクトは **Next.js 16.2 + React 19** を使っており、`AGENTS.md` に明記されている通りモデルの学習データと現行 API には破壊的な差分がある。経験則ではなく必ずローカルの公式 docs を読んでから書く。
+このプロジェクトは **Next.js 16 + React 19**（正確な版は `package.json`）を使っており、`AGENTS.md` に明記されている通りモデルの学習データと現行 API には破壊的な差分がある。経験則ではなく必ずローカルの公式 docs を読んでから書く。
 
 ## いつ発動するか
 
@@ -18,7 +18,7 @@ user-invocable: false
 - `'use server'` を含む Server Action
 - `fetch()` の `cache` / `next.revalidate` オプション
 - `revalidatePath` / `revalidateTag` / `unstable_cache`
-- `middleware.ts`
+- `src/proxy.ts`（旧 `middleware.ts`）
 - `next/image` `next/link` `next/font`
 - `next.config.ts` の編集
 
@@ -33,7 +33,7 @@ user-invocable: false
 
 - `params` と `searchParams` は **Promise** で渡る。`await` 必須
 - `cookies()` `headers()` `draftMode()` は **async**
-- `fetch` のデフォルト caching は **キャッシュしない** に変更されている
+- `fetch` のデフォルトは **`auto no cache`**。要求ごとに取り直すが、要求時の API を使わない経路では `next build` のときの 1 回だけになる
 - `<form action={serverAction}>` の挙動と `useActionState` の戻り値仕様
 - React 19 の `use()` フックと Suspense 境界の関係
 

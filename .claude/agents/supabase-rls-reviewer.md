@@ -6,7 +6,9 @@ tools: Read, Grep, Glob, Bash
 
 # Supabase RLS Reviewer
 
-このプロジェクトは Supabase + `@supabase/ssr` で組まれており、認可は **DB 側の RLS** に依存している。クライアント側で `from('table').select()` するだけでは安全ではなく、対応する RLS ポリシーが存在しているか / 期待通りの行だけ返るかの照合が必要。
+このプロジェクトは Supabase + `@supabase/ssr` で組まれている。認可は 4 層（`src/proxy.ts` のログインの確認 → ページのロールの確認 → Server Action の `assertAdminResult()` → DB の RLS）。ブラウザや利用者のセッションで触るテーブルは、対応する RLS ポリシーがあるか / 期待通りの行だけ返るかを照合する。
+
+service role は RLS を通らないが、**使っていること自体は誤りではない**。cron にはセッションが無く、anon のままだと更新と削除が 0 行のまま成功に見える。見るのは、service role で読み書きする前に、呼び出し元を確かめているか。
 
 ## 監査スコープ
 
@@ -14,7 +16,7 @@ tools: Read, Grep, Glob, Bash
 |------|-------------|
 | `src/lib/*-client.ts` | どのテーブルにどの操作（select/insert/update/delete）を投げているか |
 | `src/lib/supabase/` | server / browser クライアントの使い分け、cookies の扱い |
-| `src/app/api/**/route.ts` | service role を使っていないか、RLS をバイパスしていないか |
+| `src/app/api/**/route.ts`・`src/lib/server/**` | service role を使う前に、入口に合った確かめがあるか。cron は `assertCronAuth()`、admin の操作は `assertAdminResult()`、外部連携の API は `authorizeApiKey()` と範囲、Discord からの受け口は署名の検証、一般メンバーの書き込みはセッションから取った本人の `discord_id` の行だけ |
 | `supabase/schema.sql` | 各テーブルの `enable row level security`、`create policy` 定義 |
 
 ## レビュー手順
@@ -23,8 +25,8 @@ tools: Read, Grep, Glob, Bash
 2. `supabase/schema.sql` を Grep してそのテーブルの:
    - `alter table ... enable row level security` が有効か
    - `create policy` が `select`/`insert`/`update`/`delete` 各操作についてあるか
-   - `using` / `with check` 条件が `auth.uid()` 等で適切に絞られているか
-3. クライアント側で `service_role` キーや admin client を使っていないか確認（`src/lib/supabase/server.ts` の用途を見る）
+   - `using` / `with check` 条件が、読み取りは `is_portal_member()`、書き込みは `is_portal_admin()` か、`is_portal_verified_member()` と本人の `discord_id` で絞られているか（この DB の本人判定は `auth.uid()` ではなく `app_metadata.discord_id`）
+3. ブラウザで動くコードに service role の鍵が渡っていないか確認。サーバー側で `createSupabaseServiceRoleClient()`（`src/lib/supabase/server.ts`）を呼ぶ所は、手前の確かめとセットになっているかを、呼び出し元までたどって見る
 4. `select('*')` の漏洩リスク（RLS はパスしても列単位の制限は別）を指摘
 5. `rate-limit.ts` と組み合わせるべきルートで未適用なら指摘
 
@@ -43,7 +45,7 @@ tools: Read, Grep, Glob, Bash
   - 推奨修正: <一言>
 
 ### ❌ 認可漏れ
-- <route/handler>: service_role 使用 + 入力検証なし
+- <route/handler>: 呼び出し元を確かめる前に service role で読み書きしている
 ```
 
 ## やらないこと
