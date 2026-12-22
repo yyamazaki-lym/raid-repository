@@ -342,7 +342,7 @@ Remove-Item $path
 - BOM 混入時: `git commit --amend -F <path>` (push 前のみ)
 - Bash heredoc は Windows で不安定 → 避ける
 - 連続 commit 時は cwd が外れることがあるので PowerShell 冒頭に `Set-Location D:\workd\raid-repository\.claude\worktrees\<name>`
-- Claude Desktop は `.claude/settings.json` hooks が動かない (CLI 版のみ) — Claude が直接 push
+- `.claude/settings.json` の hooks は Claude Desktop の会話でも動く (2026-12-22 に会話の記録で Stop フックの実行を確認)
 - 既存 commit 取消は `git revert --no-edit <hash>` (`reset --hard` 不使用方針)
 
 ## バージョン更新
@@ -374,4 +374,4 @@ Remove-Item $path
 | `supabase` | `npx -y @supabase/mcp-server-supabase --read-only --project-ref=jmzjwesxqnaqmysuzrjt` | `SUPABASE_ACCESS_TOKEN` |
 | `context7` | `npx -y @upstash/context7-mcp` | `CONTEXT7_API_KEY` |
 
-**API キーローテ履歴**: 2026-05-02 — 旧 context7 key (`ctx7sk-870c8d52-...`) と旧 Supabase access token を漏洩扱いで revoke、新キーで user scope に再登録。新キーは `~/.claude.json` のみに格納、git 管理外。
+**API キーローテ履歴**: 2026-05-02 — 旧 context7 key と旧 Supabase access token を漏洩扱いで revoke、新キーで user scope に再登録。新キーは `~/.claude.json` のみに格納、git 管理外。
