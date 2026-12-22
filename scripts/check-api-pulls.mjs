@@ -20,6 +20,10 @@
  *   8. 集計の口 (`listPracticeSessions` / `getProgressSummary`) が、別のログと
  *      同じ pull を 1 本に数える (2026-12-22。pull ごとの読み取りの印と同じ数え方)。
  *      同じ pull を除かない写しでは 2 重になることも、同じ検査の中で見る
+ *   9. 集計の口が、pull が 1000 本を超えても絞り込みに当たる分を全部読む
+ *      (2026-12-22。前は新しい 1000 本だけを数え、古い日が落ちていた)。
+ *      1 ページだけ読む写しでは古い日が落ち、並びを練習日だけにした写しでは
+ *      ページの境目の日の中身が欠けることも、同じ検査の中で見る
  *
  * 偽の DB は PostgREST と同じく、絞り・並べ・`range()` の範囲を **1 回 1000 行
  * まで** 返す。**選んだ列に関係なく行の全部の列を返す** (列の選び方に頼らず、
@@ -166,7 +170,10 @@ function build(outRoot, patch) {
  * `state.fail(q)` が true を返した照会は失敗で返す。
  */
 function makeDb(tables) {
-  const state = { tables, requests: [], fail: null };
+  // `unstableTies`: 並びの指定で順が決まらない行 (同じ値の行) を、照会のたびに逆の順で返す
+  // (Postgres は、並びで決まらない行の順を照会ごとに保証しない)。
+  // `hideCount`: `count: "exact"` を付けても件数を返さない。
+  const state = { tables, requests: [], fail: null, unstableTies: false, hideCount: false, tieSeq: new Map() };
   const client = () => ({
     from(table) {
       const q = { table, columns: null, count: false, filters: [], orders: [], range: null, limit: null, single: false };
@@ -181,19 +188,26 @@ function makeDb(tables) {
         });
         if (state.fail?.(q)) return { data: null, error: { message: "boom (偽の DB の失敗)" }, count: null };
         const rows = (state.tables[table] ?? []).filter((r) => q.filters.every((f) => f.test(r)));
+        let flip = false;
+        if (state.unstableTies) {
+          const seq = state.tieSeq.get(table) ?? 0;
+          state.tieSeq.set(table, seq + 1);
+          flip = seq % 2 === 1;
+        }
+        const position = new Map(rows.map((r, i) => [r, i]));
         rows.sort((a, b) => {
           for (const [c, asc] of q.orders) {
             if (a[c] < b[c]) return asc ? -1 : 1;
             if (a[c] > b[c]) return asc ? 1 : -1;
           }
-          return 0;
+          return flip ? position.get(b) - position.get(a) : position.get(a) - position.get(b);
         });
         const from = q.range ? q.range[0] : 0;
         const to = q.range ? q.range[1] : Infinity;
         // `.limit(5000)` と書いても、返るのは 1 回の上限 (1000 行) まで。
         const data = rows.slice(from, Math.min(to + 1, from + DB_MAX_ROWS, from + (q.limit ?? Infinity)));
         if (q.single) return { data: data[0] ?? null, error: null };
-        return { data, error: null, count: q.count ? rows.length : null };
+        return { data, error: null, count: q.count && !state.hideCount ? rows.length : null };
       };
       const add = (op, column, value, test) => {
         q.filters.push({ op, column, value, test });
@@ -409,8 +423,33 @@ try {
     "(r) => !uncounted.has(pullKey({ reportCode: r.report_code, fightId: Number(r.fight_id) })),";
   check("対照 4 を作る行が、1 か所だけある", source.split(DEATH_SKIP_LINE).length - 1, 1);
   const rawDeaths = build(join(outDir, "rawdeaths"), (s) => s.replace(DEATH_SKIP_LINE, "() => true,"));
+  // 対照 5: 日ごとの集計を 1 ページだけ読む写し (2026-12-22 より前の読み方。
+  // 残りのページを読まず、読み切ったかも見ない)。
+  const SESSION_PAGES_LINE =
+    "  for (let from = SESSION_FIGHT_PAGE_SIZE; from < total; from += SESSION_FIGHT_PAGE_SIZE) starts.push(from);\n";
+  const SESSION_COMPLETE_LINE = '  if (rows.length < total) throw new Error("practice sessions read was incomplete");\n';
+  check(
+    "対照 5 を作る行が、1 か所ずつある",
+    [source.split(SESSION_PAGES_LINE).length - 1, source.split(SESSION_COMPLETE_LINE).length - 1],
+    [1, 1],
+  );
+  const onePage = build(join(outDir, "onepage"), (s) =>
+    s.replace(SESSION_PAGES_LINE, "").replace(SESSION_COMPLETE_LINE, ""),
+  );
+  // 対照 6: 日ごとの集計の並びを、練習日だけにした写し (同じ日の中の順を決めない)。
+  const SESSION_TIEBREAK_LINES = [
+    '      .order("start_ms", { ascending: false })\n',
+    '      .order("fight_id", { ascending: false })\n',
+    '      .order("report_code", { ascending: true })\n',
+  ].join("");
+  check("対照 6 を作る行が、1 か所だけある", source.split(SESSION_TIEBREAK_LINES).length - 1, 1);
+  const dateOrderOnly = build(join(outDir, "dateorder"), (s) => s.replace(SESSION_TIEBREAK_LINES, ""));
 
   const { listPulls, listPracticeSessions, getProgressSummary } = await import(pathToFileURL(real.entry).href);
+  const { listPracticeSessions: listPracticeSessionsOnePage } = await import(pathToFileURL(onePage.entry).href);
+  const { listPracticeSessions: listPracticeSessionsDateOrder } = await import(
+    pathToFileURL(dateOrderOnly.entry).href
+  );
   const { listPracticeSessions: listPracticeSessionsRaw } = await import(pathToFileURL(rawSessions.entry).href);
   const { getProgressSummary: getProgressSummaryRawDeaths } = await import(pathToFileURL(rawDeaths.entry).href);
   const { listPulls: listPullsNoScope } = await import(pathToFileURL(noScope.entry).href);
@@ -957,19 +996,20 @@ try {
     ],
   );
   // コンテンツ未割り当てなのに練習日だけある pull。判定はコンテンツごとなので、判定せずに数える。
+  // その夜のいちばん遅い時刻に置く (同じ日の行は、最後の pull が新しい方が先に並ぶ)。
   const strayDb = () =>
     aggDb([...bothDetailed(), fight(C, 9, 9000, 120, { category_id: null, session_date: "2026-12-20" })]);
   const r8stray = await run(strayDb(), sessionsInput({ categorySlug: null }), listPracticeSessions);
   check(
-    "コンテンツ未割り当ての pull は、判定を読みに行かずにそのまま数える",
+    "コンテンツ未割り当ての pull は、判定を読みに行かずにそのまま数える (同じ日の行は、最後の pull が新しい方が先)",
     [
       r8stray.result.sessions.map((s) => [s.sessionDate, s.categoryId, s.pulls]),
       r8stray.requests.filter(isDupCheck).map((q) => q.filters[0][2]),
     ],
     [
       [
-        ["2026-12-20", "c-fru", 6],
         ["2026-12-20", null, 1],
+        ["2026-12-20", "c-fru", 6],
         ["2026-12-19", "c-fru", 1],
         ["2026-12-18", "c-m9", 1],
       ],
@@ -1118,6 +1158,221 @@ try {
     "そのとき pull ごとの読み取りは、判定できなかったと伝える (印なしで返す)",
     [r8partial.result.pulls.length, r8partial.result.duplicatesChecked],
     [5, false],
+  );
+
+  // --- 9. 1000 本を超える集計 ---
+  console.log("\n9. 集計の口は、pull が 1000 本を超えても全部の日を数える");
+  const SESSION_COLUMNS =
+    "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms";
+  const isSessionRead = (q) => q.table === "fflogs_fights" && q.columns === SESSION_COLUMNS;
+  // ヘビー級を 8 日 × 150 本 = 1200 本。1000 本目 (ページの境目) は、新しい方から 7 日目の途中に来る。
+  // どの日も最後の 1 本だけが討伐。表には古い順に入れる。
+  const LONG_DAYS = 8;
+  const PER_DAY = 150;
+  /** d = 0 がいちばん新しい日。 */
+  const longDate = (d) => `2026-11-${String(30 - d).padStart(2, "0")}`;
+  const LONG_T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const longFights = [];
+  for (let d = LONG_DAYS - 1; d >= 0; d -= 1) {
+    for (let n = 0; n < PER_DAY; n += 1) {
+      const start = LONG_T0 - d * DAY + n * 300 * 1000;
+      longFights.push(
+        fight(C, (LONG_DAYS - 1 - d) * PER_DAY + n + 1, 0, 0, {
+          category_id: "c-m9",
+          session_date: longDate(d),
+          name: "Vamp Fatale",
+          encounter_id: 101,
+          kill: n === PER_DAY - 1,
+          last_phase: 1,
+          start_ms: start,
+          end_ms: start + 240 * 1000,
+        }),
+      );
+    }
+  }
+  const longSession = (d, over = {}) => ({
+    sessionDate: longDate(d),
+    categoryId: "c-m9",
+    pulls: PER_DAY,
+    kills: 1,
+    bestLastPhase: 1,
+    bestFightPercentage: 60,
+    totalMinutes: 600,
+    phaseReachCounts: { 1: PER_DAY },
+    ...over,
+  });
+  const allLongSessions = Array.from({ length: LONG_DAYS }, (_, d) => longSession(d));
+  // 別のコンテンツ (絶の、2 人が上げた夜の 9 行) も同じ表に置く。
+  const longDb = () =>
+    makeDb({ categories: CATEGORIES, fflogs_fights: [...longFights, ...NIGHT_FIGHTS], fflogs_pull_notes: [] });
+  const m9 = (over = {}) => sessionsInput({ categorySlug: "m9s", ...over });
+  const BASE_FILTER = ["not.is", "session_date", null];
+  const M9_FILTER = ["eq", "category_id", "c-m9"];
+  const SESSION_ORDER = ["session_date desc", "start_ms desc", "fight_id desc", "report_code"];
+
+  const r9 = await run(longDb(), m9(), listPracticeSessions);
+  check("1200 本のコンテンツで、8 日ぶんを全部数える (どの日も 150 本・討伐 1・600 分)", r9.result, {
+    sessions: allLongSessions,
+    total: LONG_DAYS,
+  });
+  check(
+    "読み取りは 2 ページで、どのページも同じ絞りと同じ並び (練習日の後ろに pull の鍵まで)",
+    r9.requests.filter(isSessionRead).map((q) => [q.range, q.filters, q.orders]),
+    [
+      [[0, 999], [BASE_FILTER, M9_FILTER], SESSION_ORDER],
+      [[1000, 1199], [BASE_FILTER, M9_FILTER], SESSION_ORDER],
+    ],
+  );
+  const r9one = await run(longDb(), m9(), listPracticeSessionsOnePage);
+  check(
+    "対照 5: 1 ページだけ読む写しでは、いちばん古い日が落ち、境目の日は 100 本になる",
+    [r9one.result.total, r9one.result.sessions.map((s) => s.pulls)],
+    [7, [150, 150, 150, 150, 150, 150, 100]],
+  );
+
+  const r9from = await run(longDb(), m9({ from: longDate(6) }), listPracticeSessions);
+  check(
+    "from だけで絞って 1000 本を超えるときも全部読み、どのページにも日付の絞りを掛ける",
+    [r9from.result, r9from.requests.filter(isSessionRead).map((q) => [q.range, q.filters])],
+    [
+      { sessions: allLongSessions.slice(0, 7), total: 7 },
+      [
+        [[0, 999], [BASE_FILTER, ["gte", "session_date", longDate(6)], M9_FILTER]],
+        [[1000, 1049], [BASE_FILTER, ["gte", "session_date", longDate(6)], M9_FILTER]],
+      ],
+    ],
+  );
+  const r9to = await run(longDb(), m9({ to: longDate(1) }), listPracticeSessions);
+  check(
+    "to だけで絞って 1000 本を超えるときも同じ",
+    [r9to.result, r9to.requests.filter(isSessionRead).map((q) => [q.range, q.filters])],
+    [
+      { sessions: allLongSessions.slice(1), total: 7 },
+      [
+        [[0, 999], [BASE_FILTER, ["lte", "session_date", longDate(1)], M9_FILTER]],
+        [[1000, 1049], [BASE_FILTER, ["lte", "session_date", longDate(1)], M9_FILTER]],
+      ],
+    ],
+  );
+
+  const r9all = await run(longDb(), sessionsInput({ categorySlug: null }), listPracticeSessions);
+  check(
+    "コンテンツを指定しないときも全部読む (別のコンテンツの夜は、同じ pull を除いて 6 本)",
+    [
+      r9all.result.total,
+      r9all.result.sessions.map((s) => [s.sessionDate, s.categoryId, s.pulls]),
+      r9all.requests.filter(isSessionRead).map((q) => [q.range, q.filters]),
+    ],
+    [
+      9,
+      [["2026-12-20", "c-fru", 6], ...allLongSessions.map((s) => [s.sessionDate, "c-m9", PER_DAY])],
+      [
+        [[0, 999], [BASE_FILTER]],
+        [[1000, 1208], [BASE_FILTER]],
+      ],
+    ],
+  );
+
+  // 並びの指定で順が決まらない行を、照会ごとに違う順で返す DB。
+  const unstable = () => {
+    const db = longDb();
+    db.state.unstableTies = true;
+    return db;
+  };
+  const pullsAndKills = (result) => result.sessions.map((s) => [s.pulls, s.kills]);
+  const r9tie = await run(unstable(), m9(), listPracticeSessions);
+  check(
+    "同じ値の行の順が照会ごとに変わる DB でも、どの日も 150 本・討伐 1",
+    pullsAndKills(r9tie.result),
+    Array.from({ length: LONG_DAYS }, () => [150, 1]),
+  );
+  const r9tieDate = await run(unstable(), m9(), listPracticeSessionsDateOrder);
+  check(
+    "対照 6: 並びを練習日だけにした写しでは、境目の日の討伐が消える (本数は合うのに、同じ行を 2 回読んで別の行を抜かす)",
+    pullsAndKills(r9tieDate.result),
+    [[150, 1], [150, 1], [150, 1], [150, 1], [150, 1], [150, 1], [150, 0], [150, 1]],
+  );
+
+  // 欠けた数字を、正しい数字と同じ形で返さない。
+  const failSession = (pred) => {
+    const db = longDb();
+    db.state.fail = (q) => isSessionRead(q) && pred(q);
+    return db;
+  };
+  check(
+    "1 ページ目を読めなければ、失敗で返す",
+    await rejectsWith(failSession((q) => q.range[0] === 0), listPracticeSessions, m9()),
+    "boom (偽の DB の失敗)",
+  );
+  check(
+    "2 ページ目だけ読めなかったときも、失敗で返す (読めた 1000 本だけで数えない)",
+    await rejectsWith(failSession((q) => q.range[0] >= 1000), listPracticeSessions, m9()),
+    "boom (偽の DB の失敗)",
+  );
+  const noCount = longDb();
+  noCount.state.hideCount = true;
+  check(
+    "件数が返らなければ、失敗で返す (1 ページ目だけで数えない)",
+    await rejectsWith(noCount, listPracticeSessions, m9()),
+    "practice sessions count unavailable",
+  );
+  // 2 ページ目を読む前に、古い 100 本が消える (読んでいる間に取り直しが走ったとき)。
+  const shrinking = longDb();
+  shrinking.state.fail = (q) => {
+    if (isSessionRead(q) && q.range[0] >= 1000) {
+      shrinking.state.tables.fflogs_fights = shrinking.state.tables.fflogs_fights.slice(100);
+    }
+    return false;
+  };
+  check(
+    "読んでいる間に行が減って件数に足りなければ、失敗で返す",
+    await rejectsWith(shrinking, listPracticeSessions, m9()),
+    "practice sessions read was incomplete",
+  );
+
+  // 読む量の上限 (20000 本)。同じ pull の判定は、ここでは読まない (もう分かっている形で呼ぶ)。
+  const capDb = (n) =>
+    makeDb({
+      categories: CATEGORIES,
+      fflogs_fights: Array.from({ length: n }, (_, i) =>
+        fight(C, i + 1, i * 60, 30, { category_id: "c-m9", session_date: "2026-11-30", encounter_id: 101 }),
+      ),
+      fflogs_pull_notes: [],
+    });
+  const sessionsKnown = (args) => listPracticeSessions(args, new Set());
+  const r9cap = await run(capDb(20000), m9(), sessionsKnown);
+  check(
+    "ちょうど 20000 本までは、20 ページで読み切る",
+    [r9cap.result.sessions.map((s) => s.pulls), r9cap.requests.filter(isSessionRead).length],
+    [[20000], 20],
+  );
+  const overCap = capDb(20001);
+  check(
+    "20000 本を超えたら、絞るよう伝えて失敗で返す (新しい 20000 本だけで数えない)",
+    await rejectsWith(overCap, sessionsKnown, m9()),
+    "too many pulls to aggregate; narrow the range with from/to or category",
+  );
+  check(
+    "そのとき、残りのページは読まない",
+    overCap.state.requests.filter(isSessionRead).map((q) => q.range),
+    [[0, 999]],
+  );
+
+  const r9sum = await run(longDb(), "m9s", getProgressSummary);
+  const s9 = r9sum.result[0];
+  check(
+    "進捗サマリーも、1200 本・8 日・討伐 8 を数える",
+    [s9.sessionCount, s9.pulls, s9.kills, s9.lastSessionDate, r9sum.requests.filter(isSessionRead).map((q) => q.range)],
+    [
+      8,
+      1200,
+      8,
+      longDate(0),
+      [
+        [0, 999],
+        [1000, 1199],
+      ],
+    ],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
