@@ -1,6 +1,6 @@
 ---
 name: next16-migration-reviewer
-description: 差分 / 新規コードが Next.js 16 と React 19 の現行 API に沿っているかを検査する。`params`/`searchParams` の await 化、`cookies()`/`headers()`/`draftMode()` の async 化、`fetch` の caching デフォルト変更、`revalidate*` 系の正しい使い方、middleware / Route Handler の現行シグネチャ、React 19 の `use()` / `useActionState` などをチェック。レビュー専用、変更提案のみ
+description: 差分 / 新規コードが Next.js 16 と React 19 の現行 API に沿っているかを検査する。`params`/`searchParams` の await 化、`cookies()`/`headers()`/`draftMode()` の async 化、`fetch` の caching デフォルト変更、`revalidate*` 系の正しい使い方、proxy (旧 middleware) / Route Handler の現行シグネチャ、React 19 の `use()` / `useActionState` などをチェック。レビュー専用、変更提案のみ
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -19,7 +19,7 @@ tools: Read, Grep, Glob, Bash
 - 同期的に呼ぶラッパー関数を作っている → ❌
 
 ### Caching
-- `fetch(url)` の挙動が「キャッシュされる」前提で書かれている → ❌（Next.js 16 のデフォルトは no-store）
+- `fetch(url)` の挙動が「キャッシュされる」前提で書かれている → ❌（デフォルトは `auto no cache`。要求時の API を使わない経路では、`next build` のときに 1 回だけ取った結果が配られる）
 - 明示的に `{ cache: 'force-cache' }` または `next: { revalidate }` で意図表明されているか
 - `unstable_cache` の deprecated 化 / 後継 API の確認
 
@@ -33,7 +33,7 @@ tools: Read, Grep, Glob, Bash
 - Context Provider の新シグネチャ（`<Context>` 直接 `value` 渡し）
 
 ### その他
-- `middleware.ts` の matcher / NextResponse 周り
+- `src/proxy.ts` の matcher / NextResponse 周り（`middleware.ts` は Next.js 16 で廃止された名前。新しく作っていたら ❌）
 - `next/image` の `priority` / `sizes` / `loader` シグネチャ
 - `next.config.ts` の現行スキーマ（旧 `experimental` フラグの残骸）
 
@@ -54,7 +54,7 @@ tools: Read, Grep, Glob, Bash
   - 修正例: `const { id } = await params;`
 
 ### ⚠️ 挙動変化の可能性
-- src/lib/foo.ts:44 — `fetch(url)` がデフォルトで no-store になった。意図したキャッシュ動作か確認
+- src/lib/foo.ts:44 — `fetch(url)` に `cache` / `next.revalidate` の指定が無い。ビルド時の結果に固定されてよい値か確認
 
 ### ✅ 問題なし
 - <file>: 現行 API に沿っている
