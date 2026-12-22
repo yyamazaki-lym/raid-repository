@@ -11,6 +11,7 @@ import {
   setNativeScheduleAutoConfirmMinAvailableAction,
 } from "@/lib/server/native-schedule-actions";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 全員入力で開催を自動確定する設定 (Tier2-8, 2026-08-30)。
@@ -51,7 +52,7 @@ export function NativeAutoConfirmSection({
   const onToggle = (next: boolean) => {
     if (next === enabled) return;
     startTransition(async () => {
-      const r = await setNativeScheduleAutoConfirmEnabledAction(next);
+      const r = await safeAction(setNativeScheduleAutoConfirmEnabledAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -67,7 +68,7 @@ export function NativeAutoConfirmSection({
   const onSaveMin = () => {
     const n = Number.parseInt(minDraft, 10);
     startTransition(async () => {
-      const r = await setNativeScheduleAutoConfirmMinAvailableAction(n);
+      const r = await safeAction(setNativeScheduleAutoConfirmMinAvailableAction(n));
       if (!r.ok) {
         toast.error(r.reason);
         return;

@@ -137,6 +137,7 @@ import {
 } from "@/lib/practice-log-manual-merge";
 import { jstYmdString } from "@/lib/jst-date";
 import { cancelMissingPracticeDayAction } from "@/lib/server/practice-log-manual-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 練習ログの表示 (TODO #94 / A-1 + A-2)。
@@ -263,7 +264,7 @@ export function LogsView({
   const [assignBusy, setAssignBusy] = useState(false);
   const runDiagnose = async () => {
     setDiagBusy(true);
-    const r = await diagnoseFflogsReportsAction(importText, categoryId);
+    const r = await safeAction(diagnoseFflogsReportsAction(importText, categoryId));
     setDiagBusy(false);
     if (!r.ok) {
       toast.error(r.reason);
@@ -279,7 +280,7 @@ export function LogsView({
   const [recatBusy, setRecatBusy] = useState(false);
   const runRecategorize = async () => {
     setRecatBusy(true);
-    const r = await recategorizeFflogsReportsAction(importText);
+    const r = await safeAction(recategorizeFflogsReportsAction(importText));
     setRecatBusy(false);
     if (!r.ok) {
       toast.error(r.reason);
@@ -291,7 +292,7 @@ export function LogsView({
   };
   const runAssign = async () => {
     setAssignBusy(true);
-    const r = await assignFflogsReportsToCategoryAction(importText, categoryId);
+    const r = await safeAction(assignFflogsReportsToCategoryAction(importText, categoryId));
     setAssignBusy(false);
     if (!r.ok) {
       toast.error(r.reason);
@@ -309,13 +310,13 @@ export function LogsView({
   const [unblockingCode, setUnblockingCode] = useState<string | null>(null);
   const openImport = () => {
     setImportOpen(true);
-    void listBlockedFflogsReportsAction().then((r) => {
+    void safeAction(listBlockedFflogsReportsAction()).then((r) => {
       if (r.ok) setBlockedReports(r.reports);
     });
   };
   const onUnblockReport = async (code: string) => {
     setUnblockingCode(code);
-    const r = await unblockFflogsReportAction(code);
+    const r = await safeAction(unblockFflogsReportAction(code));
     setUnblockingCode(null);
     if (!r.ok) {
       toast.error(r.reason);
@@ -335,7 +336,7 @@ export function LogsView({
   const runImport = async () => {
     setImporting(true);
     // 2026-09-07: このコンテンツで貼った = このコンテンツのログとして取り込む。
-    const result = await importFflogsReportsAction(importText, categoryId);
+    const result = await safeAction(importFflogsReportsAction(importText, categoryId));
     setImporting(false);
     if (!result.ok) {
       toast.error(result.reason);
@@ -691,7 +692,7 @@ export function LogsView({
     if (!ok) return;
     setDeletingCode(code);
     // 第 2 引数は DB に保存される除外理由 (表示言語に依らず固定)。
-    const r = await deleteFflogsReportAction(code, "誤取り込み");
+    const r = await safeAction(deleteFflogsReportAction(code, "誤取り込み"));
     setDeletingCode(null);
     if (!r.ok) {
       toast.error(m.logsSync.deleteFailed(r.reason));
@@ -868,7 +869,7 @@ export function LogsView({
     });
     if (!ok) return;
     setCancellingDate(date);
-    const r = await cancelMissingPracticeDayAction({ date });
+    const r = await safeAction(cancelMissingPracticeDayAction({ date }));
     setCancellingDate(null);
     if (!r.ok) {
       toast.error(m.logs.saveFailed(r.reason));
@@ -906,7 +907,7 @@ export function LogsView({
 
   const runSync = () => {
     startSync(async () => {
-      const result = await syncFflogsFightsAction();
+      const result = await safeAction(syncFflogsFightsAction());
       if (!result.ok) {
         toast.error(result.reason);
         return;
@@ -1389,10 +1390,10 @@ export function LogsView({
                 return;
               }
               startSaveDifficulty(async () => {
-                const r = await setCategoryMinDifficultyAction(
+                const r = await safeAction(setCategoryMinDifficultyAction(
                   categoryId,
                   value,
-                );
+                ));
                 if (!r.ok) {
                   toast.error(m.logs.saveFailed(r.reason));
                   return;

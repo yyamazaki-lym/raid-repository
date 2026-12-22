@@ -15,6 +15,7 @@ import { setNativeScheduleSessionStatusAction } from "@/lib/server/native-schedu
 import { DECISION_BADGE_CLASS } from "@/lib/schedule/status-ui";
 import { useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 2-B: native スケジュールの session status を admin が切替えるための
@@ -66,10 +67,10 @@ export function SessionStatusToggle({
     const nextStatus = next as Status;
 
     startTransition(async () => {
-      const result = await setNativeScheduleSessionStatusAction(
+      const result = await safeAction(setNativeScheduleSessionStatusAction(
         sessionId,
         nextStatus,
-      );
+      ));
       if (!result.ok) {
         toast.error(m.sessionStatus.errUpdate(result.reason));
         return;

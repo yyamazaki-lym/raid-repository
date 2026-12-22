@@ -27,6 +27,7 @@ import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
 import { importRegisteredLogs } from "@/lib/logs-import-after-register";
 import { isSubmitEnter } from "@/lib/enter-key";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 2.9 (2026-06-10) TODO #73 follow-up: native スケジュール版の FFLogs URL
@@ -149,7 +150,7 @@ export function NativeFflogsLinkPopover({
     setOptimisticAdds((prev) => [...prev, tempEntry]);
     setNewLogsInput("");
     setLogsBusy(true);
-    const r = await addNativeSessionLogsUrl(sessionId, value);
+    const r = await safeAction(addNativeSessionLogsUrl(sessionId, value));
     setLogsBusy(false);
     if (!r.ok) {
       setOptimisticAdds((prev) => prev.filter((e) => e.id !== tempId));
@@ -185,7 +186,7 @@ export function NativeFflogsLinkPopover({
       return next;
     });
     setLogsBusy(true);
-    const r = await deleteNativeSessionLogsUrl(id);
+    const r = await safeAction(deleteNativeSessionLogsUrl(id));
     setLogsBusy(false);
     if (!r.ok) {
       setPendingDeletes((prev) => {

@@ -12,6 +12,7 @@ import {
   deleteRecruitmentTemplateAction,
   setRecruitmentTemplateOrderAction,
 } from "@/lib/server/recruitment-templates-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * Read helpers + Realtime hook + 書き込み薄wrapper for `recruitment_templates`。
@@ -105,7 +106,7 @@ export async function createRecruitmentTemplate(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const lenError = validateTemplateText(input.label, input.body, locale);
   if (lenError) return { ok: false, reason: lenError };
-  return createRecruitmentTemplateAction(input);
+  return safeAction(createRecruitmentTemplateAction(input));
 }
 
 export async function updateRecruitmentTemplate(
@@ -115,7 +116,7 @@ export async function updateRecruitmentTemplate(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const lenError = validateTemplateText(patch.label, patch.body, locale);
   if (lenError) return { ok: false, reason: lenError };
-  return updateRecruitmentTemplateAction(id, patch);
+  return safeAction(updateRecruitmentTemplateAction(id, patch));
 }
 
 /**
@@ -125,13 +126,13 @@ export async function updateRecruitmentTemplate(
 export async function setRecruitmentTemplateOrder(
   orderedIds: string[],
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setRecruitmentTemplateOrderAction(orderedIds);
+  return safeAction(setRecruitmentTemplateOrderAction(orderedIds));
 }
 
 export async function deleteRecruitmentTemplate(
   id: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return deleteRecruitmentTemplateAction(id);
+  return safeAction(deleteRecruitmentTemplateAction(id));
 }
 
 /**

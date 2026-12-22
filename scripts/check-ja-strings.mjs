@@ -74,6 +74,7 @@ const BASELINE = [
   ["src/lib/schedule/attendance-summary.ts", 4, "A", "character-sheets の凡例の記号 (全 / 昼 / 夜 / 早) との突き合わせ。attendance-ui.ts の ATT_LABEL_DICT と同じキー"],
   ["src/lib/sub-tab-defs.ts", 6, "B", "SUB_TAB_DEFS.label は DB の custom label と突き合わせる既定値。表示は getSubTabDefs(locale)"],
   ["src/lib/link-site.ts", 13, "B", "LINK_SITE_LABEL / FF14_RESOURCE_LABEL は ja が正。表示は linkSiteLabel(locale) / *_EN (L-21 で Google ドキュメント系 3 件を追加)"],
+  ["src/lib/safe-action.ts", 1, "B", "通信が切れたときに画面の側が返す理由。Server Action の理由と同じく日本語が正で、英語は server-text-en.ts の辞書で訳す (check-action-failures.mjs が辞書にあることを見る)"],
 
   // ── C. Discord に送る文 ─────────────────────────────────────────────
   ["src/lib/logs-notify.ts", 6, "C", "練習ログのイベント通知。送信先は日本語コミュニティの Discord"],

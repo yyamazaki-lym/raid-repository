@@ -38,6 +38,7 @@ import { httpUrlError } from "@/lib/url-validation";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { cancelOnEscapeCapture, isSubmitEnter } from "@/lib/enter-key";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 同期式 (character-sheets / デイコード) スケジュールの登録と切替。
@@ -101,7 +102,7 @@ export function ScheduleSourceSection({
       setLoaded(true);
       if (!canEdit || list.length === 0) return;
       setRefreshing(true);
-      const refreshed = await refreshRegisteredScheduleNamesAction();
+      const refreshed = await safeAction(refreshRegisteredScheduleNamesAction());
       if (cancelled) return;
       setRefreshing(false);
       if (refreshed.ok && refreshed.changed > 0) {
@@ -116,7 +117,7 @@ export function ScheduleSourceSection({
 
   /** 一覧を保存し、server が正規化した結果で state を置き換える。 */
   const persist = async (next: RegisteredSchedule[]): Promise<boolean> => {
-    const result = await saveRegisteredSchedulesAction(next);
+    const result = await safeAction(saveRegisteredSchedulesAction(next));
     if (!result.ok) {
       toast.error(result.reason);
       return false;
@@ -145,8 +146,10 @@ export function ScheduleSourceSection({
       // 名前が取れなくても登録は進める (URL は正しいのに元サイトが一時的に
       // 落ちているだけ、ということがあるため)。「key が存在しない」と判定
       // できたときだけ登録前に止める。
-      const named = await fetchScheduleNameAction(url);
-      if (!named.ok && named.notFound) {
+      const named = await safeAction(fetchScheduleNameAction(url));
+      // (通信の失敗のときは `notFound` の無い形で来る = 名前なしで先へ進み、
+      //  下の保存が同じ理由で断られて知らせる。)
+      if (!named.ok && "notFound" in named && named.notFound) {
         setFieldError(sr(named.reason));
         return;
       }
@@ -159,7 +162,7 @@ export function ScheduleSourceSection({
       // 1 件目は自動で表示対象にする (登録しただけでは何も変わらないのは
       // 初回設定で分かりにくいため)。
       if (!activeUrl) {
-        const selected = await selectScheduleUrlAction(url);
+        const selected = await safeAction(selectScheduleUrlAction(url));
         if (selected.ok) {
           setActiveUrl(url);
           router.refresh();
@@ -172,7 +175,7 @@ export function ScheduleSourceSection({
   const onSelect = (entry: RegisteredSchedule) => {
     if (entry.url === activeUrl) return;
     startTransition(async () => {
-      const result = await selectScheduleUrlAction(entry.url);
+      const result = await safeAction(selectScheduleUrlAction(entry.url));
       if (!result.ok) {
         toast.error(result.reason);
         return;
@@ -209,7 +212,7 @@ export function ScheduleSourceSection({
 
   const onRefetchName = (entry: RegisteredSchedule) => {
     startTransition(async () => {
-      const named = await fetchScheduleNameAction(entry.url);
+      const named = await safeAction(fetchScheduleNameAction(entry.url));
       if (!named.ok) {
         toast.error(named.reason);
         return;

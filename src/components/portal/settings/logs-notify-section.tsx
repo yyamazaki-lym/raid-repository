@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
 import { CollapsibleSection, SectionBadge } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 練習ログのイベント通知設定 (W-35、2026-09-07)。
@@ -115,7 +116,7 @@ export function LogsNotifySection({
     const prev = enabled[kind];
     setEnabled((cur) => ({ ...cur, [kind]: next }));
     startTransition(async () => {
-      const r = await setLogsNotifyEnabledAction(kind, next);
+      const r = await safeAction(setLogsNotifyEnabledAction(kind, next));
       if (!r.ok) {
         setEnabled((cur) => ({ ...cur, [kind]: prev }));
         toast.error(r.reason);

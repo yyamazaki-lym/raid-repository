@@ -19,6 +19,7 @@ import {
   type DataInitResult,
 } from "@/lib/server/admin-actions";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 const CONFIRM_KEYWORD = "INITIALIZE";
 
@@ -67,10 +68,10 @@ export function DataInitConfirmDialog({
 
   const onExecute = () => {
     startRun(async () => {
-      const result = await initializeAllDataAction({
+      const result = await safeAction(initializeAllDataAction({
         deleteSettings,
         deleteLogExtras,
-      });
+      }));
       if (result.ok) {
         const total = Object.values(result.counts).reduce((a, b) => a + b, 0);
         toast.success(m.dataInit.toastDone(total));

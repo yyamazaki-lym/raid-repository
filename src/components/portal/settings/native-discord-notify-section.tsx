@@ -23,6 +23,7 @@ import {
   CollapsibleSection,
   SectionBadge,
 } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 3 + phase 4 (2026-05-08): native スケジュール Discord 通知設定。
@@ -136,7 +137,7 @@ export function NativeDiscordNotifySection({
   const onToggleOnDecision = (next: boolean) => {
     if (next === onDecision) return;
     startTransition(async () => {
-      const r = await setNativeScheduleDiscordNotifyOnDecisionAction(next);
+      const r = await safeAction(setNativeScheduleDiscordNotifyOnDecisionAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -158,7 +159,7 @@ export function NativeDiscordNotifySection({
       return;
     }
     startTransition(async () => {
-      const r = await setNativeScheduleDiscordNotifyTemplateAction(trimmed);
+      const r = await safeAction(setNativeScheduleDiscordNotifyTemplateAction(trimmed));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -184,7 +185,7 @@ export function NativeDiscordNotifySection({
   const onChangeHour = (next: string) => {
     if (next === hour) return;
     startTransition(async () => {
-      const r = await setNativeScheduleDiscordNotifyHourAction(next);
+      const r = await safeAction(setNativeScheduleDiscordNotifyHourAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -198,7 +199,7 @@ export function NativeDiscordNotifySection({
   const onToggle = (next: boolean) => {
     if (next === enabled) return;
     startTransition(async () => {
-      const r = await setNativeScheduleDiscordNotifyEnabledAction(next);
+      const r = await safeAction(setNativeScheduleDiscordNotifyEnabledAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -220,7 +221,7 @@ export function NativeDiscordNotifySection({
       return;
     }
     startTransition(async () => {
-      const r = await setNativeScheduleDiscordNotifyChannelIdAction(trimmed);
+      const r = await safeAction(setNativeScheduleDiscordNotifyChannelIdAction(trimmed));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -242,7 +243,7 @@ export function NativeDiscordNotifySection({
       return;
     }
     startTransition(async () => {
-      const r = await setNativeScheduleDiscordNotifyRoleIdAction(trimmed);
+      const r = await safeAction(setNativeScheduleDiscordNotifyRoleIdAction(trimmed));
       if (!r.ok) {
         toast.error(r.reason);
         return;

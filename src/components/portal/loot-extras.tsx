@@ -73,6 +73,7 @@ import {
 } from "@/lib/use-sortable-reorder";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * ロットタブの上に置く 2 パネル (TODO #94)。
@@ -127,18 +128,19 @@ export function LootWeeklyPanel({
 
   const setMyStatus = (status: LootWeeklyStatus) => {
     startTransition(async () => {
-      const result = await setMyLootWeeklyStatusAction({
+      const result = await safeAction(setMyLootWeeklyStatusAction({
         categoryId,
         weekStart,
         status,
         // ロスター未登録の固定でも名前が出るように、日付メモと同じ表示名を送る。
         displayName: me?.displayName || getStoredAuthorName(),
-      });
+      }));
       if (!result.ok) {
         toast.error(result.reason);
         // 2026-12-08 監査 RD-7: リセットをまたいで開いたままの画面。取り直して
         // 今の週を出す (締めた週には書かれていない)。
-        if (result.staleWeek) router.refresh();
+        // (通信の失敗のときは `staleWeek` の無い形で来る。)
+        if ("staleWeek" in result && result.staleWeek) router.refresh();
         return;
       }
       toast.success(m.lootWeekly.setDone(m.lootWeekly.statusLabel(status)));
@@ -323,8 +325,8 @@ export function BisLinksPanel({
       note: editing.note,
     };
     const result = editing.id
-      ? await updateCategoryBisLinkAction(editing.id, payload)
-      : await createCategoryBisLinkAction({ categoryId, ...payload });
+      ? await safeAction(updateCategoryBisLinkAction(editing.id, payload))
+      : await safeAction(createCategoryBisLinkAction({ categoryId, ...payload }));
     setBusy(false);
     if (!result.ok) {
       toast.error(m.crud.saveFailed(result.reason));
@@ -342,7 +344,7 @@ export function BisLinksPanel({
       destructive: true,
     });
     if (!ok) return;
-    const result = await deleteCategoryBisLinkAction(l.id);
+    const result = await safeAction(deleteCategoryBisLinkAction(l.id));
     if (!result.ok) {
       toast.error(m.crud.deleteFailed(result.reason));
       return;
@@ -412,7 +414,7 @@ export function BisLinksPanel({
       summary: null,
       reason: null,
     });
-    void fetchXivgearSummaryAction(link.url).then((r) => {
+    void safeAction(fetchXivgearSummaryAction(link.url)).then((r) => {
       setSummaryState((cur) =>
         cur && cur.linkId === link.id
           ? {
@@ -1065,11 +1067,11 @@ function BisSlotChecks({
   const toggle = (slot: string, next: boolean) => {
     setOptimistic((cur) => ({ ...cur, [slot]: next }));
     startTransition(async () => {
-      const r = await setCategoryBisSlotAction({
+      const r = await safeAction(setCategoryBisSlotAction({
         bisLinkId: link.id,
         slot,
         obtained: next,
-      });
+      }));
       if (!r.ok) {
         // 失敗 → 楽観値を取り下げて保存値の表示へ戻す (逆の値を入れて
         // おくと、保存値が変わっても付いてこない)。

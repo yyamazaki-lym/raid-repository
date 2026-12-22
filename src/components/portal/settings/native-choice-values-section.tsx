@@ -10,6 +10,7 @@ import { setNativeScheduleChoiceValuesAction } from "@/lib/server/native-schedul
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
 import { CollapsibleSection } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 2-C (2026-05-07): native スケジュール凡例 (choice values)
@@ -63,7 +64,7 @@ export function NativeChoiceValuesSection({
 
   const onSave = () => {
     startTransition(async () => {
-      const r = await setNativeScheduleChoiceValuesAction(draft);
+      const r = await safeAction(setNativeScheduleChoiceValuesAction(draft));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -89,7 +90,7 @@ export function NativeChoiceValuesSection({
       return;
     setDraft("");
     startTransition(async () => {
-      const r = await setNativeScheduleChoiceValuesAction("");
+      const r = await safeAction(setNativeScheduleChoiceValuesAction(""));
       if (!r.ok) {
         toast.error(r.reason);
         return;

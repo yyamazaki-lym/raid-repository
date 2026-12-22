@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { invalidateScheduleCache } from "@/lib/server/schedule-cache-actions";
+import { safeRead } from "@/lib/safe-action";
 import { safeHref } from "@/lib/url-safe";
 
 /**
@@ -67,7 +68,10 @@ export function ScheduleEditFrameDialog({
    * その場で新しい HTML を取る)。編集が反映されない症状 (TODO #55) を防ぐ。
    */
   const handleClose = () => {
-    void invalidateScheduleCache().then(() => router.refresh());
+    // 通信が切れて捨てられなくても、取り直しは試す (受け止めないと未処理の例外になる)。
+    void safeRead(invalidateScheduleCache(), undefined).then(() =>
+      router.refresh(),
+    );
     onClose();
   };
   // Append the appropriate hash anchor. character-sheets honors

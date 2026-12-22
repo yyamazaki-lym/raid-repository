@@ -6,6 +6,7 @@ import { MyJobPicker } from "./my-job-picker";
 import { setMyJobsAction } from "@/lib/server/my-profile-actions";
 import { useMessages } from "@/lib/i18n/client";
 import { toast } from "sonner";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * ジョブの範囲ごとの設定 (`/me` 用、L-10 2026-09-09)。
@@ -56,7 +57,7 @@ export function MyJobScopes({
       // 空で保存する = その範囲の行を消す = 既定に戻る。
       // 2026-10-01 監査 U-15: 結果を捨てて無条件に一覧から外していた。
       // 失敗したら行は DB に残るので、画面からも外さずに知らせる。
-      const res = await setMyJobsAction({ categoryId, jobs: [] });
+      const res = await safeAction(setMyJobsAction({ categoryId, jobs: [] }));
       if (!res.ok) {
         toast.error(m.myJob.clearOverrideFailed(res.reason));
         return;

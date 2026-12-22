@@ -42,6 +42,11 @@ import { FirstClearPanel } from "@/components/portal/maintenance/first-clear-pan
 import { StrategyThumbPanel } from "@/components/portal/maintenance/strategy-thumb-panel";
 import { type PostedAtBackfillResult } from "@/components/portal/maintenance/types";
 import { useMessages } from "@/lib/i18n/client";
+import {
+  safeAction,
+  safeActionOr,
+  type ActionFailure,
+} from "@/lib/safe-action";
 
 /**
  * Maintenance dropdown — gives the user one-click access to the
@@ -168,10 +173,12 @@ export function MaintenanceMenu() {
     let lastId: string | null = null;
     let durFatal: string | undefined;
     for (let iter = 0; iter < 500; iter++) {
-      const r = await backfillVideoDurationsChunk({
-        afterId: lastId,
-        forceRefresh: force,
-      });
+      // 型を書いておく: `lastId` を次の回の引数に回すので、包みの型の推論が
+      // 自分自身に戻ってしまう。
+      const r: Awaited<ReturnType<typeof backfillVideoDurationsChunk>> | ActionFailure =
+        await safeAction(
+          backfillVideoDurationsChunk({ afterId: lastId, forceRefresh: force }),
+        );
       if (!r.ok) {
         durFatal = r.reason ?? m.maintenance.unknownReason;
         break;
@@ -229,7 +236,18 @@ export function MaintenanceMenu() {
       };
     } else {
       setVideoMetaProgress({ phase: "postedAt", processed: 0, total: 0 });
-      posted = await backfillPostedAtFromDiscordChannels();
+      posted = await safeActionOr(
+        backfillPostedAtFromDiscordChannels(),
+        (reason) => ({
+          ok: false,
+          reason,
+          scannedMessages: 0,
+          scannedUrls: 0,
+          matched: 0,
+          updated: 0,
+          channels: [],
+        }),
+      );
     }
     setVideoMetaProgress(null);
     return { durations: dur, postedAt: posted };
@@ -250,10 +268,10 @@ export function MaintenanceMenu() {
     let lastId: string | null = null;
     let fatal: string | undefined;
     for (let iter = 0; iter < 500; iter++) {
-      const r = await backfillStrategyThumbnailsChunk({
-        afterId: lastId,
-        forceRefresh: force,
-      });
+      const r: Awaited<ReturnType<typeof backfillStrategyThumbnailsChunk>> | ActionFailure =
+        await safeAction(
+          backfillStrategyThumbnailsChunk({ afterId: lastId, forceRefresh: force }),
+        );
       if (!r.ok) {
         fatal = r.reason ?? m.maintenance.unknownReason;
         break;
@@ -355,7 +373,7 @@ export function MaintenanceMenu() {
     startTransition(async () => {
       try {
         if (kind === "discord") {
-          const r = await importDiscordNow();
+          const r = await safeAction(importDiscordNow());
           if (!r.ok) {
             toast.error(
               m.maintenance.toastDiscordFailed(
@@ -381,7 +399,7 @@ export function MaintenanceMenu() {
         // 2026-10-02: YouTube 再生リストからの取り込み。動画が入ったら
         // Discord と同じく続けて Logs 同期を呼ぶ。
         if (kind === "playlist") {
-          const r = await importYoutubePlaylistsNow();
+          const r = await safeAction(importYoutubePlaylistsNow());
           if (!r.ok) {
             toast.error(
               m.maintenance.toastPlaylistFailed(
@@ -446,9 +464,9 @@ export function MaintenanceMenu() {
           return;
         }
         if (kind === "firstClearForce") {
-          const r = await backfillFirstClearFromExistingVideos({
+          const r = await safeAction(backfillFirstClearFromExistingVideos({
             overwrite: true,
-          });
+          }));
           if (!r.ok) {
             toast.error(
               m.maintenance.toastScanFailed(

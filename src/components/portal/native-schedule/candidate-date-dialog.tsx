@@ -35,6 +35,7 @@ import {
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { APP_UTC_OFFSET_MS } from "@/lib/app-timezone";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 2-B: admin が native スケジュールに候補日を追加する dialog。
@@ -174,14 +175,14 @@ export function CandidateDateDialog({
       return;
     }
     startTransition(async () => {
-      const result = await createNativeScheduleSessionsBulkAction({
+      const result = await safeAction(createNativeScheduleSessionsBulkAction({
         from,
         to,
         dows,
         startTime,
         endTime,
         note: note.trim() || undefined,
-      });
+      }));
       if (!result.ok) {
         setError(sr(result.reason));
         return;
@@ -241,14 +242,14 @@ export function CandidateDateDialog({
     ).toISOString();
 
     startTransition(async () => {
-      const result = await createNativeScheduleSessionAction({
+      const result = await safeAction(createNativeScheduleSessionAction({
         rawDate,
         parsedDate,
         startTime,
         endTime,
         dayOfWeek,
         note: note.trim() || undefined,
-      });
+      }));
       if (!result.ok) {
         setError(sr(result.reason));
         return;

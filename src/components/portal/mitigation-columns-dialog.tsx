@@ -28,6 +28,7 @@ import {
 import type { SheetColumnDiagnostic } from "@/lib/sheet-csv";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction, safeActionOr } from "@/lib/safe-action";
 
 /**
  * 軽減表の「アビリティ列に名前を付ける」設定 (2026-08-30 実機報告)。
@@ -150,11 +151,10 @@ export function MitigationColumnsDialog({
    */
   const onDetect = (pick: string | null = null) => {
     startDetect(async () => {
-      const r = await detectMitigationIconsAction(
-        categoryId,
-        gid,
-        checkColumns,
-        pick,
+      // 失敗でも診断の行を出す作りなので、通信の失敗は「診断なし」の形に直す。
+      const r = await safeActionOr(
+        detectMitigationIconsAction(categoryId, gid, checkColumns, pick),
+        (reason) => ({ ok: false as const, reason, diagnostics: [] }),
       );
       setDetectLog(r.diagnostics);
       if (!r.ok) {
@@ -236,7 +236,7 @@ export function MitigationColumnsDialog({
    */
   const onClear = () => {
     startTransition(async () => {
-      const r = await setMitigationColumnLabelsAction(categoryId, gid, {});
+      const r = await safeAction(setMitigationColumnLabelsAction(categoryId, gid, {}));
       if (!r.ok) {
         toast.error(m.crud.deleteFailed(r.reason));
         return;
@@ -254,7 +254,7 @@ export function MitigationColumnsDialog({
 
   const onSave = () => {
     startTransition(async () => {
-      const r = await setMitigationColumnLabelsAction(categoryId, gid, labels);
+      const r = await safeAction(setMitigationColumnLabelsAction(categoryId, gid, labels));
       if (!r.ok) {
         toast.error(m.crud.saveFailed(r.reason));
         return;

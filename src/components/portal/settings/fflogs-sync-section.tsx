@@ -33,6 +33,7 @@ import { useServerText } from "@/lib/i18n/use-server-text";
 import { jstDateTimeString } from "@/lib/jst-date";
 import { CollapsibleSection } from "./collapsible-section";
 import { ReportDiscovery } from "./report-discovery";
+import { safeAction, safeActionOr, safeRead } from "@/lib/safe-action";
 
 /**
  * TODO #68 (2026-05-02): 詳細診断パネル (~190 行) を別 chunk に分離。
@@ -163,13 +164,19 @@ export function FflogsSyncSection({
     if (!open) return;
     let cancelled = false;
     void (async () => {
-      const [currentOauth, currentCookie, currentUsername, currentCron] =
-        await Promise.all([
+      // 通信が切れて 1 つも取れなかったときは、読み込み中の表示のまま
+      // (開き直すと取り直す)。受け止めないと未処理の例外になる。
+      const loaded = await safeRead(
+        Promise.all([
           fetchFflogsOAuthStatus(),
           getFflogsSessionCookieStatus(),
           getFflogsUsername(),
           getFflogsCronEnabled(),
-        ]);
+        ]),
+        null,
+      );
+      if (!loaded) return;
+      const [currentOauth, currentCookie, currentUsername, currentCron] = loaded;
       if (!cancelled) {
         setOauthStatus(currentOauth);
         setCookieStatus(currentCookie);
@@ -187,7 +194,7 @@ export function FflogsSyncSection({
   const onToggleCron = (next: boolean) => {
     if (cronEnabled === null || next === cronEnabled) return;
     startToggleCron(async () => {
-      const r = await setFflogsCronEnabledAction(next);
+      const r = await safeAction(setFflogsCronEnabledAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -200,7 +207,19 @@ export function FflogsSyncSection({
   const onLinkLogs = () => {
     setLogsResult(null);
     startLinkLogs(async () => {
-      const r = await linkFflogsReports();
+      // 結果をそのまま状態に入れるので、通信の失敗も同じ形 (件数 0) に直す。
+      const r = await safeActionOr(linkFflogsReports(), (reason) => ({
+        ok: false,
+        reason,
+        reportsScanned: 0,
+        videosScanned: 0,
+        matched: 0,
+        sessionsScanned: 0,
+        sessionsMatched: 0,
+        nativeSessionsScanned: 0,
+        nativeSessionsMatched: 0,
+        details: [],
+      }));
       setLogsResult(r);
       if (!r.ok) {
         toast.error(
@@ -224,7 +243,9 @@ export function FflogsSyncSection({
       );
       // 連動完了直後 — session cookie は使われていれば server 側で
       // 自動削除されているはず。UI のステータスを再フェッチ。
-      void getFflogsSessionCookieStatus().then((s) => setCookieStatus(s));
+      void safeRead(getFflogsSessionCookieStatus(), null).then((s) => {
+        if (s) setCookieStatus(s);
+      });
       router.refresh();
     });
   };
@@ -240,7 +261,7 @@ export function FflogsSyncSection({
     if (!ok) return;
     setDedupeConflicts(null);
     startDedupeLogs(async () => {
-      const r = await dedupeSessionLogs();
+      const r = await safeAction(dedupeSessionLogs());
       if (!r.ok) {
         toast.error(m.fflogsSync.toastDedupeFailed(r.reason));
         return;
@@ -310,7 +331,7 @@ export function FflogsSyncSection({
                 size="sm"
                 onClick={() => {
                   startSaveUsername(async () => {
-                    const r = await setFflogsUsernameAction(fflogsUsername);
+                    const r = await safeAction(setFflogsUsernameAction(fflogsUsername));
                     if (!r.ok) {
                       toast.error(m.fflogsSync.toastUsernameFailed(r.reason));
                       return;
@@ -396,7 +417,7 @@ export function FflogsSyncSection({
                     type="button"
                     onClick={() => {
                       startDisconnect(async () => {
-                        const r = await disconnectFflogsOAuthAction();
+                        const r = await safeAction(disconnectFflogsOAuthAction());
                         if (!r.ok) {
                           toast.error(m.fflogsSync.toastDisconnectFailed(r.reason));
                           return;
@@ -553,7 +574,7 @@ export function FflogsSyncSection({
                   size="sm"
                   onClick={() => {
                     startSaveCookie(async () => {
-                      const r = await setFflogsSessionCookie(sessionCookieInput);
+                      const r = await safeAction(setFflogsSessionCookie(sessionCookieInput));
                       if (!r.ok) {
                         toast.error(m.fflogsSync.toastCookieSaveFailed(r.reason));
                         return;
@@ -576,7 +597,7 @@ export function FflogsSyncSection({
                     size="sm"
                     onClick={() => {
                       startSaveCookie(async () => {
-                        const r = await setFflogsSessionCookie("");
+                        const r = await safeAction(setFflogsSessionCookie(""));
                         if (!r.ok) {
                           toast.error(
                             m.fflogsSync.toastCookieDeleteFailed(r.reason),

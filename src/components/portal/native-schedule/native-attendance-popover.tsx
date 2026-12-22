@@ -23,6 +23,7 @@ import {
 import { getAttendanceLabel } from "@/lib/schedule/attendance-ui";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 2-B: native スケジュールの本人専用出欠入力 popover。
@@ -127,12 +128,12 @@ export function NativeAttendancePopover({
     // 落ちる)。
     const keepTimes = symbolAllowsTimes(nextSymbol);
     startTransition(async () => {
-      const result = await upsertNativeScheduleAttendanceAction({
+      const result = await safeAction(upsertNativeScheduleAttendanceAction({
         sessionId,
         symbol: nextSymbol,
         arriveAt: keepTimes ? arriveDraft || null : null,
         leaveAt: keepTimes ? leaveDraft || null : null,
-      });
+      }));
       if (!result.ok) {
         setError(sr(result.reason));
         setPendingSymbol(null);
@@ -172,12 +173,12 @@ export function NativeAttendancePopover({
     }
     setError(null);
     startTransition(async () => {
-      const result = await upsertNativeScheduleAttendanceAction({
+      const result = await safeAction(upsertNativeScheduleAttendanceAction({
         sessionId,
         symbol: effectiveSymbol,
         arriveAt: nextArrive,
         leaveAt: nextLeave,
-      });
+      }));
       if (!result.ok) {
         setError(sr(result.reason));
         return;

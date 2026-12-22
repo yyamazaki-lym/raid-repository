@@ -34,6 +34,7 @@ import {
   deleteManualPracticeDayAction,
   saveManualPracticeDayAction,
 } from "@/lib/server/practice-log-manual-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /** 区間の選択肢 1 つ。`key` は select の値。 */
 export type ManualSegmentChoice = {
@@ -179,14 +180,14 @@ export function ManualDayDialog({
       return;
     }
     setBusy(true);
-    const r = await saveManualPracticeDayAction({
+    const r = await safeAction(saveManualPracticeDayAction({
       id: draft.id,
       categoryId,
       date: draft.date,
       segments,
       logMinutes: minutes,
       note: draft.note,
-    });
+    }));
     setBusy(false);
     if (!r.ok) {
       toast.error(m.logs.saveFailed(r.reason));
@@ -206,7 +207,7 @@ export function ManualDayDialog({
     });
     if (!ok) return;
     setBusy(true);
-    const r = await deleteManualPracticeDayAction({ id: draft.id, categoryId });
+    const r = await safeAction(deleteManualPracticeDayAction({ id: draft.id, categoryId }));
     setBusy(false);
     if (!r.ok) {
       toast.error(m.logs.saveFailed(r.reason));

@@ -20,6 +20,7 @@ import {
 } from "@/lib/server/native-schedule-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 2.1 (2026-05-12): native スケジュールの日個別 raid time を admin が編集する popover。
@@ -171,31 +172,31 @@ export function SessionTimeEditPopover({
 
     startTransition(async () => {
       if (timeChanged) {
-        const r = await updateNativeScheduleSessionTimeAction({
+        const r = await safeAction(updateNativeScheduleSessionTimeAction({
           sessionId,
           startTime: draftStart,
           endTime: draftEnd,
-        });
+        }));
         if (!r.ok) {
           setError(sr(r.reason));
           return;
         }
       }
       if (noteChanged) {
-        const r = await updateNativeScheduleSessionNoteAction({
+        const r = await safeAction(updateNativeScheduleSessionNoteAction({
           sessionId,
           note: nextNote,
-        });
+        }));
         if (!r.ok) {
           setError(sr(r.reason));
           return;
         }
       }
       if (optionalChanged) {
-        const r = await updateNativeScheduleSessionOptionalAction({
+        const r = await safeAction(updateNativeScheduleSessionOptionalAction({
           sessionId,
           isOptional: draftOptional,
-        });
+        }));
         if (!r.ok) {
           setError(sr(r.reason));
           return;
@@ -229,11 +230,11 @@ export function SessionTimeEditPopover({
   const onResetToDefault = () => {
     setError(null);
     startTransition(async () => {
-      const r = await updateNativeScheduleSessionTimeAction({
+      const r = await safeAction(updateNativeScheduleSessionTimeAction({
         sessionId,
         startTime: null,
         endTime: null,
-      });
+      }));
       if (!r.ok) {
         setError(sr(r.reason));
         return;

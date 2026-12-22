@@ -12,6 +12,7 @@ import {
 } from "@/lib/onboarding-steps";
 import { setOnboardingStepAction } from "@/lib/server/onboarding-actions";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 新規メンバーの学習パス (B-3、2026-09-08)。
@@ -77,11 +78,11 @@ export function OnboardingPathCard({
 
   const toggle = (id: OnboardingStepId, done: boolean) =>
     startTransition(async () => {
-      const r = await setOnboardingStepAction({
+      const r = await safeAction(setOnboardingStepAction({
         categoryId,
         step: id,
         done,
-      });
+      }));
       if (!r.ok) {
         toast.error(r.reason);
         return;

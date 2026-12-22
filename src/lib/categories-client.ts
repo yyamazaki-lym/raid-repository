@@ -17,6 +17,7 @@ import {
   updateCategoryStatusAction,
   type CategoryUpdatePatch,
 } from "@/lib/server/categories-actions";
+import { safeAction, safeActionOr } from "@/lib/safe-action";
 
 /**
  * Browser-side category helpers.
@@ -34,13 +35,13 @@ export async function updateCategoryStatus(
   id: string,
   status: CategoryStatus,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return updateCategoryStatusAction(id, status);
+  return safeAction(updateCategoryStatusAction(id, status));
 }
 
 export async function setCategoryOrder(
   orderedIds: string[],
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setCategoryOrderAction(orderedIds);
+  return safeAction(setCategoryOrderAction(orderedIds));
 }
 
 export async function createCategory(input: {
@@ -48,20 +49,20 @@ export async function createCategory(input: {
   name: string;
   status?: CategoryStatus;
 }): Promise<{ ok: true; category: Category } | { ok: false; reason: string }> {
-  return createCategoryAction(input);
+  return safeAction(createCategoryAction(input));
 }
 
 export async function deleteCategory(
   id: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return deleteCategoryAction(id);
+  return safeAction(deleteCategoryAction(id));
 }
 
 export async function updateCategory(
   id: string,
   patch: CategoryUpdatePatch,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return updateCategoryAction(id, patch);
+  return safeAction(updateCategoryAction(id, patch));
 }
 
 /**
@@ -77,7 +78,10 @@ export async function maybeSetFirstClearAt(
   categoryId: string,
   isoTimestamp: string,
 ): Promise<{ updated: boolean; reason?: string }> {
-  return maybeSetFirstClearAtAction(categoryId, isoTimestamp);
+  return safeActionOr(
+    maybeSetFirstClearAtAction(categoryId, isoTimestamp),
+    (reason) => ({ updated: false, reason }),
+  );
 }
 
 // Re-export so callers can import `Category`/etc. from the same module.

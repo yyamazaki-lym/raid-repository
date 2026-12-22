@@ -754,7 +754,7 @@ console.log("RF-4 呼び出し元の無い Server Action・export を戻さな�
   check(
     "催促の文面の Server Action は、あるなら設定の画面が呼んでいる",
     !reminder.includes("setAttendanceReminderTemplateAction") ||
-      reminderSection.includes("await setAttendanceReminderTemplateAction("),
+      reminderSection.includes("await safeAction(setAttendanceReminderTemplateAction("),
   );
   const categories = src("src/lib/server/categories-actions.ts");
   check("YouTube の診断の Server Action が無い", !categories.includes("diagnoseYouTubeUrl") && !categories.includes("fetchYouTubeMetaWithDebug"));

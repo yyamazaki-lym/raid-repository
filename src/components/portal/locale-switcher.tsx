@@ -3,6 +3,7 @@
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -14,6 +15,7 @@ import { LOCALES, LOCALE_LABELS, type Locale } from "@/lib/i18n/locales";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { setLocaleAction } from "@/lib/i18n/actions";
 import { LocaleFlag } from "./locale-flag";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 表示言語の切替 (2026-09-06、2026-09-07 にヘッダーへ移動 + 国旗)。
@@ -39,8 +41,15 @@ export function LocaleSwitcher({
   const select = (next: Locale) => {
     if (next === current || pending) return;
     startTransition(async () => {
-      const r = await setLocaleAction(next);
-      if (r.ok) router.refresh();
+      const r = await safeAction(setLocaleAction(next));
+      // 2026-12-22: 失敗 (通信が切れた) を知らせる。以前はここで投げたままになり、
+      // ヘッダーはポータルのエラー境界の外なので、アプリごと既定の白い画面に
+      // 替わっていた。
+      if (!r.ok) {
+        toast.error(r.reason);
+        return;
+      }
+      router.refresh();
     });
   };
 

@@ -12,6 +12,7 @@ import {
   parseRecurringDows,
 } from "@/lib/schedule/recurring-frames";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 定期枠 (W-15、2026-09-08)。
@@ -62,7 +63,7 @@ export function NativeRecurringFrameSection({
 
   const onSave = () => {
     startTransition(async () => {
-      const r = await setNativeScheduleRecurringDowsAction(draft);
+      const r = await safeAction(setNativeScheduleRecurringDowsAction(draft));
       if (!r.ok) {
         toast.error(r.reason);
         return;

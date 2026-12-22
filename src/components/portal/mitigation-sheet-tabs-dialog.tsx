@@ -17,6 +17,7 @@ import {
 import { setMitigationSheetTabsAction } from "@/lib/server/categories-actions";
 import type { SheetTab } from "@/lib/sheet-csv";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 軽減表の層タブ登録 (2026-08-30 実機報告
@@ -59,7 +60,7 @@ export function MitigationSheetTabsDialog({
       })
       .filter((r) => r.gid !== "");
     startTransition(async () => {
-      const result = await setMitigationSheetTabsAction(categoryId, cleaned);
+      const result = await safeAction(setMitigationSheetTabsAction(categoryId, cleaned));
       if (!result.ok) {
         toast.error(m.crud.saveFailed(result.reason));
         return;

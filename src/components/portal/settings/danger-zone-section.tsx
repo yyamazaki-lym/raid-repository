@@ -11,6 +11,7 @@ import { clearAllFflogsLinks } from "@/lib/server/categories-actions";
 import { DataInitConfirmDialog } from "../data-init-confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
 import { CollapsibleSection } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #66 (2026-05-02): settings-dialog.tsx 分割の一部。
@@ -68,7 +69,7 @@ export function DangerZoneSection({
                 });
                 if (!ok) return;
                 startClearLogs(async () => {
-                  const r = await clearAllFflogsLinks();
+                  const r = await safeAction(clearAllFflogsLinks());
                   if (!r.ok) {
                     toast.error(
                       m.dangerZone.toastClearFailed(

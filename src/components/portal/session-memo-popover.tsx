@@ -60,6 +60,7 @@ import {
   sortByMemoSeverity,
   type MemoSeverity,
 } from "@/lib/memo-severity";
+import { safeAction } from "@/lib/safe-action";
 
 const EMPTY_SESSION_LOGS: SessionLogEntry[] = [];
 
@@ -517,7 +518,7 @@ function MemoList({
     setOptimisticAdds((prev) => [...prev, tempEntry]);
     setNewLogsInput("");
     setLogsBusy(true);
-    const r = await addSessionLogsUrl(rawDate, value, sessionDetails);
+    const r = await safeAction(addSessionLogsUrl(rawDate, value, sessionDetails));
     setLogsBusy(false);
     if (!r.ok) {
       // Rollback: remove the optimistic row and restore the input so
@@ -562,7 +563,7 @@ function MemoList({
       return next;
     });
     setLogsBusy(true);
-    const r = await deleteSessionLogsUrl(id);
+    const r = await safeAction(deleteSessionLogsUrl(id));
     setLogsBusy(false);
     if (!r.ok) {
       setPendingDeletes((prev) => {

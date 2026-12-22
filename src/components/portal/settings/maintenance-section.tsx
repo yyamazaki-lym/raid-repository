@@ -17,6 +17,7 @@ import {
 } from "@/lib/maintenance-schedule";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { CollapsibleSection } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 公式メンテ / パッチ日程の登録 (W-30、2026-09-07)。
@@ -45,7 +46,7 @@ export function MaintenanceSection({
   useEffect(() => {
     if (!open || !canEdit || loaded) return;
     let cancelled = false;
-    void getMaintenanceWindowsAction().then((r) => {
+    void safeAction(getMaintenanceWindowsAction()).then((r) => {
       if (cancelled) return;
       setLoaded(true);
       if (r.ok) setRows(r.windows);
@@ -78,7 +79,7 @@ export function MaintenanceSection({
 
   const save = () => {
     startTransition(async () => {
-      const r = await setMaintenanceWindowsAction(rows);
+      const r = await safeAction(setMaintenanceWindowsAction(rows));
       if (!r.ok) {
         toast.error(r.reason);
         return;

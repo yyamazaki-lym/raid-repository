@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * レポートの自動発見 (W-5、2026-09-07 / L-4、2026-09-08)。
@@ -122,7 +123,7 @@ export function ReportDiscovery({
     const desired: FflogsAutoRoutes = { ...routes, [route]: next };
     setRoutes(desired);
     startTransition(async () => {
-      const r = await setFflogsReportSourceAction(desired);
+      const r = await safeAction(setFflogsReportSourceAction(desired));
       if (!r.ok) {
         setRoutes(prev);
         toast.error(r.reason);
@@ -238,7 +239,7 @@ export function ReportDiscovery({
             onClick={() => {
               const next = guildId.trim();
               startTransition(async () => {
-                const r = await setFflogsGuildIdAction(next);
+                const r = await safeAction(setFflogsGuildIdAction(next));
                 if (!r.ok) {
                   toast.error(r.reason);
                   return;
