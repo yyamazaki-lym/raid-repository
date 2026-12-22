@@ -16,7 +16,7 @@ service role は RLS を通らないが、**使っていること自体は誤り
 |------|-------------|
 | `src/lib/*-client.ts` | どのテーブルにどの操作（select/insert/update/delete）を投げているか |
 | `src/lib/supabase/` | server / browser クライアントの使い分け、cookies の扱い |
-| `src/app/api/**/route.ts`・`src/lib/server/**` | service role を使う前に、入口に合った確かめがあるか。cron は `assertCronAuth()`、admin の操作は `assertAdminResult()`、外部連携の API は `authorizeApiKey()` と範囲、Discord からの受け口は署名の検証、一般メンバーの書き込みはセッションから取った本人の `discord_id` の行だけ |
+| `src/app/api/**/route.ts`・`src/lib/server/**` | service role を使う前に、入口に合った確かめがあるか。cron は `assertCronAuth()`、admin の操作は `assertAdminResult()`、外部連携の API は `authorizeApiKey()` と範囲、Discord からの受け口は署名の検証、画面の読み取りは `requireDiscordMember()` か `requireDiscordRoles()`、一般メンバーの書き込みはセッションから取った本人の `discord_id` の行だけ。確かめなしで読む所は、その理由がコードのコメントにあるか（例: サーバー設定を読む `src/lib/supabase/app-settings.ts`） |
 | `supabase/schema.sql` | 各テーブルの `enable row level security`、`create policy` 定義 |
 
 ## レビュー手順
