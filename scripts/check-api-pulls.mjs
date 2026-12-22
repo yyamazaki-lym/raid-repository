@@ -17,6 +17,9 @@
  *   6. 読み取りの失敗 (同じ pull の判定だけ失敗したら、印なしで返す)
  *   7. 対照: 帰属で絞らない写し・ページを送らない写しでは、結果が変わる
  *      (この検査が、そこが壊れたら赤くなることの確かめ)
+ *   8. 集計の口 (`listPracticeSessions` / `getProgressSummary`) が、別のログと
+ *      同じ pull を 1 本に数える (2026-12-22。pull ごとの読み取りの印と同じ数え方)。
+ *      同じ pull を除かない写しでは 2 重になることも、同じ検査の中で見る
  *
  * 偽の DB は PostgREST と同じく、絞り・並べ・`range()` の範囲を **1 回 1000 行
  * まで** 返す。**選んだ列に関係なく行の全部の列を返す** (列の選び方に頼らず、
@@ -166,7 +169,7 @@ function makeDb(tables) {
   const state = { tables, requests: [], fail: null };
   const client = () => ({
     from(table) {
-      const q = { table, columns: null, count: false, filters: [], orders: [], range: null, single: false };
+      const q = { table, columns: null, count: false, filters: [], orders: [], range: null, limit: null, single: false };
       const run = () => {
         state.requests.push({
           table,
@@ -174,6 +177,7 @@ function makeDb(tables) {
           filters: q.filters.map((f) => [f.op, f.column, f.value]),
           orders: q.orders.map(([c, asc]) => (asc ? c : `${c} desc`)),
           range: q.range,
+          limit: q.limit,
         });
         if (state.fail?.(q)) return { data: null, error: { message: "boom (偽の DB の失敗)" }, count: null };
         const rows = (state.tables[table] ?? []).filter((r) => q.filters.every((f) => f.test(r)));
@@ -186,7 +190,8 @@ function makeDb(tables) {
         });
         const from = q.range ? q.range[0] : 0;
         const to = q.range ? q.range[1] : Infinity;
-        const data = rows.slice(from, Math.min(to + 1, from + DB_MAX_ROWS));
+        // `.limit(5000)` と書いても、返るのは 1 回の上限 (1000 行) まで。
+        const data = rows.slice(from, Math.min(to + 1, from + DB_MAX_ROWS, from + (q.limit ?? Infinity)));
         if (q.single) return { data: data[0] ?? null, error: null };
         return { data, error: null, count: q.count ? rows.length : null };
       };
@@ -206,6 +211,14 @@ function makeDb(tables) {
         in(column, values) {
           const wanted = new Set(values);
           return add("in", column, [...values], (r) => wanted.has(r[column]));
+        },
+        not(column, op, value) {
+          if (op !== "is" || value !== null) throw new Error(`偽の DB は not(${column}, ${op}, …) を知らない`);
+          return add("not.is", column, null, (r) => r[column] != null);
+        },
+        limit(n) {
+          q.limit = n;
+          return api;
         },
         order(column, opts) {
           q.orders.push([column, opts?.ascending !== false]);
@@ -386,8 +399,20 @@ try {
   const PAGING_LINE = "if (got.length < PULL_NOTE_PAGE_SIZE) break;";
   check("対照 2 を作る行が、1 か所だけある", source.split(PAGING_LINE).length - 1, 1);
   const noPaging = build(join(outDir, "nopaging"), (s) => s.replace(PAGING_LINE, "break;"));
+  // 対照 3: 日ごとの集計で、別のログと同じ pull を除かない写し (2026-12-22 より前の数え方)。
+  const SESSION_SKIP_LINE =
+    "    if (uncounted.has(pullKey({ reportCode: row.report_code, fightId: Number(row.fight_id) }))) continue;\n";
+  check("対照 3 を作る行が、1 か所だけある", source.split(SESSION_SKIP_LINE).length - 1, 1);
+  const rawSessions = build(join(outDir, "rawsessions"), (s) => s.replace(SESSION_SKIP_LINE, ""));
+  // 対照 4: 死亡の集計で、別のログと同じ pull を除かない写し。
+  const DEATH_SKIP_LINE =
+    "(r) => !uncounted.has(pullKey({ reportCode: r.report_code, fightId: Number(r.fight_id) })),";
+  check("対照 4 を作る行が、1 か所だけある", source.split(DEATH_SKIP_LINE).length - 1, 1);
+  const rawDeaths = build(join(outDir, "rawdeaths"), (s) => s.replace(DEATH_SKIP_LINE, "() => true,"));
 
-  const { listPulls } = await import(pathToFileURL(real.entry).href);
+  const { listPulls, listPracticeSessions, getProgressSummary } = await import(pathToFileURL(real.entry).href);
+  const { listPracticeSessions: listPracticeSessionsRaw } = await import(pathToFileURL(rawSessions.entry).href);
+  const { getProgressSummary: getProgressSummaryRawDeaths } = await import(pathToFileURL(rawDeaths.entry).href);
   const { listPulls: listPullsNoScope } = await import(pathToFileURL(noScope.entry).href);
   const { listPulls: listPullsNoPaging } = await import(pathToFileURL(noPaging.entry).href);
 
@@ -796,6 +821,303 @@ try {
     "MCP: 注釈は、キーに read:docs もあるときだけ付ける",
     [tool.includes(NOTES_BY_SCOPE), /includeTeamNotes:\s*true/.test(tool)],
     [true, false],
+  );
+
+  // --- 8. 集計の口 ---
+  console.log("\n8. 集計の口は、別のログと同じ pull を 1 本に数える");
+  const DUP_COLUMNS = "report_code, fight_id, encounter_id, start_ms, end_ms";
+  const isDupCheck = (q) => q.table === "fflogs_fights" && q.columns === DUP_COLUMNS;
+  // B のログにも、同じ pull の A と同じ中身 (到達フェーズ・死亡) を持たせる。
+  // 同じ pull を 2 回数えると、pull 数だけでなく到達数・死亡の数も増えるのが見える。
+  const twinOf = (f) => NIGHT_FIGHTS.find((a) => a.report_code === A && a.fight_id === f.fight_id + 1);
+  const bothDetailed = (over = {}) =>
+    NIGHT_FIGHTS.map((f) => {
+      if (f.report_code !== B) return f;
+      const twin = twinOf(f);
+      return {
+        ...f,
+        last_phase: twin.last_phase,
+        fight_percentage: twin.fight_percentage,
+        deaths: twin.deaths,
+        death_events: twin.death_events,
+        phase_transitions: twin.phase_transitions,
+        ...over,
+      };
+    });
+  const aggDb = (fights = bothDetailed()) =>
+    makeDb({ categories: CATEGORIES, fflogs_fights: [...fights, ...OTHER_FIGHTS], fflogs_pull_notes: [] });
+  const sessionsInput = (over = {}) => ({ from: null, to: null, categorySlug: "fru", page: page(), ...over });
+  const NIGHT_SESSION = {
+    sessionDate: "2026-12-20",
+    categoryId: "c-fru",
+    pulls: 6,
+    kills: 1,
+    bestLastPhase: 5,
+    bestFightPercentage: 0,
+    totalMinutes: 47,
+    phaseReachCounts: { 1: 6, 2: 6, 3: 2, 4: 1, 5: 1 },
+  };
+  const EVE_SESSION = {
+    sessionDate: "2026-12-19",
+    categoryId: "c-fru",
+    pulls: 1,
+    kills: 0,
+    bestLastPhase: 2,
+    bestFightPercentage: 60,
+    totalMinutes: 3,
+    phaseReachCounts: { 1: 1, 2: 1 },
+  };
+
+  const r8 = await run(aggDb(), sessionsInput(), listPracticeSessions);
+  check(
+    "2 人が上げた夜は、pull の多いログの 6 本だけを数える (pull 数・討伐・到達数・戦闘時間)",
+    r8.result,
+    { sessions: [NIGHT_SESSION, EVE_SESSION], total: 2 },
+  );
+  check(
+    "判定はコンテンツの全部の pull を 1 回だけ読む",
+    r8.requests.filter(isDupCheck).map((q) => [q.filters, q.range]),
+    [[[["eq", "category_id", "c-fru"]], [0, 999]]],
+  );
+  // 偽の DB は選んだ列に関係なく全部の列を返すので、鍵の列を選んでいることは照会の記録で見る
+  // (本物の DB で鍵が無いと、どの pull も「数える」になり、2 重のまま正しい形で返る)。
+  check(
+    "日ごとの集計で選ぶ列に、pull の鍵 (レポートと番号) がある",
+    r8.requests.filter((q) => q.table === "fflogs_fights" && !isDupCheck(q)).map((q) => q.columns),
+    ["report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms"],
+  );
+  const r8raw = await run(aggDb(), sessionsInput(), listPracticeSessionsRaw);
+  check(
+    "対照 3: 同じ pull を除かない写しでは、その夜が 9 本・71 分・到達数も 3 本ぶん増える",
+    r8raw.result.sessions[0],
+    { ...NIGHT_SESSION, pulls: 9, totalMinutes: 71, phaseReachCounts: { 1: 9, 2: 9, 3: 3, 4: 1, 5: 1 } },
+  );
+  const r8pulls = await run(aggDb(), input({ categorySlug: "fru", page: page(200) }));
+  check(
+    "pull ごとの読み取りで、印の無い行 (練習日のある行) の数と同じ",
+    [
+      r8pulls.result.pulls.filter((p) => p.duplicateOf === null && p.sessionDate !== null).length,
+      r8.result.sessions.reduce((sum, s) => sum + s.pulls, 0),
+    ],
+    [7, 7],
+  );
+  const r8day = await run(aggDb(), sessionsInput({ from: "2026-12-20", to: "2026-12-20" }), listPracticeSessions);
+  check("日付で絞っても同じ数え方", r8day.result, { sessions: [NIGHT_SESSION], total: 1 });
+
+  // 2 本のログで練習日が違うとき (0 時過ぎに上げ直したログ)。数えない側の日は行を作らない。
+  const laterDay = () => aggDb(bothDetailed({ session_date: "2026-12-21" }));
+  const r8late = await run(laterDay(), sessionsInput(), listPracticeSessions);
+  check(
+    "数える pull が 1 本も無い日は、行を作らない (練習日数に数えない)",
+    [r8late.result.sessions.map((s) => [s.sessionDate, s.pulls]), r8late.result.total],
+    [
+      [
+        ["2026-12-20", 6],
+        ["2026-12-19", 1],
+      ],
+      2,
+    ],
+  );
+  const r8lateOnly = await run(laterDay(), sessionsInput({ from: "2026-12-21", to: "2026-12-21" }), listPracticeSessions);
+  check(
+    "数えない側の日だけに絞っても数えない (判定は絞った行ではなく、コンテンツの全部の pull で決める)",
+    [r8lateOnly.result, r8lateOnly.requests.filter(isDupCheck).map((q) => q.filters)],
+    [{ sessions: [], total: 0 }, [[["eq", "category_id", "c-fru"]]]],
+  );
+  const r8lateRaw = await run(laterDay(), sessionsInput(), listPracticeSessionsRaw);
+  check(
+    "対照 3: 除かない写しでは、数えない側の日が 3 本の練習日として出てしまう",
+    [r8lateRaw.result.sessions.map((s) => [s.sessionDate, s.pulls]), r8lateRaw.result.total],
+    [
+      [
+        ["2026-12-21", 3],
+        ["2026-12-20", 6],
+        ["2026-12-19", 1],
+      ],
+      3,
+    ],
+  );
+
+  const r8all = await run(aggDb(), sessionsInput({ categorySlug: null }), listPracticeSessions);
+  check(
+    "コンテンツを指定しないときは、行に出たコンテンツごとに判定する (練習日の無い pull は数えない)",
+    [
+      r8all.result.sessions.map((s) => [s.sessionDate, s.categoryId, s.pulls]),
+      r8all.result.total,
+      r8all.requests.filter(isDupCheck).map((q) => q.filters[0][2]),
+    ],
+    [
+      [
+        ["2026-12-20", "c-fru", 6],
+        ["2026-12-19", "c-fru", 1],
+        ["2026-12-18", "c-m9", 1],
+      ],
+      3,
+      ["c-fru", "c-m9"],
+    ],
+  );
+  // コンテンツ未割り当てなのに練習日だけある pull。判定はコンテンツごとなので、判定せずに数える。
+  const strayDb = () =>
+    aggDb([...bothDetailed(), fight(C, 9, 9000, 120, { category_id: null, session_date: "2026-12-20" })]);
+  const r8stray = await run(strayDb(), sessionsInput({ categorySlug: null }), listPracticeSessions);
+  check(
+    "コンテンツ未割り当ての pull は、判定を読みに行かずにそのまま数える",
+    [
+      r8stray.result.sessions.map((s) => [s.sessionDate, s.categoryId, s.pulls]),
+      r8stray.requests.filter(isDupCheck).map((q) => q.filters[0][2]),
+    ],
+    [
+      [
+        ["2026-12-20", "c-fru", 6],
+        ["2026-12-20", null, 1],
+        ["2026-12-19", "c-fru", 1],
+        ["2026-12-18", "c-m9", 1],
+      ],
+      ["c-fru", "c-m9"],
+    ],
+  );
+  const r8none = await run(aggDb(), sessionsInput({ categorySlug: "no-such-content" }), listPracticeSessions);
+  check(
+    "無いコンテンツは空で返し、pull の表を読まない",
+    [r8none.result, r8none.requests.map((q) => q.table)],
+    [{ sessions: [], total: 0 }, ["categories"]],
+  );
+
+  const tally = (list, key) => Object.fromEntries([...list].map((e) => [e[key], e.count]).sort());
+  const r8sum = await run(aggDb(), "fru", getProgressSummary);
+  const s8 = r8sum.result[0];
+  check(
+    "進捗サマリー: 練習日数・pull 数・討伐数も同じ数え方",
+    [r8sum.result.length, s8.category.slug, s8.sessionCount, s8.pulls, s8.kills, s8.bestLastPhase, s8.lastSessionDate],
+    [1, "fru", 2, 7, 1, 5, "2026-12-20"],
+  );
+  check("進捗サマリー: 直近の日の一覧も同じ", s8.recentSessions, [NIGHT_SESSION, EVE_SESSION]);
+  check(
+    "進捗サマリー: 死亡の集計は、同じ死亡を 1 回だけ数える",
+    [
+      s8.recentDeaths.sessionCount,
+      s8.recentDeaths.from,
+      s8.recentDeaths.to,
+      s8.recentDeaths.pulls,
+      s8.recentDeaths.totalDeaths,
+      tally(s8.recentDeaths.byJob, "job"),
+      tally(s8.recentDeaths.byAbility, "ability"),
+    ],
+    [
+      2,
+      "2026-12-19",
+      "2026-12-20",
+      7,
+      6,
+      { Bard: 1, Dragoon: 1, Ninja: 1, Paladin: 1, Scholar: 1, WhiteMage: 1 },
+      {
+        "(unknown)": 1,
+        "Fulgent Blade": 1,
+        "Paradise Regained": 1,
+        "アク・モーン": 1,
+        "サイクロニックブレイク": 1,
+        "ダークウォタガ": 1,
+      },
+    ],
+  );
+  check(
+    "進捗サマリー: 判定はコンテンツごとに 1 回だけ読み、日ごとの集計と死亡の集計で使い回す",
+    r8sum.requests.filter(isDupCheck).length,
+    1,
+  );
+  check(
+    "進捗サマリー: 死亡の集計で選ぶ列は、pull の鍵と日付と死亡だけ",
+    r8sum.requests.filter((q) => q.table === "fflogs_fights" && q.columns.includes("death_events")).map((q) => q.columns),
+    ["report_code, fight_id, session_date, death_events"],
+  );
+  const r8sumRaw = await run(aggDb(), "fru", getProgressSummaryRawDeaths);
+  check(
+    "対照 4: 死亡の集計で同じ pull を除かない写しでは、10 本・死亡 11 件になる (日ごとの集計は 7 本のまま)",
+    [
+      r8sumRaw.result[0].recentDeaths.pulls,
+      r8sumRaw.result[0].recentDeaths.totalDeaths,
+      tally(r8sumRaw.result[0].recentDeaths.byJob, "job"),
+      r8sumRaw.result[0].pulls,
+    ],
+    [10, 11, { Bard: 1, Dragoon: 2, Ninja: 2, Paladin: 2, Scholar: 2, WhiteMage: 2 }, 7],
+  );
+  const r8sumLate = await run(laterDay(), "fru", getProgressSummary);
+  check(
+    "進捗サマリー: 数えない側の日は、最後の練習日にも死亡の集計の日にも数えない",
+    [
+      r8sumLate.result[0].lastSessionDate,
+      r8sumLate.result[0].sessionCount,
+      r8sumLate.result[0].recentDeaths.to,
+      r8sumLate.result[0].recentDeaths.sessionCount,
+    ],
+    ["2026-12-20", 2, "2026-12-20", 2],
+  );
+
+  // 判定を読めないときは、2 重に数えた数字を返さずに失敗で返す。
+  const rejectsWith = async (db, fn, args) => {
+    console.warn = () => {};
+    try {
+      await run(db, args, fn);
+      return "返ってきた";
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    } finally {
+      console.warn = warn;
+    }
+  };
+  const failDup = () => {
+    const db = aggDb();
+    db.state.fail = isDupCheck;
+    return db;
+  };
+  check(
+    "判定を読めなければ、日ごとの集計は失敗で返す (2 重の数字を返さない)",
+    await rejectsWith(failDup(), listPracticeSessions, sessionsInput()),
+    "duplicate pull check failed",
+  );
+  check(
+    "判定を読めなければ、進捗サマリーも失敗で返す",
+    await rejectsWith(failDup(), getProgressSummary, "fru"),
+    "duplicate pull check failed",
+  );
+  // pull が 1000 本を超えるコンテンツ。判定は 2 ページ目まで読む。
+  const bigFights = Array.from({ length: 1100 }, (_, i) =>
+    fight(C, i + 1, i * 300, 240, { category_id: "c-m9", session_date: "2026-12-21", encounter_id: 101 }),
+  );
+  const bigDb = () => makeDb({ categories: CATEGORIES, fflogs_fights: bigFights, fflogs_pull_notes: [] });
+  const r8big = await run(bigDb(), sessionsInput({ categorySlug: "m9s" }), listPracticeSessions);
+  check(
+    "pull が 1000 本を超えるコンテンツでは、判定を 2 ページ目まで読む",
+    [r8big.requests.filter(isDupCheck).map((q) => q.range), r8big.result.total],
+    [
+      [
+        [0, 999],
+        [1000, 1099],
+      ],
+      1,
+    ],
+  );
+  const failSecondPage = () => {
+    const db = bigDb();
+    db.state.fail = (q) => isDupCheck(q) && q.range[0] >= 1000;
+    return db;
+  };
+  check(
+    "判定の 2 ページ目だけ読めなかったときも、失敗で返す (一部の行だけで決めない)",
+    await rejectsWith(failSecondPage(), listPracticeSessions, sessionsInput({ categorySlug: "m9s" })),
+    "duplicate pull check failed",
+  );
+  console.warn = () => {};
+  let r8partial;
+  try {
+    r8partial = await run(failSecondPage(), input({ categorySlug: "m9s", page: page(5) }));
+  } finally {
+    console.warn = warn;
+  }
+  check(
+    "そのとき pull ごとの読み取りは、判定できなかったと伝える (印なしで返す)",
+    [r8partial.result.pulls.length, r8partial.result.duplicatesChecked],
+    [5, false],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

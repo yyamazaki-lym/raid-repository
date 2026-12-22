@@ -2,7 +2,7 @@ import "server-only";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchSheetTable } from "./sheet-table";
 import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
-import { fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
+import { MAX_FIGHTS, fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
 import { duplicatePulls, pullKey } from "@/lib/fflogs-duplicate-pulls";
 import {
   asDeathEvents,
@@ -123,6 +123,8 @@ export async function listCategories() {
 }
 
 type FightRow = {
+  report_code: string;
+  fight_id: number;
   category_id: string | null;
   session_date: string | null;
   kill: boolean;
@@ -144,19 +146,37 @@ export type PracticeSession = {
   phaseReachCounts: Record<string, number>;
 };
 
-/** 練習セッション一覧。fflogs_fights を日付×カテゴリで集計する。 */
-export async function listPracticeSessions(input: {
-  from: string | null;
-  to: string | null;
-  categorySlug: string | null;
-  page: PageParams;
-}): Promise<{ sessions: PracticeSession[]; total: number }> {
+/**
+ * 練習セッション一覧。fflogs_fights を日付×カテゴリで集計する。
+ *
+ * **別のログと同じ pull (同じ夜を 2 人が上げた分) は 1 本に数える** (2026-12-22)。
+ * 画面の集計と同じ決め方で、`listPulls` の `duplicateOf` が null の行と同じ数に
+ * なる。前は行のまま数えていて、そういう夜は pull 数・討伐数・戦闘時間・
+ * フェーズ別の到達数が 2 重になっていた。
+ *
+ * 数える pull が 1 本も無い日は、行を作らない (2 本のログで練習日が違うときの、
+ * 数えない側の日。画面も練習日数に数えない = `fflogs-duplicate-pulls.ts`)。
+ *
+ * `knownUncounted` は、呼ぶ側が同じコンテンツの「数えない pull」をもう読んで
+ * いるとき (`getProgressSummary`)。無ければここで読む。
+ */
+export async function listPracticeSessions(
+  input: {
+    from: string | null;
+    to: string | null;
+    categorySlug: string | null;
+    page: PageParams;
+  },
+  knownUncounted?: ReadonlySet<string>,
+): Promise<{ sessions: PracticeSession[]; total: number }> {
   const categoryId = await categoryIdBySlug(input.categorySlug);
   if (categoryId === null) return { sessions: [], total: 0 };
   const supabase = createSupabaseServiceRoleClient();
   let query = supabase
     .from("fflogs_fights")
-    .select("category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms")
+    .select(
+      "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms",
+    )
     .not("session_date", "is", null)
     .order("session_date", { ascending: false })
     .limit(5000);
@@ -165,10 +185,20 @@ export async function listPracticeSessions(input: {
   if (categoryId) query = query.eq("category_id", categoryId);
   const { data, error } = await query;
   if (error) throw new Error(error.message);
+  const rows = (data ?? []) as FightRow[];
+  // 同じ pull の判定は、日付で絞った行ではなくコンテンツの全部の pull で決める
+  // (数える側はレポートごとの pull 数で決まる)。
+  const uncounted =
+    knownUncounted ??
+    (await uncountedPullKeys([
+      ...new Set(rows.map((r) => r.category_id).filter((v): v is string => typeof v === "string")),
+    ]));
 
   const byKey = new Map<string, PracticeSession>();
-  for (const row of (data ?? []) as FightRow[]) {
+  for (const row of rows) {
     if (!row.session_date) continue;
+    // 別のログと同じ pull の、数えない側。
+    if (uncounted.has(pullKey({ reportCode: row.report_code, fightId: Number(row.fight_id) }))) continue;
     const key = `${row.session_date}|${row.category_id ?? ""}`;
     let session = byKey.get(key);
     if (!session) {
@@ -216,18 +246,34 @@ type DeathEvent = { job?: unknown; ability?: unknown; ja?: unknown };
  * 直近セッション群の死亡イベント集計 (ジョブ別・致命技別)。
  * death_events はプレイヤー名を持たない設計なので、ここでも
  * ジョブと技名の集計だけを返す (個人の特定・序列化はしない)。
+ *
+ * 別のログと同じ pull の数えない側 (`uncounted`) は、日の数にも pull 数にも
+ * 死亡の数にも入れない (2026-12-22。前は同じ死亡を 2 回数えていた)。
  */
-async function recentDeathSummary(categoryId: string, sessionLimit = 10) {
+async function recentDeathSummary(
+  categoryId: string,
+  uncounted: ReadonlySet<string>,
+  sessionLimit = 10,
+) {
   const supabase = createSupabaseServiceRoleClient();
   const { data, error } = await supabase
     .from("fflogs_fights")
-    .select("session_date, death_events")
+    .select("report_code, fight_id, session_date, death_events")
     .eq("category_id", categoryId)
     .not("session_date", "is", null)
     .order("session_date", { ascending: false })
     .limit(1000);
   if (error) throw new Error(error.message);
-  const rows = (data ?? []) as { session_date: string; death_events: unknown }[];
+  const rows = (
+    (data ?? []) as {
+      report_code: string;
+      fight_id: number;
+      session_date: string;
+      death_events: unknown;
+    }[]
+  ).filter(
+    (r) => !uncounted.has(pullKey({ reportCode: r.report_code, fightId: Number(r.fight_id) })),
+  );
   const dates: string[] = [];
   for (const r of rows) {
     if (!dates.includes(r.session_date)) dates.push(r.session_date);
@@ -277,12 +323,17 @@ export async function getProgressSummary(categorySlug: string | null) {
   const targets = categorySlug ? categories.filter((c: Row) => c.slug === categorySlug) : categories;
   const summaries = [];
   for (const category of targets) {
-    const { sessions, total } = await listPracticeSessions({
-      from: null,
-      to: null,
-      categorySlug: category.slug as string,
-      page: { limit: 200, offset: 0 },
-    });
+    // 同じ pull の判定はコンテンツごとに 1 回だけ読み、日ごとの集計と死亡の集計で使い回す。
+    const uncounted = await uncountedPullKeys([category.id as string]);
+    const { sessions, total } = await listPracticeSessions(
+      {
+        from: null,
+        to: null,
+        categorySlug: category.slug as string,
+        page: { limit: 200, offset: 0 },
+      },
+      uncounted,
+    );
     const pulls = sessions.reduce((sum, s) => sum + s.pulls, 0);
     const kills = sessions.reduce((sum, s) => sum + s.kills, 0);
     const bestPhase = sessions.reduce<number | null>(
@@ -304,7 +355,7 @@ export async function getProgressSummary(categorySlug: string | null) {
       lastSessionDate: sessions[0]?.sessionDate ?? null,
       recentSessions: sessions.slice(0, 10),
       // 直近 10 セッションの死亡集計 (ジョブ別・致命技別、名前なし)。
-      recentDeaths: await recentDeathSummary(category.id as string),
+      recentDeaths: await recentDeathSummary(category.id as string, uncounted),
     });
   }
   return summaries;
@@ -458,7 +509,9 @@ async function teamNotesForPulls(
  * 画面 (練習ログ) と同じ `duplicatePulls` を、そのコンテンツの全部の pull に
  * 掛ける。どちらを数える側にするかはレポートごとの pull 数で決まるので、
  * 返すページの行だけでは決められない。読めなかったコンテンツがあれば null
- * (呼び出し側が `duplicatesChecked: false` で返す)。
+ * (`listPulls` は `duplicatesChecked: false` で返し、集計の口は失敗で返す)。
+ * 途中のページだけ読めなかったとき (行が件数に足りない) も null にする —
+ * 一部の行だけで決めると、数える側が入れ替わったり、印が抜けたりする。
  *
  * ⚠ 画面は、レポートに混ざった別コンテンツの戦闘を外してから掛ける。ここは
  * 外さないので、そういうレポートでは数える側が画面と入れ替わることがある
@@ -474,6 +527,7 @@ async function duplicateMapForCategories(
   const out = new Map<string, string>();
   for (const paged of perCategory) {
     if (!paged) return null;
+    if (paged.rows.length < Math.min(paged.count ?? paged.rows.length, MAX_FIGHTS)) return null;
     const fights = paged.rows.map((r) => ({
       reportCode: r.report_code as string,
       fightId: Number(r.fight_id),
@@ -487,6 +541,22 @@ async function duplicateMapForCategories(
 }
 
 /**
+ * 集計に数えない pull (別のログと同じ pull の、数えない側) の鍵 (`pullKey`)。
+ *
+ * 集計の口 (`listPracticeSessions` / `getProgressSummary`) が使う。判定を
+ * 読めなければ投げる — 2 重に数えた数字を、正しい数字と同じ形で返さない
+ * (pull そのものの読み取りの失敗と同じく、呼ぶ側には失敗で返る)。
+ * コンテンツ未割り当ての pull (`category_id` が null) は、比べる相手を
+ * コンテンツで決められないので判定しない (画面にも出ない pull)。
+ */
+async function uncountedPullKeys(categoryIds: string[]): Promise<Set<string>> {
+  if (categoryIds.length === 0) return new Set();
+  const duplicateOf = await duplicateMapForCategories(categoryIds);
+  if (!duplicateOf) throw new Error("duplicate pull check failed");
+  return new Set(duplicateOf.keys());
+}
+
+/**
  * pull ごとの練習ログ (`fflogs_fights` の 1 行 = 1 pull)。新しい pull が先。
  *
  * `listPracticeSessions` が日ごとの集計を返すのに対し、こちらは 1 本ずつの
@@ -495,8 +565,9 @@ async function duplicateMapForCategories(
  * を pull 単位で読めるようにするための口。
  *
  * - `date` (1 日) を渡すとその日だけ。無ければ `from` / `to` の範囲
- * - 行は `fflogs_fights` のまま返す (`practice-sessions` の pulls と同じ数え方)。
- *   別のログと同じ pull は 2 行とも返し、数えない側に `duplicateOf` を付ける
+ * - 行は `fflogs_fights` のまま返す。別のログと同じ pull は 2 行とも返し、
+ *   数えない側に `duplicateOf` を付ける (集計の口は、印の無い行だけを数える。
+ *   `practice-sessions` の pulls は、練習日のある印の無い行の数と同じ)
  * - プレイヤー名・Discord ID・個人の注釈は返さない (`PullRecord` の注記)
  *
  * ⚠ **チーム共有の注釈は `includeTeamNotes` のときだけ読む。** 注釈は今まで
