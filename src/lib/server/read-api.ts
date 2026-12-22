@@ -146,8 +146,79 @@ export type PracticeSession = {
   phaseReachCounts: Record<string, number>;
 };
 
+/** 日ごとの集計に要る列 (pull の鍵は、別のログと同じ pull を外すのに使う)。 */
+const SESSION_FIGHT_COLUMNS =
+  "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms";
+/** 日ごとの集計の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
+const SESSION_FIGHT_PAGE_SIZE = 1000;
+
+/**
+ * 日ごとの集計に使う pull を、絞り込みに当たる分だけ全部読む (2026-12-22)。
+ *
+ * PostgREST は 1 回 1000 行までしか返さない。前は `.limit(5000)` で 1 回だけ
+ * 読んでいて、練習日のある pull が 1000 本を超えると古い日が集計から落ちていた
+ * (画面の側は 2026-09-07 に同じ形を直してある = `fetchAllCategoryFightRows`)。
+ * 1 ページ目で件数を取り、残りのページは並べて読む。
+ *
+ * 欠けた数字を、正しい数字と同じ形で返さない:
+ * - どのページの失敗も失敗で返す (読めた分だけで数えない)。件数が取れない・
+ *   読んでいる間に行が減ったときも同じ
+ * - `MAX_FIGHTS` を超える量は読まずに断る (呼ぶ側が `from` / `to` か
+ *   コンテンツで絞る)
+ *
+ * 並びは、練習日の後ろに pull の鍵まで付ける (同じ日の pull が何十本もあるので、
+ * 日付だけではページの境目で行がずれ、同じ行を 2 回読んだり抜かしたりする)。
+ * 返す行の順もこれで決まる: 同じ日に 2 つのコンテンツがあるときは、その日の
+ * 最後の pull が新しい方が先 (前は DB の返す順のままで、決まっていなかった)。
+ */
+async function fetchSessionFightRows(filter: {
+  from: string | null;
+  to: string | null;
+  categoryId: string | undefined;
+}): Promise<FightRow[]> {
+  const supabase = createSupabaseServiceRoleClient();
+  const fetchPage = (from: number, to: number, withCount: boolean) => {
+    let query = supabase
+      .from("fflogs_fights")
+      .select(SESSION_FIGHT_COLUMNS, withCount ? { count: "exact" } : undefined)
+      .not("session_date", "is", null)
+      .order("session_date", { ascending: false })
+      .order("start_ms", { ascending: false })
+      .order("fight_id", { ascending: false })
+      .order("report_code", { ascending: true })
+      .range(from, to);
+    if (filter.from) query = query.gte("session_date", filter.from);
+    if (filter.to) query = query.lte("session_date", filter.to);
+    if (filter.categoryId) query = query.eq("category_id", filter.categoryId);
+    return query;
+  };
+
+  const first = await fetchPage(0, SESSION_FIGHT_PAGE_SIZE - 1, true);
+  if (first.error) throw new Error(first.error.message);
+  if (typeof first.count !== "number") throw new Error("practice sessions count unavailable");
+  const total = first.count;
+  if (total > MAX_FIGHTS) {
+    throw new Error("too many pulls to aggregate; narrow the range with from/to or category");
+  }
+  const rows = (first.data ?? []) as unknown as FightRow[];
+  const starts: number[] = [];
+  for (let from = SESSION_FIGHT_PAGE_SIZE; from < total; from += SESSION_FIGHT_PAGE_SIZE) starts.push(from);
+  const pages = await Promise.all(
+    starts.map((from) => fetchPage(from, Math.min(from + SESSION_FIGHT_PAGE_SIZE, total) - 1, false)),
+  );
+  for (const page of pages) {
+    if (page.error) throw new Error(page.error.message);
+    rows.push(...((page.data ?? []) as unknown as FightRow[]));
+  }
+  if (rows.length < total) throw new Error("practice sessions read was incomplete");
+  return rows;
+}
+
 /**
  * 練習セッション一覧。fflogs_fights を日付×カテゴリで集計する。
+ *
+ * 絞り込みに当たる pull は全部読む (`fetchSessionFightRows`。2026-12-22 より前は
+ * 新しい 1000 本だけを数えていた)。
  *
  * **別のログと同じ pull (同じ夜を 2 人が上げた分) は 1 本に数える** (2026-12-22)。
  * 画面の集計と同じ決め方で、`listPulls` の `duplicateOf` が null の行と同じ数に
@@ -171,21 +242,7 @@ export async function listPracticeSessions(
 ): Promise<{ sessions: PracticeSession[]; total: number }> {
   const categoryId = await categoryIdBySlug(input.categorySlug);
   if (categoryId === null) return { sessions: [], total: 0 };
-  const supabase = createSupabaseServiceRoleClient();
-  let query = supabase
-    .from("fflogs_fights")
-    .select(
-      "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms",
-    )
-    .not("session_date", "is", null)
-    .order("session_date", { ascending: false })
-    .limit(5000);
-  if (input.from) query = query.gte("session_date", input.from);
-  if (input.to) query = query.lte("session_date", input.to);
-  if (categoryId) query = query.eq("category_id", categoryId);
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as FightRow[];
+  const rows = await fetchSessionFightRows({ from: input.from, to: input.to, categoryId });
   // 同じ pull の判定は、日付で絞った行ではなくコンテンツの全部の pull で決める
   // (数える側はレポートごとの pull 数で決まる)。
   const uncounted =
