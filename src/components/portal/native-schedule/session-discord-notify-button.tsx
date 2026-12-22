@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { notifyNativeScheduleSessionAction } from "@/lib/server/native-schedule-actions";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 3 (2026-05-08): native セッションを Discord に手動通知する admin button。
@@ -44,7 +45,7 @@ export function SessionDiscordNotifyButton({
       return;
     }
     startTransition(async () => {
-      const r = await notifyNativeScheduleSessionAction(sessionId);
+      const r = await safeAction(notifyNativeScheduleSessionAction(sessionId));
       if (!r.ok) {
         toast.error(m.discordNotify.errFailed(r.reason));
         return;

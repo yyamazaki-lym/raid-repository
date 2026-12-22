@@ -30,6 +30,7 @@ import {
   type CategoryLinkKind,
   type CategoryLinkRow,
 } from "@/lib/supabase/types";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * Client wrappers + Realtime hook for `category_links`.
@@ -51,7 +52,7 @@ export async function createCategoryLink(input: {
   description?: string;
   logsUrl?: string | null;
 }): Promise<{ ok: true; link: CategoryLink } | { ok: false; reason: string }> {
-  const created = await createCategoryLinkAction(input);
+  const created = await safeAction(createCategoryLinkAction(input));
   if (!created.ok) return created;
   // server action returns id only; refetch the row so callers get the
   // full CategoryLink shape (CategoryLinkRow → CategoryLink mapping).
@@ -109,13 +110,13 @@ export async function updateCategoryLink(
     logs_url: string | null;
   }>,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return updateCategoryLinkAction(id, patch);
+  return safeAction(updateCategoryLinkAction(id, patch));
 }
 
 export async function deleteCategoryLink(
   id: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return deleteCategoryLinkAction(id);
+  return safeAction(deleteCategoryLinkAction(id));
 }
 
 // =========================================================
@@ -128,14 +129,14 @@ export async function addDiscordLinkBlocklist(
   categoryId: string,
   url: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return addCategoryDiscordBlocklistAction(categoryId, url);
+  return safeAction(addCategoryDiscordBlocklistAction(categoryId, url));
 }
 
 /** 除外リストの 1 行を解除。 */
 export async function removeDiscordLinkBlocklist(
   id: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return removeCategoryDiscordBlocklistAction(id);
+  return safeAction(removeCategoryDiscordBlocklistAction(id));
 }
 
 /** カテゴリの除外リストを取得 (管理 UI 用)。 */
@@ -145,14 +146,14 @@ export async function fetchDiscordLinkBlocklist(
   | { ok: true; items: CategoryDiscordBlocklistRow[] }
   | { ok: false; reason: string }
 > {
-  return listCategoryDiscordBlocklistAction(categoryId);
+  return safeAction(listCategoryDiscordBlocklistAction(categoryId));
 }
 
 export async function setCategoryLinkFavorite(
   id: string,
   isFavorite: boolean,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setCategoryLinkFavoriteAction(id, isFavorite);
+  return safeAction(setCategoryLinkFavoriteAction(id, isFavorite));
 }
 
 /**
@@ -162,7 +163,7 @@ export async function setCategoryLinkFavorite(
 export async function setCategoryLinkOrder(
   orderedIds: string[],
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setCategoryLinkOrderAction(orderedIds);
+  return safeAction(setCategoryLinkOrderAction(orderedIds));
 }
 
 /**
@@ -245,20 +246,20 @@ export async function createGphotoEntry(input: {
   | { ok: true; kind: "single"; linkId: string }
   | { ok: false; reason: string }
 > {
-  return createGphotoEntryAction(input);
+  return safeAction(createGphotoEntryAction(input));
 }
 
 export async function syncGphotoAlbum(albumId: string): Promise<
   | { ok: true; added: number; removed: number; total: number }
   | { ok: false; reason: string }
 > {
-  return syncGphotoAlbumAction(albumId);
+  return safeAction(syncGphotoAlbumAction(albumId));
 }
 
 export async function deleteGphotoAlbum(
   albumId: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return deleteGphotoAlbumAction(albumId);
+  return safeAction(deleteGphotoAlbumAction(albumId));
 }
 
 function sortAlbums(albums: CategoryGphotoAlbum[]): CategoryGphotoAlbum[] {

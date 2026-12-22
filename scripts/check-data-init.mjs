@@ -254,7 +254,7 @@ try {
   {
     const dialog = read("src/components/portal/data-init-confirm-dialog.tsx");
     check("既定は、設定を消す・3 表は消さない", [/useState\(true\);\s*const \[deleteLogExtras, setDeleteLogExtras\] = useState\(false\);/.test(dialog), /const \[deleteSettings, setDeleteSettings\] = useState\(true\);/.test(dialog)], [true, true]);
-    check("選んだ範囲を Action に渡す", /await initializeAllDataAction\(\{\s*deleteSettings,\s*deleteLogExtras,\s*\}\);/.test(dialog), true);
+    check("選んだ範囲を Action に渡す", /await safeAction\(initializeAllDataAction\(\{\s*deleteSettings,\s*deleteLogExtras,\s*\}\)\);/.test(dialog), true);
     check("閉じたら既定に戻す (前に選んだ範囲が次に開いたときに残らない)", /const reset = \(\) => \{[\s\S]{0,120}setDeleteSettings\(true\);\s*setDeleteLogExtras\(false\);\s*\};/.test(dialog), true);
     check("実行の直前の画面に、選んだ範囲をもう一度出す", ["summarySettingsDelete", "summarySettingsKeep", "summaryLogExtrasDelete", "summaryLogExtrasKeep"].filter((k) => !dialog.includes(`m.dataInit.${k}`)), []);
   }

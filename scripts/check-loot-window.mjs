@@ -157,7 +157,7 @@ console.log("\n配線 (RB-5 / RD-7)");
     true,
   );
   const client = read("src/components/portal/loot-extras.tsx");
-  check("画面は週が切り替わった失敗を出して取り直す", /toast\.error\(result\.reason\);\s*(\/\/[^\n]*\n\s*)*if \(result\.staleWeek\) router\.refresh\(\);/.test(client), true);
+  check("画面は週が切り替わった失敗を出して取り直す", /toast\.error\(result\.reason\);\s*(\/\/[^\n]*\n\s*)*if \("staleWeek" in result && result\.staleWeek\) router\.refresh\(\);/.test(client), true);
 }
 
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);

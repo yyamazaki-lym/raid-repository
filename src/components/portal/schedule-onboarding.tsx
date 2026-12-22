@@ -12,6 +12,7 @@ import { setScheduleUrlAction } from "@/lib/server/categories-actions";
 import { httpUrlError } from "@/lib/url-validation";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * Onboarding card shown on the schedule page when no source URL is configured.
@@ -40,7 +41,7 @@ export function ScheduleOnboarding() {
       return;
     }
     setBusy(true);
-    const result = await setScheduleUrlAction(url);
+    const result = await safeAction(setScheduleUrlAction(url));
     setBusy(false);
     if (!result.ok) {
       setError(result.reason ? sr(result.reason) : m.onboarding.saveFailed);

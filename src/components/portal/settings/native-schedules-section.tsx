@@ -35,6 +35,7 @@ import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { cancelOnEscapeCapture, isSubmitEnter } from "@/lib/enter-key";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 自前スケジュール (native) の一覧と切替 (2026-09-18 段階 1)。
@@ -100,7 +101,7 @@ export function NativeSchedulesSection({
     }
     setFieldError(null);
     startTransition(async () => {
-      const r = await createNativeScheduleAction(name);
+      const r = await safeAction(createNativeScheduleAction(name));
       if (!r.ok) {
         setFieldError(sr(r.reason));
         return;
@@ -114,7 +115,7 @@ export function NativeSchedulesSection({
   const onSelect = (row: NativeScheduleRow) => {
     if (row.id === activeScheduleId) return;
     startTransition(async () => {
-      const r = await selectNativeScheduleAction(row.id);
+      const r = await safeAction(selectNativeScheduleAction(row.id));
       if (!r.ok) {
         toast.error(sr(r.reason));
         return;
@@ -133,7 +134,7 @@ export function NativeSchedulesSection({
       return;
     }
     startTransition(async () => {
-      const r = await renameNativeScheduleAction(row.id, name);
+      const r = await safeAction(renameNativeScheduleAction(row.id, name));
       if (!r.ok) {
         // 2026-12-08 監査 RC-9: 失敗したら編集欄を開いたまま入力を残す
         // (以前は保存前に閉じていて、打ち直しになっていた)。
@@ -165,7 +166,7 @@ export function NativeSchedulesSection({
     )
       return;
     startTransition(async () => {
-      const r = await deleteNativeScheduleAction(row.id);
+      const r = await safeAction(deleteNativeScheduleAction(row.id));
       if (!r.ok) {
         toast.error(sr(r.reason));
         return;
@@ -216,7 +217,7 @@ export function NativeSchedulesSection({
     });
     if (!ok) return;
     startTransition(async () => {
-      const r = await clearNativeScheduleSessionsAction(row.id, c.sessions);
+      const r = await safeAction(clearNativeScheduleSessionsAction(row.id, c.sessions));
       if (!r.ok) {
         toast.error(sr(r.reason));
         return;

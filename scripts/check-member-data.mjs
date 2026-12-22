@@ -109,11 +109,12 @@ try {
   {
     const ui = readFileSync("src/components/portal/settings/native-members-section.tsx", "utf8");
     const body = ui.slice(ui.indexOf("const onDelete = async"), ui.indexOf("const onDelete = async") + 3000);
-    const iCounts = body.indexOf("await getMemberDataCountsAction(");
+    // 2026-12-22: 呼び出しは、通信の失敗を受け止める包み (safeAction) を通す。
+    const iCounts = body.indexOf("await safeAction(getMemberDataCountsAction(");
     const iAbort = body.indexOf("if (!counts.ok) {");
     const iConfirm = body.indexOf("purge = await confirm({");
-    const iPurge = body.indexOf("await purgeMemberPersonalDataAction(");
-    const iDelete = body.indexOf("await deleteNativeScheduleMemberAction(");
+    const iPurge = body.indexOf("await safeAction(purgeMemberPersonalDataAction(");
+    const iDelete = body.indexOf("await safeAction(deleteNativeScheduleMemberAction(");
     check("件数 → 確認 → 整理 → 削除 の順", iCounts > 0 && iConfirm > iCounts && iPurge > iConfirm && iDelete > iPurge, true);
     check("件数が読めなければ削除しない", iAbort > iCounts && /if \(!counts\.ok\) \{\s*toast\.error\(counts\.reason\);\s*return;/.test(body), true);
     check("整理は確認で選んだときだけ", /let purge = false;/.test(body) && /if \(purge\) \{/.test(body), true);

@@ -8,6 +8,7 @@ import { useConfirm } from "@/components/portal/confirm-dialog";
 import { excludePastSessionAction } from "@/lib/server/categories-actions";
 import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 2.9 (2026-08-24): 過去ログ (詳細表) の admin 専用ゴミ箱アイコン。
@@ -72,7 +73,7 @@ export function PastSessionRemoveButton({
       return;
     }
     startTransition(async () => {
-      const r = await excludePastSessionAction({ rawDate, sessionDetails });
+      const r = await safeAction(excludePastSessionAction({ rawDate, sessionDetails }));
       if (!r.ok) {
         toast.error(m.pastRemove.errFailed(r.reason));
         return;

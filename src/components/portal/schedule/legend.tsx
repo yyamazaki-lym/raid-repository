@@ -26,6 +26,7 @@ import {
   buildAttendanceLegend,
 } from "@/lib/schedule/attendance-ui";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 export function Legend({
   hasUltimateClear = false,
@@ -134,7 +135,7 @@ export function Legend({
     });
     if (!ok) return;
     setDedupingLogs(true);
-    const r = await dedupeSessionLogs();
+    const r = await safeAction(dedupeSessionLogs());
     setDedupingLogs(false);
     if (!r.ok) {
       toast.error(m.legend.dedupeFailed(r.reason));

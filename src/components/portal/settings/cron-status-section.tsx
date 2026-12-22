@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { CollapsibleSection, SectionBadge } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 自動処理 (cron) の最終実行と成否 (2026-10-01 監査 F-2)。admin のみ。
@@ -95,7 +96,7 @@ export function CronStatusSection({
     const prev = alertEnabled;
     setAlertEnabled(next);
     startTransition(async () => {
-      const r = await setCronAlertEnabledAction(next);
+      const r = await safeAction(setCronAlertEnabledAction(next));
       if (!r.ok) {
         setAlertEnabled(prev);
         toast.error(r.reason);

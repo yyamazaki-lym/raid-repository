@@ -19,6 +19,7 @@ import {
   removeCategoryLinkTagAction,
   setCategoryLinkReadAction,
 } from "@/lib/server/category-link-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 攻略リンクカードの下段: 既読 (W-27) + タグ (B-1)。2026-09-07。
@@ -76,7 +77,7 @@ export function LinkCardFooter({
 
   const setRead = (next: boolean) => {
     startTransition(async () => {
-      const result = await setCategoryLinkReadAction(linkId, next);
+      const result = await safeAction(setCategoryLinkReadAction(linkId, next));
       if (!result.ok) {
         toast.error(m.linkCard.readFailed(result.reason));
         return;
@@ -93,14 +94,14 @@ export function LinkCardFooter({
     setDraft("");
     setAdding(false);
     startTransition(async () => {
-      const result = await addCategoryLinkTagAction(linkId, value);
+      const result = await safeAction(addCategoryLinkTagAction(linkId, value));
       if (!result.ok) toast.error(m.linkCard.tagFailed(result.reason));
     });
   };
 
   const removeTag = (label: string) => {
     startTransition(async () => {
-      const result = await removeCategoryLinkTagAction(linkId, label);
+      const result = await safeAction(removeCategoryLinkTagAction(linkId, label));
       if (!result.ok) toast.error(m.linkCard.tagFailed(result.reason));
     });
   };

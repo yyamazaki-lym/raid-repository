@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
 import { CollapsibleSection, SectionBadge } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 画面のエラーの記録 (2026-12-14)。admin のみ。
@@ -97,7 +98,7 @@ export function ClientErrorsSection({
     )
       return;
     startTransition(async () => {
-      const r = await clearClientErrorsAction();
+      const r = await safeAction(clearClientErrorsAction());
       if (!r.ok) {
         toast.error(r.reason);
         return;

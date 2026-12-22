@@ -11,6 +11,7 @@ import {
 import { fetchBossDamageTimelineAction } from "@/lib/server/boss-damage-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 軽減表の雛形 (W-10 + W-9 の x 軸、2026-09-08)。
@@ -58,7 +59,7 @@ export function MitigationDraftPanel({
         type="button"
         onClick={() => {
           setState({ kind: "loading" });
-          void fetchBossDamageTimelineAction(reportCode, fightId).then((r) => {
+          void safeAction(fetchBossDamageTimelineAction(reportCode, fightId)).then((r) => {
             if (!r.ok) setState({ kind: "error", reason: sr(r.reason) });
             else setState({ kind: "ready", rows: r.rows, truncated: r.truncated });
           });

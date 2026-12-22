@@ -40,6 +40,7 @@ import { formatClock } from "@/lib/fflogs-url";
 import { APP_TIME_ZONE, APP_UTC_OFFSET_ISO } from "@/lib/app-timezone";
 import { type OffsetTarget } from "./video-link";
 import { OffsetNudge, VideoSyncPanel } from "./video-sync-panel";
+import { safeAction } from "@/lib/safe-action";
 
 export function OffsetDialog({
   target,
@@ -68,14 +69,14 @@ export function OffsetDialog({
       return;
     }
     setBusy(true);
-    const result = await setReportVideoAction({
+    const result = await safeAction(setReportVideoAction({
       // id なし = このレポートに動画を 1 本追加 (2026-09-07)。
       id: target.id,
       reportCode: target.reportCode,
       videoUrl: target.videoUrl.trim() || null,
       offsetSeconds: Math.trunc(offset),
       label: target.label.trim() || null,
-    });
+    }));
     setBusy(false);
     if (!result.ok) {
       toast.error(m.logs.saveFailed(result.reason));
@@ -98,7 +99,7 @@ export function OffsetDialog({
     });
     if (!ok) return;
     setBusy(true);
-    const result = await deleteReportVideoAction(target.id);
+    const result = await safeAction(deleteReportVideoAction(target.id));
     setBusy(false);
     if (!result.ok) {
       toast.error(m.logs.saveFailed(result.reason));
@@ -134,7 +135,7 @@ export function OffsetDialog({
     setLooking(true);
     let result: Awaited<ReturnType<typeof suggestVideoForReportAction>>;
     try {
-      result = await suggestVideoForReportAction(started.reportCode);
+      result = await safeAction(suggestVideoForReportAction(started.reportCode));
     } finally {
       setLooking(false);
     }
@@ -167,7 +168,7 @@ export function OffsetDialog({
     setLooking(true);
     let result: Awaited<ReturnType<typeof fetchVideoTitleAction>>;
     try {
-      result = await fetchVideoTitleAction(started.videoUrl);
+      result = await safeAction(fetchVideoTitleAction(started.videoUrl));
     } finally {
       setLooking(false);
     }

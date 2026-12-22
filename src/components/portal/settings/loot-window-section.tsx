@@ -14,6 +14,7 @@ import {
   CollapsibleSection,
   SectionBadge,
 } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 週制限の消化ウィンドウ設定 (W-33 ②、2026-09-07)。
@@ -42,7 +43,7 @@ export function LootWindowSection({
   useEffect(() => {
     if (!open || !canEdit || loaded) return;
     let cancelled = false;
-    void getLootWindowWeeksAction().then((r) => {
+    void safeAction(getLootWindowWeeksAction()).then((r) => {
       if (cancelled) return;
       setLoaded(true);
       if (r.ok) setWeeks(r.weeks);
@@ -59,7 +60,7 @@ export function LootWindowSection({
     const prev = weeks;
     setWeeks(next);
     startTransition(async () => {
-      const r = await setLootWindowWeeksAction(next);
+      const r = await safeAction(setLootWindowWeeksAction(next));
       if (!r.ok) {
         setWeeks(prev);
         toast.error(r.reason);

@@ -21,6 +21,7 @@ import type { AttendanceMismatch } from "@/lib/schedule/attendance-actuals";
 import { humanizeFflogsSyncReason } from "@/lib/fflogs-sync-reason";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 出席サマリー (W-19、2026-09-08)。
@@ -60,7 +61,7 @@ export function AttendanceSummaryDialog() {
   const [refetchMode, setRefetchMode] = useState<"unmatched" | "all" | null>(null);
 
   const load = async () => {
-    const r = await fetchAttendanceSummaryAction();
+    const r = await safeAction(fetchAttendanceSummaryAction());
     if (!r.ok) {
       setError(sr(r.reason));
       setData(null);
@@ -90,7 +91,7 @@ export function AttendanceSummaryDialog() {
   const onRefetch = (includeMatched: boolean) => {
     setRefetchMode(includeMatched ? "all" : "unmatched");
     startRefetch(async () => {
-      const r = await refetchUnmatchedAttendanceAction({ includeMatched });
+      const r = await safeAction(refetchUnmatchedAttendanceAction({ includeMatched }));
       if (!r.ok) {
         toast.error(sr(r.reason));
         return;

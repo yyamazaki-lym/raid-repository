@@ -6,6 +6,7 @@ import {
   setScheduleTopTextOverrideAction,
   clearScheduleTopTextOverrideAction,
 } from "@/lib/server/schedule-top-text-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 運用ルール / 注意事項 (スケジュールページ上部の `topText`) の
@@ -37,7 +38,7 @@ export async function setScheduleTopTextOverride(
   // 監査バッチC #18 (2026-06-24): anon 直書きから Server Action 経由に移行
   // (categories と同じ assertAdminResult ゲート + RLS の二層)。空文字→delete /
   // それ以外→upsert の分岐は action 側に集約。
-  return setScheduleTopTextOverrideAction(raw);
+  return safeAction(setScheduleTopTextOverrideAction(raw));
 }
 
 export async function getScheduleTopTextOverride(): Promise<string | null> {
@@ -54,7 +55,7 @@ export async function getScheduleTopTextOverride(): Promise<string | null> {
 export async function clearScheduleTopTextOverride(): Promise<
   { ok: true } | { ok: false; reason: string }
 > {
-  return clearScheduleTopTextOverrideAction();
+  return safeAction(clearScheduleTopTextOverrideAction());
 }
 
 /* `SCHEDULE_TOP_TEXT_OVERRIDE_KEY` は `schedule-top-text-keys.ts` で定義し、

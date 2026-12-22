@@ -20,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { updateNativeScheduleMemberCommentAction } from "@/lib/server/native-schedule-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 2.1 (2026-05-12) PR3-D + follow-ups: native スケジュールのメンバー全体コメント
@@ -178,9 +179,9 @@ export function NativeMemberCommentPopover({
       return;
     }
     startTransition(async () => {
-      const result = await updateNativeScheduleMemberCommentAction({
+      const result = await safeAction(updateNativeScheduleMemberCommentAction({
         comment: trimmed || null,
-      });
+      }));
       if (!result.ok) {
         setError(sr(result.reason));
         return;

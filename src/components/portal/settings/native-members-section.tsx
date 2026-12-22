@@ -29,6 +29,7 @@ import {
   normalizeScheduleAliases,
   splitScheduleAliasInput,
 } from "@/lib/schedule/attendance-sync-symbols";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 2-C (2026-05-07): native スケジュール member CRUD section。
@@ -182,11 +183,11 @@ export function NativeMembersSection({
       return;
     }
     startTransition(async () => {
-      const r = await addNativeScheduleMemberAction({
+      const r = await safeAction(addNativeScheduleMemberAction({
         discordUserId,
         displayName,
         sortOrder,
-      });
+      }));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -260,10 +261,10 @@ export function NativeMembersSection({
       return;
     }
     startTransition(async () => {
-      const r = await updateNativeScheduleMemberAction(
+      const r = await safeAction(updateNativeScheduleMemberAction(
         mem.discord_user_id,
         patch,
-      );
+      ));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -277,9 +278,9 @@ export function NativeMembersSection({
 
   const onToggleActive = (mem: NativeMemberRowFull, next: boolean) => {
     startTransition(async () => {
-      const r = await updateNativeScheduleMemberAction(mem.discord_user_id, {
+      const r = await safeAction(updateNativeScheduleMemberAction(mem.discord_user_id, {
         isActive: next,
-      });
+      }));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -310,7 +311,7 @@ export function NativeMembersSection({
     // 2026-10-01 監査 F-4: FK の無い表に残る関連データの件数を見せ、
     // 消すかどうかを選んでもらう (既定 = 「残す」、schema の設計どおり)。
     // 件数が読めなければ削除しない (何が残るか分からないまま消さない)。
-    const counts = await getMemberDataCountsAction(mem.discord_user_id);
+    const counts = await safeAction(getMemberDataCountsAction(mem.discord_user_id));
     if (!counts.ok) {
       toast.error(counts.reason);
       return;
@@ -332,14 +333,14 @@ export function NativeMembersSection({
       if (purge) {
         // メンバー行より先に消す (途中で失敗しても、メンバーが残っていれば
         // もう一度削除からやり直せる)。
-        const p = await purgeMemberPersonalDataAction(mem.discord_user_id);
+        const p = await safeAction(purgeMemberPersonalDataAction(mem.discord_user_id));
         if (!p.ok) {
           toast.error(p.reason);
           return;
         }
         toast.success(m.nativeMembers.toastPurged(p.affected));
       }
-      const r = await deleteNativeScheduleMemberAction(mem.discord_user_id);
+      const r = await safeAction(deleteNativeScheduleMemberAction(mem.discord_user_id));
       if (!r.ok) {
         toast.error(r.reason);
         return;

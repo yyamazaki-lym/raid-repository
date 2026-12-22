@@ -38,6 +38,7 @@ import {
   CollapsibleSection,
   SectionBadge,
 } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 出欠催促の設定 (2026-08-30、調査 第3回 D-3)。
@@ -86,7 +87,7 @@ export function AttendanceReminderSection({
   useEffect(() => {
     if (!open || !canEdit || loaded) return;
     let cancelled = false;
-    void getAttendanceReminderSettingsAction().then((r) => {
+    void safeAction(getAttendanceReminderSettingsAction()).then((r) => {
       if (cancelled) return;
       setLoaded(true);
       if (!r.ok) return;
@@ -106,7 +107,7 @@ export function AttendanceReminderSection({
   const onSaveCadence = (cadence: ReminderCadence) => {
     if ((settings?.cadence ?? "once") === cadence) return;
     startTransition(async () => {
-      const r = await setAttendanceReminderCadenceAction(cadence);
+      const r = await safeAction(setAttendanceReminderCadenceAction(cadence));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -134,7 +135,7 @@ export function AttendanceReminderSection({
 
   const onToggle = (next: boolean) => {
     startTransition(async () => {
-      const r = await setAttendanceReminderEnabledAction(next);
+      const r = await safeAction(setAttendanceReminderEnabledAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -150,7 +151,7 @@ export function AttendanceReminderSection({
   // W-21 (2026-10-05): 回答ボタン。押した時点で保存する (ON/OFF と同じ)。
   const onToggleButtons = (next: boolean) => {
     startTransition(async () => {
-      const r = await setAttendanceReminderButtonsAction(next);
+      const r = await safeAction(setAttendanceReminderButtonsAction(next));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -167,9 +168,9 @@ export function AttendanceReminderSection({
     const lead = Number.parseInt(leadDraft, 10);
     startTransition(async () => {
       const results = await Promise.all([
-        setAttendanceReminderChannelAction(channelDraft),
-        setAttendanceReminderHourAction(hour),
-        setAttendanceReminderLeadDaysAction(lead),
+        safeAction(setAttendanceReminderChannelAction(channelDraft)),
+        safeAction(setAttendanceReminderHourAction(hour)),
+        safeAction(setAttendanceReminderLeadDaysAction(lead)),
       ]);
       const failed = results.find((r) => !r.ok);
       if (failed && !failed.ok) {
@@ -191,8 +192,8 @@ export function AttendanceReminderSection({
         discordUserId,
       }));
       const [mapResult, excludedResult] = await Promise.all([
-        setAttendanceReminderMemberMapAction(entries),
-        setAttendanceReminderExcludedAction(excludedDraft),
+        safeAction(setAttendanceReminderMemberMapAction(entries)),
+        safeAction(setAttendanceReminderExcludedAction(excludedDraft)),
       ]);
       if (!mapResult.ok) {
         toast.error(mapResult.reason);
@@ -217,7 +218,7 @@ export function AttendanceReminderSection({
       return;
     }
     startTransition(async () => {
-      const r = await setAttendanceReminderTemplateAction(value);
+      const r = await safeAction(setAttendanceReminderTemplateAction(value));
       if (!r.ok) {
         toast.error(r.reason);
         return;
@@ -235,7 +236,7 @@ export function AttendanceReminderSection({
 
   const onPreview = () => {
     startPreview(async () => {
-      const r = await previewAttendanceReminderAction();
+      const r = await safeAction(previewAttendanceReminderAction());
       setPreviewChecked(true);
       if (!r.ok) {
         toast.error(r.reason);
@@ -248,7 +249,7 @@ export function AttendanceReminderSection({
 
   const onSendNow = () => {
     startSend(async () => {
-      const r = await sendAttendanceReminderNowAction();
+      const r = await safeAction(sendAttendanceReminderNowAction());
       if (!r.ok) {
         toast.error(m.attendanceReminder.toastSendFailed(r.reason));
         return;

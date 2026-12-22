@@ -9,6 +9,7 @@ import { setScheduleSourceModeAction } from "@/lib/server/categories-actions";
 import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 1 (2026-05-07): スケジュールソースモード選択 section。
@@ -82,7 +83,7 @@ export function ScheduleSourceModeSection({
     setMode(next);
     onModeChange?.(next);
     startTransition(async () => {
-      const result = await setScheduleSourceModeAction(next);
+      const result = await safeAction(setScheduleSourceModeAction(next));
       if (!result.ok) {
         setMode(prev);
         onModeChange?.(prev);

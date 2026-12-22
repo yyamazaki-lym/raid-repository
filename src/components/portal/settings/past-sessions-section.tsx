@@ -34,6 +34,20 @@ import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { CollapsibleSection } from "./collapsible-section";
+import { safeAction, safeActionOr } from "@/lib/safe-action";
+
+// 一覧の結果をそのまま状態に入れる所で、通信の失敗を同じ形 (0 件) に直す。
+const storedInfoFailure = (reason: string) => ({
+  ok: false,
+  reason,
+  count: 0,
+  recentRows: [],
+});
+const excludedInfoFailure = (reason: string) => ({
+  ok: false,
+  reason,
+  rows: [],
+});
 
 // Inline copy of the Server Action result type — we can't re-export the
 // type from a "use server" module on the client side, and the shape is
@@ -136,7 +150,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
     if (savingChannel || !channelDirty) return;
     const value = channelDraft.trim();
     startSaveChannel(async () => {
-      const r = await setDiscordScheduleChannelIdAction(value);
+      const r = await safeAction(setDiscordScheduleChannelIdAction(value));
       if (!r.ok) {
         toast.error(m.settingsDialog.toastChannelError(r.reason));
         return;
@@ -151,7 +165,15 @@ export function PastSessionsSection({ open }: { open: boolean }) {
   const onImport = () => {
     setImportResult(null);
     startImport(async () => {
-      const r = await importPastScheduleFromDiscord();
+      // 結果をそのまま状態に入れるので、通信の失敗も同じ形 (件数 0) に直す。
+      const r = await safeActionOr(importPastScheduleFromDiscord(), (reason) => ({
+        ok: false,
+        reason,
+        scanned: 0,
+        parsed: 0,
+        inserted: 0,
+        duplicates: 0,
+      }));
       setImportResult(r);
       if (!r.ok) {
         toast.error(
@@ -175,7 +197,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
   const onCount = () => {
     setStoredInfo(null);
     startCount(async () => {
-      const r = await countStoredPastSessions();
+      const r = await safeActionOr(countStoredPastSessions(), storedInfoFailure);
       setStoredInfo(r);
       if (!r.ok)
         toast.error(
@@ -198,7 +220,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
       return;
     }
     startDeleteRow(async () => {
-      const r = await deleteStoredPastSession(rawDate);
+      const r = await safeAction(deleteStoredPastSession(rawDate));
       if (!r.ok) {
         toast.error(
           m.pastSessions.toastDeleteFailed(
@@ -208,7 +230,10 @@ export function PastSessionsSection({ open }: { open: boolean }) {
         return;
       }
       toast.success(m.pastSessions.toastDeleted(shown(rawDate)));
-      const refreshed = await countStoredPastSessions();
+      const refreshed = await safeActionOr(
+        countStoredPastSessions(),
+        storedInfoFailure,
+      );
       setStoredInfo(refreshed);
       router.refresh();
     });
@@ -217,7 +242,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
   const onLoadExcluded = () => {
     setExcludedInfo(null);
     startLoadExcluded(async () => {
-      const r = await listExcludedPastSessions();
+      const r = await safeActionOr(listExcludedPastSessions(), excludedInfoFailure);
       setExcludedInfo(r);
       if (!r.ok)
         toast.error(
@@ -241,7 +266,7 @@ export function PastSessionsSection({ open }: { open: boolean }) {
       return;
     }
     startRestore(async () => {
-      const r = await restoreExcludedPastSession(rawDate);
+      const r = await safeAction(restoreExcludedPastSession(rawDate));
       if (!r.ok) {
         toast.error(
           m.pastSessions.toastRestoreFailed(
@@ -251,7 +276,10 @@ export function PastSessionsSection({ open }: { open: boolean }) {
         return;
       }
       toast.success(m.pastSessions.toastRestored(shown(rawDate)));
-      const refreshed = await listExcludedPastSessions();
+      const refreshed = await safeActionOr(
+        listExcludedPastSessions(),
+        excludedInfoFailure,
+      );
       setExcludedInfo(refreshed);
       router.refresh();
     });
@@ -260,7 +288,14 @@ export function PastSessionsSection({ open }: { open: boolean }) {
   const onSnapshot = () => {
     setSnapshotResult(null);
     startSnapshot(async () => {
-      const r = await snapshotScheduleNow();
+      const r = await safeActionOr(snapshotScheduleNow(), (reason) => ({
+        ok: false,
+        reason,
+        scanned: 0,
+        inserted: 0,
+        updated: 0,
+        cleanedCandidates: 0,
+      }));
       setSnapshotResult(r);
       if (!r.ok) {
         toast.error(

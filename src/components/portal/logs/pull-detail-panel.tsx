@@ -32,6 +32,7 @@ import { formatMs, jobAbbr } from "@/lib/fflogs-fight-detail";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * pull の構造化リキャップ (UI-14、2026-09-08)。
@@ -111,7 +112,7 @@ export function PullDetailPanel({
 
   useEffect(() => {
     let alive = true;
-    void fetchPullDetailAction(reportCode, fightId).then((r) => {
+    void safeAction(fetchPullDetailAction(reportCode, fightId)).then((r) => {
       if (!alive) return;
       if (!r.ok) setState({ kind: "error", reason: r.reason });
       else setState({ kind: "ready", deaths: r.deaths, missing: r.missing });
@@ -122,7 +123,7 @@ export function PullDetailPanel({
   }, [reportCode, fightId]);
 
   const reloadNotes = useCallback(async () => {
-    const r = await fetchPullNotesAction(reportCode, fightId);
+    const r = await safeAction(fetchPullNotesAction(reportCode, fightId));
     if (r.ok) {
       setNotes({ list: r.notes, isAdmin: r.isAdmin });
     }
@@ -130,7 +131,7 @@ export function PullDetailPanel({
 
   useEffect(() => {
     let alive = true;
-    void fetchPullNotesAction(reportCode, fightId).then((r) => {
+    void safeAction(fetchPullNotesAction(reportCode, fightId)).then((r) => {
       if (!alive || !r.ok) return;
       setNotes({ list: r.notes, isAdmin: r.isAdmin });
     });
@@ -207,7 +208,7 @@ export function PullDetailPanel({
           leadUp={leadUp}
           onLoad={() => {
             setLeadUp({ kind: "loading" });
-            void fetchDeathLeadUpAction(reportCode, fightId).then((r) => {
+            void safeAction(fetchDeathLeadUpAction(reportCode, fightId)).then((r) => {
               if (!r.ok) setLeadUp({ kind: "error", reason: sr(r.reason) });
               else setLeadUp({ kind: "ready", deaths: r.deaths });
             });
@@ -237,14 +238,14 @@ export function PullDetailPanel({
             startTransition(async () => {
               let added = false;
               try {
-                const r = await addPullNoteAction({
+                const r = await safeAction(addPullNoteAction({
                   reportCode,
                   fightId,
                   categoryId,
                   tag,
                   scope,
                   note,
-                });
+                }));
                 if (!r.ok) {
                   toast.error(r.reason);
                   return;
@@ -268,7 +269,7 @@ export function PullDetailPanel({
           });
           if (!ok) return;
           startTransition(async () => {
-            const r = await deletePullNoteAction(id);
+            const r = await safeAction(deletePullNoteAction(id));
             if (!r.ok) {
               toast.error(r.reason);
               return;

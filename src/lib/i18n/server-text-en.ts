@@ -441,6 +441,9 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "The URL is too long to save (use a shorter URL)",
     "メンバーの一覧に自分の行が無いため、コメントを保存できませんでした":
       "Your comment could not be saved because you are not in the member list",
+    // 2026-12-22: 通信が切れたとき、画面の側 (`src/lib/safe-action.ts`) が返す理由。
+    "通信に失敗しました。もう一度お試しください":
+      "Network error. Please try again",
     "通知の種類が不正です":
       "Invalid notification type",
     "通知先チャンネル ID 未設定":

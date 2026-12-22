@@ -12,6 +12,7 @@ import {
   deleteCategoryWaymarkAction,
   setCategoryWaymarkOrderAction,
 } from "@/lib/server/category-waymarks-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * Realtime hook (read) + 書き込み薄wrapper for `category_waymarks`
@@ -100,7 +101,7 @@ export async function createCategoryWaymark(
     locale,
   );
   if (lenError) return { ok: false, reason: lenError };
-  return createCategoryWaymarkAction(input);
+  return safeAction(createCategoryWaymarkAction(input));
 }
 
 export async function updateCategoryWaymark(
@@ -115,19 +116,19 @@ export async function updateCategoryWaymark(
     locale,
   );
   if (lenError) return { ok: false, reason: lenError };
-  return updateCategoryWaymarkAction(id, patch);
+  return safeAction(updateCategoryWaymarkAction(id, patch));
 }
 
 export async function deleteCategoryWaymark(
   id: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return deleteCategoryWaymarkAction(id);
+  return safeAction(deleteCategoryWaymarkAction(id));
 }
 
 export async function setCategoryWaymarkOrder(
   orderedIds: string[],
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setCategoryWaymarkOrderAction(orderedIds);
+  return safeAction(setCategoryWaymarkOrderAction(orderedIds));
 }
 
 export function useRealtimeCategoryWaymarks(

@@ -11,6 +11,7 @@ import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
 import { CollapsibleSection } from "./collapsible-section";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #2 phase 2-C (2026-05-07): native スケジュールの CANCELLED 行を一覧
@@ -81,7 +82,7 @@ export function NativeCancelledSessionsSection({
     setPendingKey(`${s.id}:${next}`);
     startTransition(async () => {
       try {
-        const r = await setNativeScheduleSessionStatusAction(s.id, next);
+        const r = await safeAction(setNativeScheduleSessionStatusAction(s.id, next));
         if (!r.ok) {
           toast.error(r.reason);
           return;

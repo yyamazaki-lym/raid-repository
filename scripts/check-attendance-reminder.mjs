@@ -482,7 +482,7 @@ try {
 
     // 画面: 入力欄があり、Server Action を呼ぶ (呼ぶ所の無い入口にしない)。
     const sectionSrc = readSrc("src/components/portal/settings/attendance-reminder-section.tsx");
-    check("画面が保存の Server Action を呼ぶ", /await setAttendanceReminderTemplateAction\(value\)/.test(sectionSrc), true);
+    check("画面が保存の Server Action を呼ぶ", /await safeAction\(setAttendanceReminderTemplateAction\(value\)\)/.test(sectionSrc), true);
     check("入力欄の上限が同じ定数", /maxLength=\{REMINDER_TEMPLATE_MAX\}/.test(sectionSrc), true);
     check("既定の文面を placeholder に出す", /placeholder=\{REMINDER_DEFAULT_TEMPLATE\}/.test(sectionSrc), true);
     // 2026-12-18: プレビューの日付は withWeekday を通し、曜日を別に足さない。

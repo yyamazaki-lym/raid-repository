@@ -7,6 +7,7 @@ import { setMyJobsAction } from "@/lib/server/my-profile-actions";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * 本人のジョブを選ぶ (L-8 2026-09-08 / L-10 2026-09-09)。
@@ -81,7 +82,7 @@ export function MyJobPicker({
     setSaved(false);
     setDraft(next);
     startTransition(async () => {
-      const res = await setMyJobsAction({ categoryId, jobs: next });
+      const res = await safeAction(setMyJobsAction({ categoryId, jobs: next }));
       if (!res.ok) {
         setDraft(before);
         setError(sr(res.reason));

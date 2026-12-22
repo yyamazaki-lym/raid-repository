@@ -214,7 +214,7 @@ try {
     true,
   );
   check("確認は取り消しが既定のボタン (destructive)", /confirmText: m\.nativeSchedules\.clearConfirmButton\(c\.sessions\),\s*destructive: true,/.test(onClear), true);
-  check("取り消したら実行しない", /if \(!ok\) return;\s*startTransition\(async \(\) => \{\s*const r = await clearNativeScheduleSessionsAction\(/.test(onClear), true);
+  check("取り消したら実行しない", /if \(!ok\) return;\s*startTransition\(async \(\) => \{\s*const r = await safeAction\(clearNativeScheduleSessionsAction\(/.test(onClear), true);
   check("予定が無ければ確認を出さずに知らせる", /if \(c\.sessions === 0\) \{\s*toast\.info\(m\.nativeSchedules\.clearNothing\(row\.name\)\);\s*return;/.test(onClear), true);
   check(
     "確認に消える中身を全部出す",

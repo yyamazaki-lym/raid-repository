@@ -84,7 +84,7 @@ console.log("2. U-15 ジョブの上書きの削除");
 {
   const src = read("src/components/portal/my-job-scopes.tsx");
   const body = sliceFrom(src, "const clear = (categoryId: string) => {", 800);
-  check("結果を受け取る", /const res = await setMyJobsAction\(\{ categoryId, jobs: \[\] \}\);/.test(body), true);
+  check("結果を受け取る", /const res = await safeAction\(setMyJobsAction\(\{ categoryId, jobs: \[\] \}\)\);/.test(body), true);
   const failAt = body.indexOf("if (!res.ok)");
   const removeAt = body.indexOf("setOpenIds(");
   check("失敗なら画面を変えずに知らせる", failAt >= 0 && removeAt > failAt && /toast\.error\(m\.myJob\.clearOverrideFailed\(res\.reason\)\);\s*return;/.test(body), true);

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { setNativeScheduleDefaultRaidTimeAction } from "@/lib/server/categories-actions";
 import { useMessages } from "@/lib/i18n/client";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * TODO #81 (2.1, 2026-05-12) / TODO #85 (2.6, 2026-06-10): native 経路で
@@ -70,10 +71,10 @@ export function NativeDefaultRaidTimeSection({
       return;
     }
     startTransition(async () => {
-      const r = await setNativeScheduleDefaultRaidTimeAction({
+      const r = await safeAction(setNativeScheduleDefaultRaidTimeAction({
         startTime: draftStart,
         endTime: draftEnd,
-      });
+      }));
       if (!r.ok) {
         toast.error(r.reason);
         return;

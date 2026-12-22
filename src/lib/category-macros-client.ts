@@ -13,6 +13,7 @@ import {
   setCategoryMacroOrderAction,
   setCategoryMacroCurrentAction,
 } from "@/lib/server/category-macros-actions";
+import { safeAction } from "@/lib/safe-action";
 
 /**
  * Realtime hook (read) + 書き込み薄wrapper for `category_macros`。
@@ -87,7 +88,7 @@ export async function createCategoryMacro(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const lenError = validateMacroText(input.label, input.body, locale);
   if (lenError) return { ok: false, reason: lenError };
-  return createCategoryMacroAction(input);
+  return safeAction(createCategoryMacroAction(input));
 }
 
 export async function updateCategoryMacro(
@@ -97,19 +98,19 @@ export async function updateCategoryMacro(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const lenError = validateMacroText(patch.label, patch.body, locale);
   if (lenError) return { ok: false, reason: lenError };
-  return updateCategoryMacroAction(id, patch);
+  return safeAction(updateCategoryMacroAction(id, patch));
 }
 
 export async function deleteCategoryMacro(
   id: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return deleteCategoryMacroAction(id);
+  return safeAction(deleteCategoryMacroAction(id));
 }
 
 export async function setCategoryMacroOrder(
   orderedIds: string[],
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setCategoryMacroOrderAction(orderedIds);
+  return safeAction(setCategoryMacroOrderAction(orderedIds));
 }
 
 /**
@@ -121,7 +122,7 @@ export async function setCategoryMacroCurrent(input: {
   categoryId: string;
   macroId: string | null;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
-  return setCategoryMacroCurrentAction(input);
+  return safeAction(setCategoryMacroCurrentAction(input));
 }
 
 export function useRealtimeCategoryMacros(

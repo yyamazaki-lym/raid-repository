@@ -192,7 +192,7 @@ console.log("\nL Server Action の入力と返す値");
     [],
   );
   const footer = read("src/components/portal/link-card-footer.tsx");
-  check("既読の切り替え: 画面が router.refresh() で取り直す", /await setCategoryLinkReadAction\(linkId, next\);[\s\S]{0,400}router\.refresh\(\);/.test(footer), true);
+  check("既読の切り替え: 画面が router.refresh() で取り直す", /await safeAction\(setCategoryLinkReadAction\(linkId, next\)\);[\s\S]{0,400}router\.refresh\(\);/.test(footer), true);
 
   // YouTube リンクは http(s) だけ。
   const yt = read("src/lib/youtube.ts");
