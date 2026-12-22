@@ -109,6 +109,13 @@ export function resolveDifficultyLabel(
   locale: "ja" | "en" = "ja",
 ): string | null {
   const label = (explicit ?? "").trim();
+  // 2026-12-22: 明示の値が、名前からの推測と同じ 2 つの語そのものなら、英語表示
+  // では推測のときと同じ英語の名前で出す (以前は明示だと英語表示でも「絶」「零式」
+  // のままだった)。それ以外の自由に書いた難易度は、書いたとおりに出す。
+  if (label && locale === "en") {
+    if (label === "絶") return "Ultimate";
+    if (label === "零式") return "Savage";
+  }
   if (label) return label;
   if (isUltimateContent(categoryName)) return locale === "en" ? "Ultimate" : "絶";
   if (isSavageContent(categoryName)) return locale === "en" ? "Savage" : "零式";

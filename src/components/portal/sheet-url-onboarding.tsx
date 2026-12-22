@@ -54,15 +54,22 @@ const KIND_TEMPLATE: Record<
  * Inline URL register form shown on the mitigation / loot sub-tab when no
  * sheet URL is set on the parent category. Avoids forcing users to detour
  * through the category edit dialog.
+ *
+ * 2026-12-22: 登録できるのは管理者だけ (`updateCategory` は admin 限定)。
+ * 以前は権限を見ずにフォームを出していたので、一般のメンバーや公開デモの
+ * ゲストにも入力欄と「URL を登録」が出て、押すと断られていた。`canEdit` が
+ * 無い人には「まだ登録されていません」の案内だけを出す。
  */
 export function SheetUrlOnboarding({
   categoryId,
   categoryName,
   kind,
+  canEdit,
 }: {
   categoryId: string;
   categoryName: string;
   kind: Kind;
+  canEdit: boolean;
 }) {
   const router = useRouter();
   const sr = useServerText();
@@ -100,6 +107,26 @@ export function SheetUrlOnboarding({
     toast.success(m.sheetOnboarding.registered(label));
     router.refresh();
   };
+
+  if (!canEdit) {
+    return (
+      <Card className="glass flex flex-col gap-5 p-5 sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border/50 bg-background/40 text-muted-foreground">
+            <Icon className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="flex flex-col gap-0.5">
+            <h2 className="font-display text-base tracking-[0.16em] uppercase">
+              {m.sheetOnboarding.notConfigured(label)}
+            </h2>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {m.sheetOnboarding.readOnly(categoryName, label)}
+            </p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card className="glass flex flex-col gap-5 p-5 sm:p-6">

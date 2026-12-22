@@ -32,7 +32,9 @@ export default async function CategoryDetailLayout({
       <div className="-mt-2 flex flex-wrap items-center gap-3">
         <Link
           href="/category"
-          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-[11px] tracking-[0.18em] uppercase transition-colors"
+          // tap-target: 文字の高さは 17px しか無いので、タッチ端末でだけ当たり判定を
+          // 上下に広げる (2026-12-22。見た目と PC の当たり判定は変えない)。
+          className="tap-target text-muted-foreground hover:text-foreground relative inline-flex items-center gap-1 font-mono text-[11px] tracking-[0.18em] uppercase transition-colors"
         >
           <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
           Contents

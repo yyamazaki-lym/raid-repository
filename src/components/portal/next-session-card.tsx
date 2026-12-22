@@ -11,6 +11,10 @@ import {
 } from "@/lib/maintenance-schedule";
 import { APP_UTC_OFFSET_MS } from "@/lib/app-timezone";
 import { localizeDateLabel } from "@/lib/schedule/recurring-frames";
+import {
+  dateLabelWithTimes,
+  dateLabelWithoutTimes,
+} from "@/lib/schedule/attendance-times";
 import { useHydrationSafeNow } from "@/lib/use-hydration-safe-now";
 
 export function NextSessionCard({
@@ -70,6 +74,12 @@ export function NextSessionCard({
   const { startTime, endTime, date } = result.session;
   // 英語表示では曜日を英語にする (2026-12-09 監査 RI-4)。
   const rawDate = localizeDateLabel(result.session.rawDate, locale);
+  // 2026-12-22: 日付の文字は作った時の時刻を含む (`2026/12/23(水) 21:00~23:00`)。
+  // 以前は大きい見出しにそのまま出し、横にいまの時刻も出していたので、時刻が
+  // 2 回出ていた。時刻を変えた予定では、見出しに古い時刻が残った。見出しは
+  // 日付だけにして、時刻は横の「いまの時刻」の 1 か所にする。
+  const dateOnly =
+    startTime || endTime ? dateLabelWithoutTimes(rawDate) : rawDate;
   // Compare day numbers in JST (UTC+9) so the "today / 明日 / あと N 日" label
   // is correct regardless of where the server runs (Vercel = UTC).
   const jstDayNumber = (utcMs: number) =>
@@ -164,7 +174,7 @@ export function NextSessionCard({
       )}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <Value highlight={isToday} inSession={inSession}>
-          {rawDate}
+          {dateOnly}
         </Value>
         {(startTime || endTime) && (
           <span className="font-mono text-sm tabular-nums whitespace-nowrap text-foreground/80">
@@ -178,7 +188,10 @@ export function NextSessionCard({
             portal 側は何も持たない。アイコン 1 個なので行は増えない。 */}
         <a
           href={buildGoogleCalendarUrl({
-            title: m.schedule.calendarEventTitle(rawDate),
+            // カレンダーの題も、いまの時刻に合わせた日付で出す。
+            title: m.schedule.calendarEventTitle(
+              dateLabelWithTimes(rawDate, startTime, endTime),
+            ),
             startMs: date.getTime(),
             startTime,
             endTime,

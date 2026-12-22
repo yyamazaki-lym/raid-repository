@@ -104,7 +104,8 @@ export function AttendanceSummaryChip({
   const title =
     parts.join(" / ") +
     (summary.unansweredNames.length > 0
-      ? `\n${m.attendanceSummary.unansweredNames(summary.unansweredNames.join("、"))}`
+      ? // 名前の区切りも表示言語に合わせる (2026-12-22。英語表示で「、」が残っていた)。
+        `\n${m.attendanceSummary.unansweredNames(summary.unansweredNames.join(locale === "en" ? ", " : "、"))}`
       : "");
 
   return (

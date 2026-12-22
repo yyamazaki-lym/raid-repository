@@ -261,8 +261,13 @@ function SettingsDialogBody({
         <Settings className="h-3.5 w-3.5" aria-hidden />
       </DialogTrigger>
 
-      <DialogContent className="glass top-[8svh] max-w-[calc(100%-1.5rem)] translate-y-0 gap-0 p-0 sm:top-20 sm:max-w-xl">
-        <DialogHeader className="flex-row items-start gap-3 border-b border-border/40 p-5">
+      {/* 2026-12-22: ダイアログ全体に「画面の下端まで」の上限を置き、縦に並べて
+          本文だけを縮める。以前は本文に 80svh (PC は 70svh) の上限だけがあり、
+          上の余白 8svh + ヘッダー + フッター (約 140px) を足すと画面より高く
+          なって、スマホではフッターの「閉じる」が画面の外に出ていた
+          (360×800 で 42px。高さ 650px ほどの PC の窓でも一部切れた)。 */}
+      <DialogContent className="glass top-[8svh] flex max-h-[calc(92svh-0.75rem)] max-w-[calc(100%-1.5rem)] translate-y-0 flex-col gap-0 p-0 sm:top-20 sm:max-h-[calc(100svh-6rem)] sm:max-w-xl">
+        <DialogHeader className="shrink-0 flex-row items-start gap-3 border-b border-border/40 p-5">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-[var(--neon-cyan)]/40 bg-background/40 text-[var(--neon-cyan)] shadow-[0_0_18px_-6px_var(--neon-cyan)]">
             <Settings className="h-4 w-4" aria-hidden />
           </span>
@@ -278,8 +283,10 @@ function SettingsDialogBody({
 
         {/* Responsive viewport cap: shorter phones get more headroom
             (80svh) while desktop stays at 70svh so the dialog doesn't
-            dominate the viewport on large monitors. */}
-        <div className="flex max-h-[80svh] flex-col gap-5 overflow-y-auto p-5 sm:max-h-[70svh]">
+            dominate the viewport on large monitors.
+            `min-h-0` + 既定の縮み: 上のダイアログ全体の上限に当たったら、
+            ここだけが縮んで中を送れる (ヘッダーとフッターは縮めない)。 */}
+        <div className="flex max-h-[80svh] min-h-0 flex-col gap-5 overflow-y-auto p-5 sm:max-h-[70svh]">
           {!canEdit && (
             <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
               {m.settings.readOnlyNotice}
@@ -420,7 +427,7 @@ function SettingsDialogBody({
             Discord チャンネル ID 1 欄しか保存せず (他の節は節ごとに即時保存)、
             「キャンセル」は何も戻さず、ADMIN 以外にも出て押すと失敗していた。
             チャンネル ID の保存は PastSessionsSection の中の「保存」へ移した。 */}
-        <DialogFooter className="-mx-0 -mb-0 mt-0 flex-row items-center justify-end gap-2 rounded-b-xl border-t border-border/40 bg-secondary/30 p-3">
+        <DialogFooter className="-mx-0 -mb-0 mt-0 shrink-0 flex-row items-center justify-end gap-2 rounded-b-xl border-t border-border/40 bg-secondary/30 p-3">
           <Button
             type="button"
             variant="ghost"
