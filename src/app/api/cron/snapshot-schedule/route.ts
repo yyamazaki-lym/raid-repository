@@ -65,12 +65,18 @@ export async function GET(req: NextRequest) {
       { status: 503 },
     );
   }
-  await recordCronRun("snapshot-schedule", "ok");
+  // 2026-12-23: 登録してあるシートを全部読む。裏のシートだけ読めなかった回は「一部」。
+  await recordCronRun(
+    "snapshot-schedule",
+    result.failedSheets > 0 ? "partial" : "ok",
+    result.failedSheets > 0 ? `${result.failedSheets} sheet(s) not read` : null,
+  );
   return NextResponse.json({
     ok: true,
     scanned: result.scanned,
     inserted: result.inserted,
     updated: result.updated,
     cleanedCandidates: result.cleanedCandidates,
+    failedSheets: result.failedSheets,
   });
 }

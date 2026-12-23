@@ -8,7 +8,7 @@ import {
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchAppSetting } from "@/lib/supabase/app-settings";
 import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
-import { fetchScheduleRaw } from "@/lib/schedule/next-session";
+import { fetchScheduleFresh, fetchScheduleRaw } from "@/lib/schedule/next-session";
 import { claimMarker, type MarkerClaimOps } from "@/lib/schedule/marker-claim";
 import { fetchTimeDefaults } from "@/lib/server/native-schedule-discord";
 import { parseChoiceValues } from "@/lib/schedule/native-fetch";
@@ -282,9 +282,15 @@ type Collected = {
 };
 
 
-/** sync モード (character-sheets) から対象日の出欠を集める。 */
+/**
+ * sync モード (character-sheets) から対象日の出欠を集める。
+ *
+ * 2026-12-23: 保存済みの HTML ではなく、その場で取った表を見る。描画用のキャッシュは
+ * 最長 24 時間前の表も返すので、回答済みの人にメンションを飛ばしうる (取り消せない)。
+ * 取れなければ今までどおり対象なし (skipped) にする。
+ */
 async function collectFromSync(targetDayKey: string): Promise<Collected[]> {
-  const result = await fetchScheduleRaw();
+  const result = await fetchScheduleFresh();
   if (!result.ok) return [];
   const { users, sessions } = result.data;
   // 対象日 (JST 暦日) の候補行。確定 (DECISION) / 候補 (CANDIDATE) の

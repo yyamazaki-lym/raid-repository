@@ -1208,11 +1208,12 @@ export type ScheduleSnapshotResult = {
   inserted: number;
   updated: number;
   /**
-   * char-sheets で CANDIDATE 状態の rawDate に該当する `source='snapshot'`
-   * row を delete した件数。過去のバグで蓄積された CANDIDATE 由来 row を
-   * 次回 snapshot 実行時に自動掃除する。
+   * 片付けた `source='snapshot'` の行の数。候補に戻された日と、日をずらす・消すで
+   * シートから無くなったこれからの日 (2026-12-23、`snapshot-plan.ts`)。
    */
   cleanedCandidates: number;
+  /** 登録してあるシートのうち、読めなかった数 (2026-12-23)。 */
+  failedSheets?: number;
 };
 
 /**
@@ -2158,7 +2159,8 @@ export async function snapshotScheduleNow(): Promise<ScheduleSnapshotResult> {
       cleanedCandidates: 0,
     };
   }
-  const result = await runScheduleSnapshot();
+  // 画面で待っているので取り直さない (失敗したらその場で分かる)。
+  const result = await runScheduleSnapshot({ attempts: 1 });
   if (result.ok) {
     try {
       revalidatePath("/");

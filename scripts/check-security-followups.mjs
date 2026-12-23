@@ -94,11 +94,14 @@ check("  └ fetchHtmlOrNull はキャッシュ越しにしか取らない", /sc
 const inval = stripComments(fnBody(ns, "export async function invalidateScheduleHtml("));
 check("  └ 捨てるのは list と edit の両方", /scheduleHtmlSwr\.invalidate\(url\)/.test(inval) && /scheduleHtmlSwr\.invalidate\(editUrl\)/.test(inval), true);
 const cacheAction = stripComments(readFileSync("src/lib/server/schedule-cache-actions.ts", "utf8").replace(/\r\n/g, "\n"));
+// 2026-12-23: 出欠の枠は全員に開くので、admin 限定だと、ほかのメンバーが入れた出欠が
+// 反映されて見えなかった。公開デモのゲストを断り、メンバーは回数で絞る。
 check(
-  "  └ 捨てる Server Action は admin だけ・返る前に待つ",
-  /const gate = await assertAdminResult\(\);\s*if \(!gate\.ok\) return;[^\n]*\n\s*await invalidateScheduleHtml\(\);/.test(cacheAction),
+  "  └ 捨てる Server Action はゲストを断り、人ごとの回数で絞ってから、返る前に待つ",
+  /const user = await requireDiscordMember\(\);\s*if \(user\.isDemoGuest\) return;[^\n]*\n\s*const gate = await checkRateLimit\(\s*"schedule-invalidate",\s*user\.discordId,[\s\S]*?\);\s*if \(!gate\.allowed\) return;[^\n]*\n\s*await invalidateScheduleHtml\(\);/.test(cacheAction),
   true,
 );
+check("  └ admin に限っていない (メンバーの出欠の反映)", /assertAdminResult|requireAdmin/.test(cacheAction), false);
 check("  └ Data Cache の無効化 (updateTag) を使っていない", /updateTag|next\/cache/.test(cacheAction), false);
 const assertUsers = walk("src").filter((f) => /assertPublicResolution\(/.test(stripComments(readFileSync(f, "utf8"))));
 check("解決先だけ先に確かめる関数 (assertPublicResolution) は src に残っていない", assertUsers, []);

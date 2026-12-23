@@ -48,6 +48,11 @@ export type StoredCandidate = SameDayCandidate & {
   createdAt: string | null;
   /** `manual` / `snapshot` / `discord`。 */
   source: string | null;
+  /**
+   * 表示中のシートとは別のシートから保存した行か (2026-12-23)。別のシートの行は
+   * デイコードの行にまとめず、保存した出欠のまま表示に足す。
+   */
+  fromOtherSheet?: boolean;
 };
 
 const DAY_MINUTES = 24 * 60;
@@ -142,7 +147,9 @@ export function planPastSessionMerge(input: {
 
   // 1. デイコードの行に重なる保存済みの行は、デイコードの行にまとめる。
   for (const r of stored) {
-    const matches = sheet.filter((s) => s.rawDate === r.rawDate || isSameSession(s, r));
+    const matches = r.fromOtherSheet
+      ? []
+      : sheet.filter((s) => s.rawDate === r.rawDate || isSameSession(s, r));
     if (matches.length === 0) {
       rest.push(r);
       continue;

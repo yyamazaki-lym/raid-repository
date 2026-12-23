@@ -99,6 +99,16 @@ try {
     "2026/10/02(金) 22:00~0:00": "2026/10/02(金) 21:30~0:00",
   });
 
+  // 2026-12-23: シートを切り替えて使うとき、前のシートで開催した日を、今のシートの
+  // 同じ日時の (候補のままの) 行の証拠にしない。保存した出欠のまま足す。
+  console.log("\n別のシートから保存した行");
+  const onlySheet = [row("2026-10-04", "21:30", "0:00")];
+  const other = d.planPastSessionMerge({ sheet: onlySheet, stored: [row("2026-10-04", "21:30", "0:00", { fromOtherSheet: true })] });
+  check("今のシートの行の証拠にしない", [...other.verifiedSheetRawDates], []);
+  check("保存した行を足す", other.additions.map((r) => r.rawDate), ["2026/10/04(日) 21:30~0:00"]);
+  const same = d.planPastSessionMerge({ sheet: onlySheet, stored: [row("2026-10-04", "21:30", "0:00")] });
+  check("対照: 同じシートの行なら、今のシートの行にまとめる", [[...same.verifiedSheetRawDates], same.additions], [["2026/10/04(日) 21:30~0:00"], []]);
+
   console.log("\n残す行の決め方");
   const pAtt = d.planPastSessionMerge({
     sheet: [],

@@ -272,7 +272,9 @@ URL into **Schedule source**. It is stored in the database and **shared by every
 You can register **several schedules**. Each one is listed with the name read from
 its source page (use the pencil button to set your own when no name can be read),
 and the radio button on the left picks the one to display. Switching applies to
-everyone, including the notification and snapshot jobs.
+everyone, including the reminder job. Only the daily attendance snapshot (21:50 JST)
+covers **every registered schedule**, so dates held on a schedule you are not
+displaying still end up in the past log. Remove schedules you no longer use.
 
 ### 7-2. Add your encounters
 
