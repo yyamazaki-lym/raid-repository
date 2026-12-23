@@ -64,13 +64,23 @@ export function isDiscardTag(tag: string): boolean {
  * 「数えない」の印 (チームの帰属) が付いた pull の鍵 (`<report>:<fight>`。
  * `fflogs-duplicate-pulls.ts` の `pullKey` と同じ形)。個人の帰属の印は数えない
  * (付けられない作りだが、古い・直接入れた行を拾わないため)。
+ *
+ * 2026-12-23: 同じ夜を 2 人が上げると同じ pull が 2 行になり、画面にはどちらの行も
+ * 出る。集計は片方 (数える側) だけを見るので、数えない側の行に付けた印は効いて
+ * いなかった。`duplicateOf` (数えない側 → 数える側。`pullNoteDetailsByTag` と同じ)
+ * を渡すと、数える側の鍵も入れる。
  */
 export function discardedPullKeys(
   notes: ReadonlyArray<Pick<PullNote, "reportCode" | "fightId" | "tag" | "scope">>,
+  duplicateOf: ReadonlyMap<string, string> = new Map(),
 ): Set<string> {
   const out = new Set<string>();
   for (const n of notes) {
-    if (n.scope === "team" && isDiscardTag(n.tag)) out.add(`${n.reportCode}:${n.fightId}`);
+    if (n.scope !== "team" || !isDiscardTag(n.tag)) continue;
+    const key = `${n.reportCode}:${n.fightId}`;
+    out.add(key);
+    const counted = duplicateOf.get(key);
+    if (counted !== undefined) out.add(counted);
   }
   return out;
 }

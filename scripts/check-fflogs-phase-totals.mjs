@@ -139,6 +139,19 @@ try {
     null,
   );
   check("空入力は null", m.phaseTotalsFromRows([]), null);
+  check(
+    "表の行は、滞在時間か初到達のどちらかがあるフェーズ (番号順・重複なし)",
+    [m.phaseCardIds(r1.totals, r1.firstReach).includes(3), m.phaseCardIds([{ id: 1 }, { id: 2 }], [{ id: 4 }, { id: 2 }, { id: 3 }]), m.phaseCardIds([], [])],
+    [true, [1, 2, 3, 4], []],
+  );
+  {
+    const card = readFileSync("src/components/portal/logs/phase-time-card.tsx", "utf8").replace(/\r\n/g, "\n");
+    check(
+      "練習ログの表は、その行を出し、滞在時間が無ければ「—」にする",
+      [/\{phaseCardIds\(totals, firstReach\)\.map\(\(id\) => \{/.test(card), /\{t \? formatMs\(t\.ms\) : "—"\}/.test(card), /<tbody>\s*\{totals\.map/.test(card)],
+      [true, true, false],
+    );
+  }
 
   console.log("\n[明細の列で集計できるか]");
   // ⚠ 明細 (`fetchCategoryFights`) の行は列が多い。余分な列があっても

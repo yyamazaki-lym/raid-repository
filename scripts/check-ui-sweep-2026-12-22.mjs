@@ -5,7 +5,8 @@
  *   1. 設定のダイアログは、画面より高くならない。以前は本文にだけ高さの上限
  *      (80svh) があり、上の余白 8svh + ヘッダー + フッターを足すと画面より高く
  *      なって、スマホではフッターの「閉じる」が画面の外に出ていた (360×800 で 42px)。
- *      ダイアログ全体に上限を置き、本文だけが縮む
+ *      ダイアログ全体に上限を置き、本文だけが縮む。2026-12-23 に、同じ作りの
+ *      コンテンツの編集・マクロの編集・候補日の追加も同じ形にした
  *   2. 軽減表・ロット管理の「URL を登録」のフォームは、管理者にだけ出す。以前は
  *      権限を見ずに出していて、一般のメンバーや公開デモのゲストが押すと断られた
  *   3. 404 のページがある (存在しない URL 用とポータルの中用)。文言は辞書から読み、
@@ -35,9 +36,15 @@ const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const classOf = (src, tag) =>
   new RegExp(`<${tag}\\b[^>]*?className="([^"]*)"`).exec(src)?.[1]?.split(/\s+/) ?? [];
 
-console.log("1. 設定のダイアログは画面より高くならない");
-{
-  const src = read("src/components/portal/settings-dialog.tsx");
+const TALL_DIALOGS = {
+  "設定": "src/components/portal/settings-dialog.tsx",
+  "コンテンツの編集": "src/components/portal/category-form-dialog.tsx",
+  "マクロの編集": "src/app/(portal)/category/[slug]/macros/macros-list.tsx",
+  "候補日の追加": "src/components/portal/native-schedule/candidate-date-dialog.tsx",
+};
+for (const [name, path] of Object.entries(TALL_DIALOGS)) {
+  console.log(`1. ${name}のダイアログは画面より高くならない`);
+  const src = read(path);
   const content = classOf(src, "DialogContent");
   check("ダイアログ全体が縦並び (flex flex-col)", ["flex", "flex-col"].every((c) => content.includes(c)), true);
   check("ダイアログ全体に、上の余白を引いた高さの上限 (スマホ)",

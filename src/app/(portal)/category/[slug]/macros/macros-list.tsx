@@ -959,8 +959,10 @@ function EditDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="glass top-[8svh] max-w-[calc(100%-1.5rem)] translate-y-0 gap-0 p-0 sm:top-20 sm:max-w-2xl">
-        <DialogHeader className="flex-row items-start gap-3 border-b border-border/40 p-5">
+      {/* 2026-12-23: 全体に「画面の下端まで」の上限を置き、本文だけを縮める
+          (設定のダイアログと同じ。以前は低い画面で保存のボタンが外に出た)。 */}
+      <DialogContent className="glass top-[8svh] flex max-h-[calc(92svh-0.75rem)] max-w-[calc(100%-1.5rem)] translate-y-0 flex-col gap-0 p-0 sm:top-20 sm:max-h-[calc(100svh-6rem)] sm:max-w-2xl">
+        <DialogHeader className="shrink-0 flex-row items-start gap-3 border-b border-border/40 p-5">
           <span
             className={
               "grid h-9 w-9 shrink-0 place-items-center rounded-md border bg-background/40 " +
@@ -983,7 +985,7 @@ function EditDialog({
           </div>
         </DialogHeader>
 
-        <div className="flex max-h-[70svh] flex-col gap-4 overflow-y-auto p-5">
+        <div className="flex max-h-[70svh] min-h-0 flex-col gap-4 overflow-y-auto p-5">
           {value && (
             <>
               <div className="flex flex-col gap-1.5">
@@ -1047,7 +1049,7 @@ function EditDialog({
           )}
         </div>
 
-        <DialogFooter className="-mx-0 -mb-0 mt-0 flex-row items-center justify-end gap-2 rounded-b-xl border-t border-border/40 bg-secondary/30 p-3">
+        <DialogFooter className="-mx-0 -mb-0 mt-0 shrink-0 flex-row items-center justify-end gap-2 rounded-b-xl border-t border-border/40 bg-secondary/30 p-3">
           <Button
             type="button"
             variant="ghost"
