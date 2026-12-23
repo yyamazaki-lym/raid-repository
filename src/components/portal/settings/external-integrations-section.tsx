@@ -143,6 +143,11 @@ export function ExternalIntegrationsSection({
           ? t.statusOwnerStopped
           : t.statusActive;
   const activeCount = keys.filter((k) => statusOf(k) === t.statusActive).length;
+  // もう使えないキー (失効・期限切れ) は、使えるキーに混ぜずに下の別枠へ。「停止中」は、
+  // 作った人が管理者に戻ればまた使えて、失効の操作も要るので、上の一覧に残す。
+  const isEnded = (k: ApiKeyRow) => [t.statusRevoked, t.statusExpired].includes(statusOf(k));
+  const currentKeys = keys.filter((k) => !isEnded(k));
+  const endedKeys = keys.filter(isEnded);
   // 分析メモを書く AI は 1 つにする (どれが主か分からなくなる)。止めはせず、知らせる。
   const analysisKeyExists = keys.some(
     (k) => statusOf(k) === t.statusActive && k.scopes.includes("write:analysis"),
@@ -241,6 +246,62 @@ export function ExternalIntegrationsSection({
     });
   };
 
+  const renderKey = (k: ApiKeyRow) => {
+    const status = statusOf(k);
+    return (
+      <li
+        key={k.id}
+        className="flex flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <span className="text-[12px] font-medium text-foreground/90">
+            {k.label || t.labelFallback}
+            <span className="ml-2 font-mono text-[11px] text-muted-foreground">
+              {k.key_prefix}…
+            </span>
+          </span>
+          <span
+            className={
+              status === t.statusActive
+                ? "text-[11px] text-emerald-300"
+                : status === t.statusOwnerStopped
+                  ? "text-[11px] text-amber-200/90"
+                  : "text-[11px] text-muted-foreground"
+            }
+          >
+            {status}
+          </span>
+        </div>
+        <span className="font-mono text-[11px] break-all text-muted-foreground">
+          {k.scopes.join(" · ")}
+        </span>
+        <span className="text-[11px] leading-relaxed text-muted-foreground/85">
+          {t.owner(
+            k.is_mine ? t.ownerSelf : (k.owner_name ?? t.ownerIdOnly(k.owner_discord_id)),
+          )}{" "}
+          / {t.createdAt(fmt(k.created_at))} /{" "}
+          {k.last_used_at ? t.lastUsedAt(fmt(k.last_used_at)) : t.lastUsedNever} /{" "}
+          {k.expires_at ? t.expiresAt(fmt(k.expires_at)) : t.expiresNever}
+        </span>
+        {status === t.statusActive || status === t.statusOwnerStopped ? (
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => void onRevoke(k)}
+              className="gap-1.5 text-[11px] tracking-normal"
+            >
+              <Trash2 className="h-3 w-3" aria-hidden />
+              {t.revoke}
+            </Button>
+          </div>
+        ) : null}
+      </li>
+    );
+  };
+
   return (
     <CollapsibleSection
       id="external-integrations"
@@ -307,67 +368,33 @@ export function ExternalIntegrationsSection({
         </div>
       ) : null}
 
-      {loaded && !loadFailed && keys.length === 0 ? (
+      {loaded && !loadFailed && currentKeys.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">{t.empty}</p>
       ) : null}
 
-      <ul className="flex flex-col gap-1.5">
-        {keys.map((k) => {
-          const status = statusOf(k);
-          return (
-            <li
-              key={k.id}
-              className="flex flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                <span className="text-[12px] font-medium text-foreground/90">
-                  {k.label || t.labelFallback}
-                  <span className="ml-2 font-mono text-[11px] text-muted-foreground">
-                    {k.key_prefix}…
-                  </span>
-                </span>
-                <span
-                  className={
-                    status === t.statusActive
-                      ? "text-[11px] text-emerald-300"
-                      : status === t.statusOwnerStopped
-                        ? "text-[11px] text-amber-200/90"
-                        : "text-[11px] text-muted-foreground"
-                  }
-                >
-                  {status}
-                </span>
-              </div>
-              <span className="font-mono text-[11px] break-all text-muted-foreground">
-                {k.scopes.join(" · ")}
+      {currentKeys.length > 0 ? (
+        <ul className="flex flex-col gap-1.5">{currentKeys.map(renderKey)}</ul>
+      ) : null}
+
+      {endedKeys.length > 0 ? (
+        <details className="group/endedkeys my-1.5">
+          <summary className="cursor-pointer list-none text-[12px] text-muted-foreground/80 hover:text-foreground/90 [&::-webkit-details-marker]:hidden">
+            <span className="inline-flex items-center gap-1">
+              <span
+                aria-hidden
+                className="text-[var(--neon-cyan)]/70 transition-transform group-open/endedkeys:rotate-90"
+              >
+                ▸
               </span>
-              <span className="text-[11px] leading-relaxed text-muted-foreground/85">
-                {t.owner(
-                  k.is_mine ? t.ownerSelf : (k.owner_name ?? t.ownerIdOnly(k.owner_discord_id)),
-                )}{" "}
-                / {t.createdAt(fmt(k.created_at))} /{" "}
-                {k.last_used_at ? t.lastUsedAt(fmt(k.last_used_at)) : t.lastUsedNever} /{" "}
-                {k.expires_at ? t.expiresAt(fmt(k.expires_at)) : t.expiresNever}
-              </span>
-              {status === t.statusActive || status === t.statusOwnerStopped ? (
-                <div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => void onRevoke(k)}
-                    className="gap-1.5 text-[11px] tracking-normal"
-                  >
-                    <Trash2 className="h-3 w-3" aria-hidden />
-                    {t.revoke}
-                  </Button>
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+              {t.endedTitle(endedKeys.length)}
+            </span>
+          </summary>
+          <div className="mt-1.5 flex flex-col gap-1.5">
+            <p className="text-[11px] leading-relaxed text-muted-foreground">{t.endedHint}</p>
+            <ul className="flex flex-col gap-1.5">{endedKeys.map(renderKey)}</ul>
+          </div>
+        </details>
+      ) : null}
 
       <div className="flex flex-col gap-2 rounded-md border border-border/40 bg-secondary/10 px-3 py-2">
         <p className="text-[12px] font-medium text-foreground/90">{t.issueTitle}</p>

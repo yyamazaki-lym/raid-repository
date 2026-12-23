@@ -1074,7 +1074,10 @@ export const ja = {
     badgeEmpty: "キーなし",
     loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
     reload: "読み直す",
-    empty: "発行済みのキーはありません。下のフォームから発行できます。",
+    empty: "使えるキーはありません。下のフォームから発行できます。",
+    endedTitle: (n: number): string => `使えなくなったキー ${n} 件`,
+    endedHint:
+      "失効したキーと、期限が切れたキーです。もう使えません。どのキーを最後にいつ使ったかを確かめられるように残しています。",
     labelFallback: "(名前なし)",
     statusActive: "有効",
     statusRevoked: "失効済み",
@@ -2101,7 +2104,10 @@ export const en: SettingsMessages = {
     badgeEmpty: "No keys",
     loadFailed: "Could not load. Press Reload to try again.",
     reload: "Reload",
-    empty: "No keys issued yet. Use the form below to issue one.",
+    empty: "No usable keys. Use the form below to issue one.",
+    endedTitle: (n) => `Keys no longer in use (${n})`,
+    endedHint:
+      "Revoked and expired keys. They no longer work and are kept so you can check when each one was last used.",
     labelFallback: "(unnamed)",
     statusActive: "Active",
     statusRevoked: "Revoked",
