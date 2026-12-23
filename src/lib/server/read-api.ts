@@ -3,6 +3,7 @@ import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { fetchSheetTable } from "./sheet-table";
 import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
 import { MAX_FIGHTS, fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
+import { isProgressModel, resolveProgressModel } from "@/lib/content-model";
 import { duplicatePulls, pullKey } from "@/lib/fflogs-duplicate-pulls";
 import {
   asDeathEvents,
@@ -11,7 +12,7 @@ import {
   phaseAt,
   summarizeWipe,
 } from "@/lib/fflogs-fight-detail";
-import { normalizePercentage } from "@/lib/fflogs-progress";
+import { buildFloorMap, filterToFloorCluster, normalizePercentage } from "@/lib/fflogs-progress";
 import { buildFflogsReportUrl } from "@/lib/fflogs-url";
 import { isDiscardTag } from "@/lib/logs/pull-note-tags";
 
@@ -146,7 +147,7 @@ export type PracticeSession = {
   phaseReachCounts: Record<string, number>;
 };
 
-/** 日ごとの集計に要る列 (pull の鍵は、別のログと同じ pull を外すのに使う)。 */
+/** 日ごとの集計に要る列 (pull の鍵は、数えない pull を外すのに使う)。 */
 const SESSION_FIGHT_COLUMNS =
   "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms";
 /** 死亡の集計に要る列。 */
@@ -229,12 +230,15 @@ async function fetchSessionFightRows<T = FightRow>(
  * 新しい 1000 本だけを数えていた)。
  *
  * **別のログと同じ pull (同じ夜を 2 人が上げた分) は 1 本に数える** (2026-12-22)。
- * 画面の集計と同じ決め方で、`listPulls` の `duplicateOf` が null の行と同じ数に
- * なる。前は行のまま数えていて、そういう夜は pull 数・討伐数・戦闘時間・
- * フェーズ別の到達数が 2 重になっていた。
+ * 画面の集計と同じ決め方。前は行のまま数えていて、そういう夜は pull 数・討伐数・
+ * 戦闘時間・フェーズ別の到達数が 2 重になっていた。
  *
- * 数える pull が 1 本も無い日は、行を作らない (2 本のログで練習日が違うときの、
- * 数えない側の日。画面も練習日数に数えない = `fflogs-duplicate-pulls.ts`)。
+ * **同じレポートに混ざった別のコンテンツの pull は数えない** (2026-12-23。
+ * 層で管理するコンテンツだけ。画面と同じ `filterToFloorCluster`)。`listPulls` の
+ * `duplicateOf` が null で `otherContent` が true でない行と、同じ数になる。
+ *
+ * 数える pull が 1 本も無い日は、行を作らない (2 本のログで練習日が違うときの
+ * 数えない側の日や、別のコンテンツの pull しか無い日。画面も練習日数に数えない)。
  *
  * `knownUncounted` は、呼ぶ側が同じコンテンツの「数えない pull」をもう読んで
  * いるとき (`getProgressSummary`)。無ければここで読む。
@@ -251,8 +255,8 @@ export async function listPracticeSessions(
   const categoryId = await categoryIdBySlug(input.categorySlug);
   if (categoryId === null) return { sessions: [], total: 0 };
   const rows = await fetchSessionFightRows({ from: input.from, to: input.to, categoryId });
-  // 同じ pull の判定は、日付で絞った行ではなくコンテンツの全部の pull で決める
-  // (数える側はレポートごとの pull 数で決まる)。
+  // 数えない pull の判定は、日付で絞った行ではなくコンテンツの全部の pull で決める
+  // (数える側はレポートごとの pull 数、層はどの戦闘が多いかで決まる)。
   const uncounted =
     knownUncounted ??
     (await uncountedPullKeys([
@@ -262,7 +266,7 @@ export async function listPracticeSessions(
   const byKey = new Map<string, PracticeSession>();
   for (const row of rows) {
     if (!row.session_date) continue;
-    // 別のログと同じ pull の、数えない側。
+    // 別のログと同じ pull の数えない側か、混ざった別のコンテンツの pull。
     if (uncounted.has(pullKey({ reportCode: row.report_code, fightId: Number(row.fight_id) }))) continue;
     const key = `${row.session_date}|${row.category_id ?? ""}`;
     let session = byKey.get(key);
@@ -315,8 +319,9 @@ type DeathEvent = { job?: unknown; ability?: unknown; ja?: unknown };
  * death_events はプレイヤー名を持たない設計なので、ここでも
  * ジョブと技名の集計だけを返す (個人の特定・序列化はしない)。
  *
- * 別のログと同じ pull の数えない側 (`uncounted`) は、日の数にも pull 数にも
- * 死亡の数にも入れない (2026-12-22。前は同じ死亡を 2 回数えていた)。
+ * 数えない pull (`uncounted`。別のログと同じ pull の数えない側と、混ざった別の
+ * コンテンツの pull) は、日の数にも pull 数にも死亡の数にも入れない
+ * (2026-12-22。前は同じ死亡を 2 回数えていた)。
  *
  * `dates` は集計する練習日 (新しい順)。日ごとの集計で決まった直近の日を渡す。
  * その範囲の pull は全部読む (2026-12-23。前は新しい 1000 本から日を拾って
@@ -383,7 +388,7 @@ export async function getProgressSummary(categorySlug: string | null) {
   const targets = categorySlug ? categories.filter((c: Row) => c.slug === categorySlug) : categories;
   const summaries = [];
   for (const category of targets) {
-    // 同じ pull の判定はコンテンツごとに 1 回だけ読み、日ごとの集計と死亡の集計で使い回す。
+    // 数えない pull の判定はコンテンツごとに 1 回だけ読み、日ごとの集計と死亡の集計で使い回す。
     const uncounted = await uncountedPullKeys([category.id as string]);
     const { sessions, total } = await listPracticeSessions(
       {
@@ -506,11 +511,17 @@ export type PullRecord = {
    * 同じ夜を 2 人が上げると同じ pull が 2 行になる (`fflogs-duplicate-pulls.ts`)。
    */
   duplicateOf: { reportCode: string; fightId: number } | null;
+  /**
+   * 同じレポートに混ざった、別のコンテンツの pull か (画面の練習ログと集計の口は
+   * 数えない)。絶は層で分けないので、いつも false。判定を読めないときと、
+   * コンテンツ未割り当ての pull は null (判定していない)。
+   */
+  otherContent: boolean | null;
 };
 
 const PULL_COLUMNS =
   "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms";
-/** 同じ pull の判定に要る列だけ (`fflogs-duplicate-pulls.ts` の `DuplicateCheckFight`)。 */
+/** 数えない pull の判定に要る列だけ (`fflogs-duplicate-pulls.ts` の `DuplicateCheckFight`)。 */
 const DUPLICATE_CHECK_COLUMNS = "report_code, fight_id, encounter_id, start_ms, end_ms";
 /** 注釈の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
 const PULL_NOTE_PAGE_SIZE = 1000;
@@ -570,29 +581,52 @@ async function teamNotesForPulls(
   return { notes, truncated };
 }
 
+/** 集計に数えない pull の判定 (`pullChecksForCategories`)。鍵は `pullKey`。 */
+type PullChecks = {
+  /** 別のログと同じ pull: 数えない側 → 数える側。 */
+  duplicateOf: Map<string, string>;
+  /** 同じレポートに混ざった、別のコンテンツの pull。 */
+  otherContent: Set<string>;
+};
+
 /**
- * 別のログと同じ pull の対応 (数えない側 → 数える側) を、コンテンツごとに出す。
+ * 集計に数えない pull (別のログと同じ pull・混ざった別のコンテンツの pull) を、
+ * コンテンツごとに出す。
  *
- * 画面 (練習ログ) と同じ `duplicatePulls` を、そのコンテンツの全部の pull に
- * 掛ける。どちらを数える側にするかはレポートごとの pull 数で決まるので、
- * 返すページの行だけでは決められない。読めなかったコンテンツがあれば null
- * (`listPulls` は `duplicatesChecked: false` で返し、集計の口は失敗で返す)。
- * 途中のページだけ読めなかったとき (行が件数に足りない) も null にする —
- * 一部の行だけで決めると、数える側が入れ替わったり、印が抜けたりする。
+ * 画面 (練習ログ) と同じ決め方: 層で管理するコンテンツ (零式など) は層の
+ * クラスタの外の戦闘を外し (`filterToFloorCluster`。絶はフェーズ管理なので
+ * 外さない)、残りに `duplicatePulls` を掛ける (2026-12-23。前は外していなくて、
+ * 外部連携の集計だけ混ざった分が多かった)。
  *
- * ⚠ 画面は、レポートに混ざった別コンテンツの戦闘を外してから掛ける。ここは
- * 外さないので、そういうレポートでは数える側が画面と入れ替わることがある
- * (同じ pull が 2 行のうち 1 行に印が付く、という数は変わらない)。
+ * どちらの判定も、そのコンテンツの全部の pull で決まる (層はどの戦闘が多いか、
+ * 数える側はレポートごとの pull 数) ので、返すページの行だけでは決められない。
+ * 読めなかったコンテンツがあれば null (`listPulls` は `duplicatesChecked: false`
+ * で返し、集計の口は失敗で返す)。途中のページだけ読めなかったとき (行が件数に
+ * 足りない) も null にする — 一部の行だけで決めると、数える側が入れ替わったり、
+ * 印が抜けたりする。
+ *
+ * 外した側の中でも同じ pull の印は付ける (`listPulls` の `duplicateOf` が、
+ * 別のコンテンツの行でも今までどおり分かるように)。
  */
-async function duplicateMapForCategories(
-  categoryIds: string[],
-): Promise<Map<string, string> | null> {
+async function pullChecksForCategories(categoryIds: string[]): Promise<PullChecks | null> {
+  const out: PullChecks = { duplicateOf: new Map(), otherContent: new Set() };
+  if (categoryIds.length === 0) return out;
   const supabase = createSupabaseServiceRoleClient();
-  const perCategory = await Promise.all(
-    categoryIds.map((id) => fetchAllCategoryFightRows(supabase, DUPLICATE_CHECK_COLUMNS, id)),
-  );
-  const out = new Map<string, string>();
-  for (const paged of perCategory) {
+  const [models, perCategory] = await Promise.all([
+    supabase.from("categories").select("id, name, progress_model").in("id", categoryIds),
+    Promise.all(
+      categoryIds.map((id) => fetchAllCategoryFightRows(supabase, DUPLICATE_CHECK_COLUMNS, id)),
+    ),
+  ]);
+  if (models.error) {
+    console.warn("[read-api] category model fetch failed:", models.error.message);
+    return null;
+  }
+  const modelById = new Map(((models.data ?? []) as Row[]).map((c) => [c.id as string, c]));
+  for (const [i, paged] of perCategory.entries()) {
+    // 名前と進行モデルが分からなければ、層で管理するかを決められない。
+    const category = modelById.get(categoryIds[i]!);
+    if (!category) return null;
     if (!paged) return null;
     if (paged.rows.length < Math.min(paged.count ?? paged.rows.length, MAX_FIGHTS)) return null;
     const fights = paged.rows.map((r) => ({
@@ -602,13 +636,22 @@ async function duplicateMapForCategories(
       startMs: Number(r.start_ms),
       endMs: Number(r.end_ms),
     }));
-    for (const [dup, counted] of duplicatePulls(fights)) out.set(dup, counted);
+    const model = isProgressModel(category.progress_model) ? category.progress_model : null;
+    const phases = resolveProgressModel(model, (category.name as string) ?? "") === "phases";
+    const tier = phases ? fights : filterToFloorCluster(fights, buildFloorMap(fights));
+    const inTier = new Set(tier.map(pullKey));
+    const others = fights.filter((f) => !inTier.has(pullKey(f)));
+    for (const f of others) out.otherContent.add(pullKey(f));
+    for (const group of [tier, others]) {
+      for (const [dup, counted] of duplicatePulls(group)) out.duplicateOf.set(dup, counted);
+    }
   }
   return out;
 }
 
 /**
- * 集計に数えない pull (別のログと同じ pull の、数えない側) の鍵 (`pullKey`)。
+ * 集計に数えない pull (別のログと同じ pull の数えない側と、混ざった別の
+ * コンテンツの pull) の鍵 (`pullKey`)。
  *
  * 集計の口 (`listPracticeSessions` / `getProgressSummary`) が使う。判定を
  * 読めなければ投げる — 2 重に数えた数字を、正しい数字と同じ形で返さない
@@ -618,9 +661,9 @@ async function duplicateMapForCategories(
  */
 async function uncountedPullKeys(categoryIds: string[]): Promise<Set<string>> {
   if (categoryIds.length === 0) return new Set();
-  const duplicateOf = await duplicateMapForCategories(categoryIds);
-  if (!duplicateOf) throw new Error("duplicate pull check failed");
-  return new Set(duplicateOf.keys());
+  const checks = await pullChecksForCategories(categoryIds);
+  if (!checks) throw new Error("duplicate pull check failed");
+  return new Set([...checks.duplicateOf.keys(), ...checks.otherContent]);
 }
 
 /**
@@ -633,7 +676,8 @@ async function uncountedPullKeys(categoryIds: string[]): Promise<Set<string>> {
  *
  * - `date` (1 日) を渡すとその日だけ。無ければ `from` / `to` の範囲
  * - 行は `fflogs_fights` のまま返す。別のログと同じ pull は 2 行とも返し、
- *   数えない側に `duplicateOf` を付ける (集計の口は、印の無い行だけを数える。
+ *   数えない側に `duplicateOf` を付ける。混ざった別のコンテンツの pull も返し、
+ *   `otherContent` を true にする (集計の口は、どちらの印も無い行だけを数える。
  *   `practice-sessions` の pulls は、練習日のある印の無い行の数と同じ)
  * - プレイヤー名・Discord ID・個人の注釈は返さない (`PullRecord` の注記)
  *
@@ -654,7 +698,7 @@ export async function listPulls(input: {
 }): Promise<{
   pulls: PullRecord[];
   total: number;
-  /** 別のログと同じ pull の判定ができたか (false のとき `duplicateOf` は全部 null)。 */
+  /** 数えない pull の判定ができたか (false のとき `duplicateOf` と `otherContent` は全部 null)。 */
   duplicatesChecked: boolean;
   /** チーム共有の注釈を付けたか (false のとき `teamNotes` / `discarded` は全部 null)。 */
   teamNotesIncluded: boolean;
@@ -696,11 +740,11 @@ export async function listPulls(input: {
   const categoryIds = [
     ...new Set(rows.map((r) => r.category_id).filter((v): v is string => typeof v === "string")),
   ];
-  const [categories, teamNotes, duplicateOf] = await Promise.all([
+  const [categories, teamNotes, checks] = await Promise.all([
     categoryMap(),
     // 注釈を読む範囲が無いキーでは、注釈の表を読まない。
     input.includeTeamNotes ? teamNotesForPulls(reportCodes, fightIds) : null,
-    duplicateMapForCategories(categoryIds),
+    pullChecksForCategories(categoryIds),
   ]);
 
   const pulls = rows.map((r): PullRecord => {
@@ -714,7 +758,7 @@ export async function listPulls(input: {
     const transitions = asPhaseTransitions(r.phase_transitions);
     const wipe = summarizeWipe(deathEvents, transitions, kill);
     const notes = teamNotes ? (teamNotes.notes.get(key) ?? []) : null;
-    const counted = duplicateOf?.get(key) ?? null;
+    const counted = checks?.duplicateOf.get(key) ?? null;
     const countedSplit = counted ? counted.lastIndexOf(":") : -1;
     return {
       reportCode,
@@ -768,12 +812,14 @@ export async function listPulls(input: {
               fightId: Number(counted.slice(countedSplit + 1)),
             }
           : null,
+      otherContent:
+        checks && typeof r.category_id === "string" ? checks.otherContent.has(key) : null,
     };
   });
   return {
     pulls,
     total: count ?? pulls.length,
-    duplicatesChecked: duplicateOf !== null,
+    duplicatesChecked: checks !== null,
     teamNotesIncluded: teamNotes !== null,
     teamNotesTruncated: teamNotes?.truncated ?? false,
   };
