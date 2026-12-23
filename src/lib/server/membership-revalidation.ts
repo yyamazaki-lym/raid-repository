@@ -2,6 +2,7 @@ import "server-only";
 import {
   fetchGuildMember,
   markGuildMembershipRevoked,
+  readUserAppMetadata,
   updateUserAppMetadata,
 } from "./discord-membership";
 import { userIsAdmin } from "./admin-roles";
@@ -139,8 +140,16 @@ export async function revalidateMembership(
   // deferred で通す — hard TTL を超えていれば auth.ts と RLS の鮮度の検査が
   // 別に拒否するので、ここで revoked にしない (同時に飛んだ正規の
   // リクエストを巻き込んでサインアウトさせないため)。
+  //
+  // 2026-12-23: hard TTL を超えているときは、先に確かめに行ったリクエストの結果を
+  // 待つ。3 日ぶりに複数のタブを一度に開くと、1 本だけが確かめに行き、残りは
+  // そのまま進んで「ACCESS DENIED」になっていた (開き直せば入れる)。
   const gate = await checkRateLimit("membership-reval", userId, 1, 60_000);
-  if (!gate.allowed) return { status: "deferred", reason: "throttled" };
+  if (!gate.allowed) {
+    return age < membershipHardTtlMs()
+      ? { status: "deferred", reason: "throttled" }
+      : waitForConcurrentCheck(userId);
+  }
 
   const membership = await fetchGuildMember(discordId);
 
@@ -176,4 +185,39 @@ export async function revalidateMembership(
   }
 
   return { status: "refreshed", roles: membership.roles, isAdmin };
+}
+
+const WAIT_TRIES = 8;
+const WAIT_INTERVAL_MS = 400;
+
+/**
+ * 同時に来た別のリクエストが確かめ直した結果を、DB の印で待つ (最長 3 秒ほど)。
+ *
+ * 新しい印が入ったら、確かめ直したのと同じ `refreshed` を返す (呼び出し側が
+ * `refreshSession()` で受け取る)。入らなければ今までどおり `deferred`。
+ * **メンバーでない印を見ても、ここでは失効にしない** — 前に外れたときの古い印
+ * かもしれず、確かめている本人のリクエストを巻き込んでサインアウトさせるため。
+ * 待つのも 1 人 1 分に 20 回まで (古いトークンの連打で Admin API を叩かせない)。
+ */
+async function waitForConcurrentCheck(
+  userId: string,
+): Promise<RevalidationOutcome> {
+  const throttled = { status: "deferred", reason: "throttled" } as const;
+  const turn = await checkRateLimit("membership-wait", userId, 20, 60_000);
+  if (!turn.allowed) return throttled;
+  for (let i = 0; i < WAIT_TRIES; i += 1) {
+    if (i > 0) await new Promise((r) => setTimeout(r, WAIT_INTERVAL_MS));
+    const meta = (await readUserAppMetadata(userId)) as MembershipClaims | null;
+    if (
+      meta?.discord_guild_member === true &&
+      membershipAgeMs(meta, Date.now()) < membershipSoftTtlMs()
+    ) {
+      return {
+        status: "refreshed",
+        roles: meta.discord_roles ?? [],
+        isAdmin: meta.is_admin === true,
+      };
+    }
+  }
+  return throttled;
 }

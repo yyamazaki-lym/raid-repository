@@ -446,6 +446,14 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Network error. Please try again",
     "通知の種類が不正です":
       "Invalid notification type",
+    "前回の通知の記録を読めませんでした":
+      "Could not read the record of the last notification",
+    "pull の保存に失敗しました (次の同期で取り直します)":
+      "Failed to save the pulls (they will be fetched again on the next sync)",
+    "画像の場所の形が違います":
+      "Invalid image path",
+    "FFLogs の連携の期限を保存できませんでした":
+      "Could not save when the FFLogs connection expires",
     "通知先チャンネル ID 未設定":
       "The notification channel ID is not set",
     // 2026-12-18 (RG-5): 開催確定の通知の自動処理が、方式を読めなかったとき。
@@ -866,6 +874,13 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
     "動画のタイトル取得":
       "load the video title",
     // 2026-10-02: YouTube 再生リストの取り込み (`youtube-playlist-import.ts`)。
+    // 2026-12-23: 画像のダイアログで使わなかった画像の後始末 (`unused-image-actions.ts`)。
+    "使わなかった画像の確認":
+      "check the unused image",
+    "使わなかった画像の削除":
+      "delete the unused image",
+    "既存のリンクの取得":
+      "load the existing links",
     "取り込み除外の取得":
       "load the import exclusions",
     "既存の動画の取得":

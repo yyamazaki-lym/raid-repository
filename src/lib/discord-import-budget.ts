@@ -15,12 +15,18 @@
  *   超えた分は**古い方**を持ち越す。新しい投稿を毎回確実に拾うため
  *   (古い方から取ると、フィルタで弾かれ続ける古い URL が枠を食い続けて
  *   新しい投稿に届かなくなる)
+ * - **取り込まなかった URL の先へ進む** (2026-12-23、`planImportBatches`):
+ *   フィルタで外れた URL は DB に残らないので、毎晩「新規」に戻ってくる。それが
+ *   50 件たまると、いつも同じ 50 件を見て終わり、その後ろの投稿に届かなかった。
+ *   取り込んだ数が上限に届くまで、新しい方から 50 件ずつ続ける。中を見るのは
+ *   1 回に `DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL` 件までで、それより多いときは
+ *   新しい 50 件の後ろを日ごとにずらして見る (何日かで一巡する)
  * - **カテゴリ横断の共有 limiter** (`DISCORD_IMPORT_ENRICH_CONCURRENCY`):
  *   enrichment の同時数を実行全体で頭打ちにする
  *
  * 締切 220 秒の根拠: 締切直前に始まった処理の最長 (Discord 1 ページ
  * 15 秒 + 429 待ち 10 秒 + 再送 15 秒 = 40 秒、または enrichment 1 件
- * ~32 秒) と、そのあとの upsert・Logs 同期の起動を足しても 300 秒の
+ * = 題名 16 秒 + 動画の情報 32 秒。題名で決まるときは順に読む) と、そのあとの upsert・Logs 同期の起動を足しても 300 秒の
  * maxDuration に収まる。
  *
  * `@/` を import しない純モジュール (scripts/check-discord-import-budget.mjs)。
@@ -29,8 +35,11 @@
 /** 呼び出し元の開始から数えた取り込みの持ち時間。 */
 export const DISCORD_IMPORT_BUDGET_MS = 220_000;
 
-/** 1 チャンネル 1 回の実行で enrichment する新規 URL の上限。 */
+/** 1 チャンネル 1 回の実行で取り込む新規 URL の上限 (この数に届いたら次の 50 件へ進まない)。 */
 export const DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL = 50;
+
+/** 1 チャンネル 1 回の実行で中 (題名) を見る新規 URL の上限。取り込まなかった分を含む。 */
+export const DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL = 150;
 
 /** 実行全体での enrichment の同時数。 */
 export const DISCORD_IMPORT_ENRICH_CONCURRENCY = 8;
@@ -49,6 +58,35 @@ export function takeNewest<T>(
     kept: oldestFirst.slice(oldestFirst.length - cap),
     deferred: oldestFirst.length - cap,
   };
+}
+
+/**
+ * 古い順に並んだ候補を、見る順の束に分ける (2026-12-23)。1 つ目はいつも新しい
+ * 方の `batch` 件。残りは新しい方から `batch` 件ずつで、合わせて `max` 件まで。
+ * 残りが入りきらないときは `turn` (日の番号) ごとに見る範囲をずらす。束の中は
+ * 古い順のまま。見る範囲に入らなかった件数を `skipped` で返す。
+ */
+export function planImportBatches<T>(
+  oldestFirst: readonly T[],
+  { batch, max, turn }: { batch: number; max: number; turn: number },
+): { batches: T[][]; skipped: number } {
+  const size = Math.max(1, Math.floor(batch));
+  const newest = takeNewest(oldestFirst, size);
+  if (newest.kept.length === 0) return { batches: [], skipped: 0 };
+  const older = oldestFirst.slice(0, newest.deferred);
+  const room = Math.max(0, Math.floor(max) - size);
+  let window = older;
+  if (older.length > room) {
+    if (room === 0) return { batches: [newest.kept], skipped: older.length };
+    const pages = Math.ceil(older.length / room);
+    const end = older.length - (Math.abs(Math.floor(turn)) % pages) * room;
+    window = older.slice(Math.max(0, end - room), end);
+  }
+  const batches = [newest.kept];
+  for (let end = window.length; end > 0; end -= size) {
+    batches.push(window.slice(Math.max(0, end - size), end));
+  }
+  return { batches, skipped: older.length - window.length };
 }
 
 /** 締切を過ぎているか (締切ちょうども過ぎた扱い)。 */

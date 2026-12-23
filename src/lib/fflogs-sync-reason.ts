@@ -53,6 +53,13 @@ export const CONFIRMED_PRIVATE_REASON =
   "OAuth 連携すると取り込めます。Unlisted ならランキングに載らず、" +
   "リンクを知っている人しか閲覧できません";
 
+/**
+ * 読めたのに、pull を DB に保存できなかった (2026-12-23)。次の同期で取り直すので、
+ * 下の恒久失敗には当たらない。
+ */
+export const PULL_SAVE_FAILED_REASON =
+  "pull の保存に失敗しました (次の同期で取り直します)";
+
 /** 恒久失敗 (再試行しても結果が変わらない) かどうかの共通判定。 */
 export function isPermanentSyncFailure(reason: string | null): boolean {
   if (!reason) return false;

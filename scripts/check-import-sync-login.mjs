@@ -1,0 +1,646 @@
+/**
+ * 取り込み・同期・通知・ログインの「失敗したときの残り方」の検査
+ * (2026-12-23、全体のスキャンの 14・17〜22 番)。
+ * 実行: `node scripts/check-import-sync-login.mjs`
+ *
+ * 実物のファイルを、偽の DB・Discord・FFLogs につないで動かす。
+ *
+ *   1. Discord の取り込み: フィルタで外れた URL がたまっても、その後ろの投稿に届く。
+ *      除外リストを読めない回は取り込まない
+ *   2. 練習ログの通知: 送れてから「前回」を進める。「前回」を読めないときは送らない
+ *   3. pull を保存できなかったレポートを「済み」にしない (次の同期で取り直す)
+ *   4. FFLogs の連携の期限は service role で書く (夜の自動処理でも残る)
+ *   5. 3 日ぶりに複数のタブを同時に開いても、確かめ直しの結果を待って入れる
+ *   6. 使わなかった画像は、管理者の操作のときだけ、使われていないものだけ消す
+ *   7. 対照: 直した所を元に戻した写しで、上の結果が変わる
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+let failures = 0;
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) {
+    console.log(`  ok   ${name}`);
+  } else {
+    failures += 1;
+    console.log(`  FAIL ${name}\n       expected: ${e}\n       actual:   ${a}`);
+  }
+}
+const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+
+// ---- 組み立て (check-api-access.mjs と同じやり方) ---------------------------
+const g = (name) => `(...a) => globalThis.__t.${name}(...a)`;
+const STUB_DB = [
+  "export function createSupabaseServiceRoleClient() { return globalThis.__t.db; }",
+  "export async function createClient() { return globalThis.__t.cookieDb; }",
+  "",
+].join("\n");
+const COMMON = {
+  "src/lib/supabase/server.ts": STUB_DB,
+  "src/lib/supabase/app-settings.ts": [
+    "export async function fetchAppSetting(k) { return globalThis.__t.setting(k); }",
+    "export async function fetchAppSettings(ks) { return Object.fromEntries(ks.map((k) => [k, globalThis.__t.setting(k)])); }",
+    "",
+  ].join("\n"),
+  "src/lib/rate-limit.ts": `export const checkRateLimit = ${g("rateLimit")};\n`,
+  "src/lib/server/discord-api.ts": `export const discordFetch = ${g("discord")};\nexport const sleep = async () => {};\n`,
+  "src/lib/server/secret-store.ts": [
+    `export const getSecretValue = ${g("secretGet")};`,
+    `export const setSecretValue = ${g("secretSet")};`,
+    "export const deleteSecretValue = async () => ({ ok: true });",
+    "",
+  ].join("\n"),
+};
+const BUILDS = {
+  discord: {
+    entry: "src/lib/server/discord-import.ts",
+    stubs: {
+      "src/lib/server/page-title.ts": `export const fetchPageTitle = ${g("pageTitle")};\n`,
+      "src/lib/server/youtube-duration.ts": [
+        `export const fetchYouTubeMeta = ${g("youtubeMeta")};`,
+        "export async function pmap(items, _n, fn) { return Promise.all(items.map(fn)); }",
+        "",
+      ].join("\n"),
+    },
+  },
+  notify: { entry: "src/lib/server/logs-notify.ts", stubs: {} },
+  oauth: { entry: "src/lib/server/fflogs-oauth.ts", stubs: {} },
+  membership: {
+    entry: "src/lib/server/membership-revalidation.ts",
+    stubs: {
+      "src/lib/server/discord-membership.ts": [
+        `export const fetchGuildMember = ${g("member")};`,
+        `export const readUserAppMetadata = ${g("readMeta")};`,
+        `export const updateUserAppMetadata = ${g("writeMeta")};`,
+        `export const markGuildMembershipRevoked = ${g("markRevoked")};`,
+        "",
+      ].join("\n"),
+    },
+    // 待つ間隔だけ縮める (回数は実物のまま)。
+    patches: {
+      "src/lib/server/membership-revalidation.ts": (s) =>
+        s.replace("const WAIT_INTERVAL_MS = 400;", "const WAIT_INTERVAL_MS = 1;"),
+    },
+  },
+  images: {
+    entry: "src/lib/server/unused-image-actions.ts",
+    stubs: { "src/lib/server/auth.ts": `export const assertAdminResult = async () => globalThis.__t.admin();\n` },
+  },
+  fights: {
+    entry: "src/lib/server/fflogs-fights.ts",
+    stubs: {
+      "src/lib/server/fflogs-oauth.ts": 'export async function getValidFflogsOAuthToken() { return "token"; }\n',
+      "src/lib/server/fflogs.ts": [
+        'export async function fetchFflogsGuildReports() { throw new Error("使わない"); }',
+        'export async function fetchFflogsRecentOwnReports() { throw new Error("使わない"); }',
+        "",
+      ].join("\n"),
+      "src/lib/server/logs-notify.ts": `export const notifyLogsEvents = ${g("notified")};\n`,
+      "src/lib/server/pull-note-category-sync.ts": "export async function realignPullNoteCategories() {}\n",
+      "src/lib/server/xivapi-action-names.ts":
+        "export async function attachBothAbilityNames(x) { return x; }\n",
+      "src/lib/server/attendance-actuals.ts":
+        "export async function recordAttendanceActuals() { return { matched: 0, unresolved: 0, unresolvedNames: [] }; }\n",
+      "src/lib/server/sync-lease-db.ts":
+        'export const FFLOGS_FIGHTS_LEASE_KEY = "lease";\nexport async function withSyncLease(_c, _k, run) { return run(); }\n',
+    },
+  },
+};
+
+const outRoot = mkdtempSync(join(tmpdir(), "import-sync-login-"));
+let seq = 0;
+/** 入口から import をたどって JS を出し、読み込む。`edit` は対照用の書き換え。 */
+async function build(name, edit = null) {
+  const { entry, stubs, patches = {} } = BUILDS[name];
+  const root = join(outRoot, `${name}-${(seq += 1)}`);
+  const allStubs = { ...COMMON, ...stubs };
+  delete allStubs[entry];
+  const outOf = (src) => join(root, src.replace(/\.ts$/, ".mjs"));
+  const done = new Set();
+  const visit = (src) => {
+    if (done.has(src)) return;
+    done.add(src);
+    mkdirSync(dirname(outOf(src)), { recursive: true });
+    if (allStubs[src]) return writeFileSync(outOf(src), allStubs[src]);
+    let source = read(src);
+    for (const fix of [patches[src], src === entry ? edit : null]) {
+      if (!fix) continue;
+      const next = fix(source);
+      if (next === source) throw new Error(`書き換えが当たらない: ${src}`);
+      source = next;
+    }
+    const js = ts
+      .transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        fileName: posix.basename(src),
+      })
+      .outputText.replace(/^import\s+["']server-only["'];?[ \t]*$/gm, "")
+      .replace(/^([ \t]*(?:import|export)\b[^;]*?\bfrom\s+)(["'])([^"']+)\2/gm, (all, lead, q, spec) => {
+        if (spec.startsWith("node:")) return all;
+        if (!spec.startsWith("@/") && !spec.startsWith(".")) {
+          return `${lead}${q}${pathToFileURL(require.resolve(spec)).href}${q}`;
+        }
+        const target = spec.startsWith("@/")
+          ? `src/${spec.slice(2)}.ts`
+          : `${posix.join(posix.dirname(src), spec)}.ts`;
+        visit(target);
+        let rel = posix.relative(posix.dirname(src), target.replace(/\.ts$/, ".mjs"));
+        if (!rel.startsWith(".")) rel = `./${rel}`;
+        return `${lead}${q}${rel}${q}`;
+      });
+    writeFileSync(outOf(src), js);
+  };
+  visit(entry);
+  return import(pathToFileURL(outOf(entry)).href);
+}
+
+// ---- 偽の DB ---------------------------------------------------------------
+/** 表を配列で持つ小さな PostgREST。`fail(表, 操作)` が文を返したら、その失敗を返す。 */
+function fakeDb(tables = {}, fail = () => null) {
+  const db = { tables, writes: [], objects: new Set(), fail };
+  db.rpc = async () => ({ data: 0, error: null });
+  db.storage = {
+    from: (bucket) => ({
+      remove: async (paths) => {
+        const gone = paths.filter((p) => db.objects.delete(`${bucket}/${p}`));
+        return { data: gone.map((name) => ({ name })), error: null };
+      },
+    }),
+  };
+  db.from = (table) => {
+    const q = { op: "select", where: [], order: [], from: 0, to: 999, head: false, count: false, returning: false };
+    const rows = () => (tables[table] ??= []);
+    const add = (test) => (q.where.push(test), api);
+    const run = () => {
+      const message = db.fail(table, q.op);
+      if (message) return { data: null, error: { message }, count: null };
+      const hit = rows().filter((r) => q.where.every((t) => t(r)));
+      if (q.op === "select") {
+        for (const [col, asc] of [...q.order].reverse()) {
+          hit.sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1));
+        }
+        const data = hit.slice(q.from, q.to + 1).map((r) => ({ ...r }));
+        return { data: q.head ? null : data, error: null, count: q.count ? hit.length : null };
+      }
+      const touched = [];
+      if (q.op === "upsert" || q.op === "insert") {
+        const key = (q.options?.onConflict ?? "id").split(",");
+        for (const row of [q.payload].flat()) {
+          const old = rows().find((r) => key.every((k) => r[k] === row[k] && row[k] !== undefined));
+          if (old && q.options?.ignoreDuplicates) continue;
+          if (old) Object.assign(old, row);
+          else rows().push({ id: `${table}-${rows().length + 1}`, ...row });
+          touched.push(old ?? rows().at(-1));
+        }
+      } else if (q.op === "update") {
+        for (const r of hit) touched.push(Object.assign(r, q.payload));
+      } else {
+        tables[table] = rows().filter((r) => !hit.includes(r));
+        touched.push(...hit);
+      }
+      db.writes.push({ table, op: q.op, n: touched.length });
+      return { data: q.returning ? touched.map((r) => ({ ...r })) : null, error: null };
+    };
+    const get = (r, col) => r[col] ?? null;
+    const like = (v) => new RegExp(`^${v.split("%").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+    const api = {
+      select: (_c, o) => {
+        if (q.op === "select") Object.assign(q, { head: o?.head === true, count: Boolean(o?.count) });
+        else q.returning = true;
+        return api;
+      },
+      upsert: (payload, options) => (Object.assign(q, { op: "upsert", payload, options }), api),
+      insert: (payload) => (Object.assign(q, { op: "insert", payload }), api),
+      update: (payload) => (Object.assign(q, { op: "update", payload }), api),
+      delete: () => (Object.assign(q, { op: "delete" }), api),
+      eq: (c, v) => add((r) => get(r, c) === v),
+      neq: (c, v) => add((r) => get(r, c) !== v),
+      is: (c, v) => add((r) => get(r, c) === v),
+      in: (c, v) => add((r) => v.includes(r[c])),
+      like: (c, v) => add((r) => typeof r[c] === "string" && like(v).test(r[c])),
+      gte: (c, v) => add((r) => r[c] >= v),
+      lte: (c, v) => add((r) => r[c] <= v),
+      not: (c, op, v) => add((r) => (op === "is" ? get(r, c) !== v : true)),
+      or: () => api,
+      order: (c, o) => (q.order.push([c, o?.ascending !== false]), api),
+      range: (a, b) => (Object.assign(q, { from: a, to: b }), api),
+      limit: (n) => (Object.assign(q, { to: q.from + n - 1 }), api),
+      maybeSingle: async () => {
+        const r = run();
+        return { data: r.data?.[0] ?? null, error: r.error };
+      },
+      then: (ok, ng) => Promise.resolve().then(run).then(ok, ng),
+    };
+    return api;
+  };
+  return db;
+}
+
+const quiet = { warn: console.warn, error: console.error };
+console.warn = () => {};
+console.error = () => {};
+const realFetch = globalThis.fetch;
+const t = (globalThis.__t = { cookieDb: fakeDb() });
+const reset = (over) => Object.assign(t, { setting: () => null, rateLimit: async () => ({ allowed: true }) }, over);
+process.env.DISCORD_BOT_TOKEN = "test";
+
+try {
+  // ==== 1. Discord の取り込み =================================================
+  console.log("1. Discord の取り込み");
+  const CAT = {
+    id: "cat", slug: "c", name: "絶オメガ検証戦", status: "練習中", sort_order: 0,
+    discord_import_enabled: true, discord_video_channel_id: "ch", discord_strategy_channel_id: null,
+  };
+  /** n 件の投稿 (0 が最古)。1 分おき。 */
+  const posts = (n) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: String(i),
+      content: `https://example.com/${i}`,
+      author: { id: "u", username: "u" },
+      timestamp: new Date(Date.UTC(2026, 3, 1, 0, i)).toISOString(),
+    }));
+  const discordWorld = ({ cat = {}, n, title = () => null, links = [], blocked = [], fail }) => {
+    const list = posts(n).reverse(); // Discord は新しい順
+    const calls = { title: [], meta: [] };
+    const db = fakeDb(
+      { categories: [{ ...CAT, ...cat }], category_links: links, category_discord_blocklist: blocked },
+      fail,
+    );
+    reset({
+      db,
+      discord: async (url) => {
+        const before = new URL(url).searchParams.get("before");
+        const from = before ? list.findIndex((m) => m.id === before) + 1 : 0;
+        return new Response(JSON.stringify(list.slice(from, from + 100)));
+      },
+      pageTitle: async (u) => (calls.title.push(u), title(Number(u.split("/").at(-1)))),
+      youtubeMeta: async (u) => (calls.meta.push(u), { durationSeconds: 60, uploadDate: null }),
+    });
+    return { db, calls };
+  };
+  const inserted = (db) => db.tables.category_links.filter((r) => r.source === "discord");
+  const numbers = (db) => inserted(db).map((r) => Number(r.url.split("/").at(-1)));
+  const runDiscord = async (mod) => (await mod.runDiscordImport()).results;
+  const discord = await build("discord");
+  const FILTER = { discord_video_filter_keywords: ["練習"] };
+  // 新しい 60 件は題名で外れ、その前の 60 件が当たる。
+  const buried = { cat: FILTER, n: 120, title: (i) => (i >= 60 ? "雑談" : `練習 ${i}`) };
+  {
+    const { db, calls } = discordWorld(buried);
+    const [r] = await runDiscord(discord);
+    check("外れる 60 件の後ろの 60 件に届く", [r.inserted, r.deferred, r.titleFetchedCount], [60, 0, 120]);
+    check("古い投稿から順に並べて入れる", numbers(db), Array.from({ length: 60 }, (_, i) => i));
+    check("並び順の番号も続き", [inserted(db)[0].sort_order, inserted(db).at(-1).sort_order], [0, 59]);
+    check("外れた動画の長さは読みに行かない", calls.meta.length, 60);
+  }
+  {
+    const { db } = discordWorld({ n: 120, title: (i) => `t${i}` });
+    const [r] = await runDiscord(discord);
+    check("フィルタが無ければ今までどおり新しい 50 件で止め、残りは次回", [r.inserted, r.deferred, numbers(db)[0]], [50, 70, 70]);
+  }
+  {
+    const blocked = Array.from({ length: 60 }, (_, i) => ({ category_id: "cat", url: `https://example.com/${60 + i}` }));
+    const { db, calls } = discordWorld({ n: 120, title: () => "t", blocked });
+    const [r] = await runDiscord(discord);
+    check("除外リストの URL は枠を使わず、題名も読まない", [r.inserted, r.deferred, calls.title.length, Math.max(...numbers(db))], [50, 10, 50, 59]);
+  }
+  {
+    const { calls } = discordWorld({
+      cat: { discord_video_channel_id: null, discord_strategy_channel_id: "ch", discord_strategy_filter_keywords: ["/7"] },
+      n: 80,
+    });
+    const [r] = await runDiscord(discord);
+    check("攻略リンクのフィルタは、題名を読む前に外す", [r.kind, r.inserted, calls.title.length], ["strategy", 11, 11]);
+  }
+  for (const [name, table, reason] of [
+    ["除外リストを読めない回は取り込まない", "category_discord_blocklist", "取り込み除外の取得に失敗しました"],
+    ["入っているものを読めない回も取り込まない", "category_links", "既存のリンクの取得に失敗しました"],
+  ]) {
+    const { db } = discordWorld({ n: 5, title: () => "t", fail: (tb, op) => (tb === table && op === "select" ? "boom" : null) });
+    const [r] = await runDiscord(discord);
+    check(name, [r.ok, r.reason, inserted(db).length], [false, reason, 0]);
+  }
+  {
+    // 0 時を過ぎて貼ったクリア動画 (4/2 00:30 JST に投稿、題名は 4/1)。
+    const { db } = discordWorld({ n: 931, title: (i) => (i === 930 ? "【2026 04 01】初クリア" : "練習") });
+    await runDiscord(discord);
+    check("初クリアの日は題名の日付 (投稿は次の日)", db.tables.categories[0].first_clear_at, "2026-04-01T13:00:00.000Z");
+  }
+  {
+    // 見きれない数がたまったとき、日ごとに見る範囲がずれて一巡する。
+    const budgetSrc = ts.transpileModule(read("src/lib/discord-import-budget.ts"), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const file = join(outRoot, "budget.mjs");
+    writeFileSync(file, budgetSrc);
+    const { planImportBatches } = await import(pathToFileURL(file).href);
+    const items = Array.from({ length: 430 }, (_, i) => i);
+    const plan = (turn) => planImportBatches(items, { batch: 50, max: 150, turn });
+    const days = [0, 1, 2, 3].map(plan);
+    check("1 回に見るのは 150 件まで、いつも新しい 50 件から", days.map((d) => [d.batches.flat().length, d.batches[0][0], d.skipped]), [[150, 380, 280], [150, 380, 280], [150, 380, 280], [130, 380, 300]]);
+    check("4 日で全部を見る", new Set(days.flatMap((d) => d.batches.flat())).size, 430);
+    check("入りきるなら全部 (束は新しい方から・中は古い順)", planImportBatches(items.slice(0, 120), { batch: 50, max: 150, turn: 9 }).batches.map((b) => [b[0], b.at(-1)]), [[70, 119], [20, 69], [0, 19]]);
+    check("空なら束も無い", planImportBatches([], { batch: 50, max: 150, turn: 1 }), { batches: [], skipped: 0 });
+  }
+
+  // ==== 2. 練習ログの通知 =====================================================
+  console.log("2. 練習ログの通知");
+  const notify = await build("notify");
+  const KILL = { category_id: "cat", report_code: "A", fight_id: 1, last_phase: 5, fight_percentage: 0, kill: true };
+  const notifyWorld = ({ state = [], on = true, channel = "ch", status = 200, fail } = {}) => {
+    const sent = [];
+    const db = fakeDb(
+      { categories: [{ id: "cat", name: "絶", slug: "z" }], fflogs_fights: [{ ...KILL }], fflogs_notify_state: state },
+      fail,
+    );
+    reset({
+      db,
+      setting: (k) => (k === "native_schedule_discord_notify_channel_id" ? channel : on ? "true" : "false"),
+      discord: async (_u, init) => (sent.push(JSON.parse(init.body).content), new Response("{}", { status: t.status })),
+      status,
+    });
+    return { db, sent };
+  };
+  const runNotify = (mod, n = 1) => mod.notifyLogsEvents({ newReportsByCategory: new Map([["cat", n]]) });
+  const OLD = () => [{ category_id: "cat", best_phase: 5, best_percentage: 3, has_clear: false }];
+  const cleared = (db) => db.tables.fflogs_notify_state[0]?.has_clear ?? null;
+  {
+    const { db, sent } = notifyWorld({ state: OLD() });
+    const r = await runNotify(notify);
+    check("送れたら「前回」を進める", [r.posted, sent[0].includes("初討伐"), cleared(db)], [1, true, true]);
+  }
+  {
+    const { db, sent } = notifyWorld({ state: OLD(), status: 500 });
+    const r = await runNotify(notify);
+    check("送れなかったら進めない", [r.posted, r.skipped, cleared(db)], [0, 1, false]);
+    t.status = 200;
+    const again = await runNotify(notify, 0);
+    check("次の同期で、同じ初討伐を送り直す", [again.posted, sent.at(-1).includes("初討伐"), cleared(db)], [1, true, true]);
+    const third = await runNotify(notify, 0);
+    check("送れた後は繰り返さない", [third.posted, sent.length], [0, 2]);
+  }
+  {
+    const { db, sent } = notifyWorld({
+      state: [{ category_id: "cat", best_phase: 5, best_percentage: 0, has_clear: true }],
+      fail: (tb, op) => (tb === "fflogs_notify_state" && op === "select" ? "boom" : null),
+    });
+    const r = await runNotify(notify);
+    check("「前回」を読めないときは、昔の討伐を初討伐として送らない", [r.posted, sent.length, r.reason, db.writes.length], [0, 0, "前回の通知の記録を読めませんでした", 0]);
+  }
+  {
+    const { db, sent } = notifyWorld({ state: OLD(), channel: "" });
+    const r = await runNotify(notify);
+    check("送り先が無いときは、今までどおり進めるだけ", [r.posted, r.skipped, sent.length, cleared(db)], [0, 1, 0, true]);
+  }
+
+  // ==== 3. pull の保存の失敗 ==================================================
+  console.log("3. pull を保存できなかったレポート");
+  const fights = await build("fights");
+  const CODE = "AbCdEfGhIjKlMnOp";
+  const START = Date.UTC(2026, 2, 1, 12); // 14 日より前の練習
+  const fightsWorld = ({ ledger = [], pulls = [], saveFails = true } = {}) => {
+    const notified = [];
+    const db = fakeDb(
+      {
+        categories: [{ id: "cat", name: "絶オメガ検証戦", slug: "top", expected_fflogs_zone_ids: [], fflogs_match_keywords: [] }],
+        category_links: [{ id: "v", kind: "video", category_id: "cat", title: "練習", posted_at: null, logs_url: `https://www.fflogs.com/reports/${CODE}` }],
+        fflogs_report_syncs: ledger,
+        fflogs_fights: pulls,
+      },
+      (tb, op) => (t.saveFails && tb === "fflogs_fights" && op === "upsert" ? "permission denied for table fflogs_fights" : null),
+    );
+    reset({
+      db,
+      saveFails,
+      secretGet: async () => null,
+      notified: async (x) => (notified.push([...x.newReportsByCategory]), { posted: 0, skipped: 0 }),
+    });
+    globalThis.fetch = async (_url, init) => {
+      const { query } = JSON.parse(init.body);
+      if (query.includes("rateLimitData")) return new Response("{}", { status: 500 });
+      // 詳細は「保管扱い」で断る (詳細の取り直しを混ぜない)。
+      if (!query.includes("fights {")) return new Response(JSON.stringify({ errors: [{ message: "This report has been archived." }] }));
+      t.fetched += 1;
+      return new Response(
+        JSON.stringify({
+          data: {
+            reportData: {
+              report: {
+                title: "TOP", startTime: START, zone: { id: 53, name: "The Omega Protocol" },
+                fights: [{ id: 1, name: "The Omega Protocol", kill: false, difficulty: 100, encounterID: 1077, fightPercentage: 50, lastPhase: 2, startTime: 0, endTime: 60000, phaseTransitions: [] }],
+              },
+            },
+          },
+        }),
+      );
+    };
+    t.fetched = 0;
+    return { db, notified };
+  };
+  const sync = (mod, opts = {}) => mod.syncFflogsFights({ useServiceRole: true, ...opts });
+  const ledgerOf = (db) => {
+    const r = db.tables.fflogs_report_syncs[0];
+    return r ? [r.ok, r.reason ?? null, r.fight_count ?? null] : null;
+  };
+  const SAVE_FAILED = "pull の保存に失敗しました (次の同期で取り直します)";
+  {
+    const { db, notified } = fightsWorld();
+    const r = await sync(fights);
+    check("保存に失敗したら「済み」にしない (DB のエラー文は台帳に入れない)", [r.ok, r.saveFailed, ledgerOf(db)], [true, 1, [false, SAVE_FAILED, null]]);
+    t.saveFails = false;
+    const again = await sync(fights);
+    check("14 日より前の練習でも、次の同期で取り直して入る", [t.fetched, again.saveFailed, db.tables.fflogs_fights.length, ledgerOf(db)[0]], [2, 0, 1, true]);
+    check("「新しいレポート」に数えるのは、入った回の 1 度だけ", notified.flat().filter(([, n]) => n > 0), [["cat", 1]]);
+    await sync(fights);
+    check("入った後は、もう取りに行かない", t.fetched, 2);
+  }
+  {
+    const { db } = fightsWorld({
+      ledger: [{ report_code: CODE, ok: true, synced_at: "2026-12-01T00:00:00Z", session_date: "2026-03-01", category_id: "cat", zone_name: "z", reason: null, fight_count: 1 }],
+      pulls: [{ report_code: CODE, fight_id: 1, category_id: "cat", encounter_id: 1077 }],
+    });
+    const r = await sync(fights, { onlyCodes: [CODE], preserveExisting: true });
+    check("「既存を保つ」取り直しでは、済みの行を失敗で書き換えない", [r.saveFailed, ledgerOf(db)], [1, [true, null, 1]]);
+  }
+  const cron = read("src/app/api/cron/fflogs-sync/route.ts");
+  check(
+    "cron: 保存できなかったレポートがあれば「一部」と記録し、週のまとめも送らない",
+    [
+      /result\.truncated \|\| fights\.truncated \|\| saveFailed > 0\s*\?\s*"partial"/.test(cron),
+      /saveFailed > 0 \? \[`\$\{saveFailed\} report\(s\) not saved`\] : \[\]/.test(cron),
+      /!result\.truncated && saveFailed === 0;/.test(cron),
+    ],
+    [true, true, true],
+  );
+  globalThis.fetch = realFetch;
+
+  // ==== 4. FFLogs の連携の期限 ================================================
+  console.log("4. FFLogs の連携の期限");
+  process.env.FFLOGS_OAUTH_CLIENT_ID = "id";
+  process.env.FFLOGS_OAUTH_CLIENT_SECRET = "secret";
+  const oauthWorld = (fail) => {
+    const secrets = { fflogs_oauth_access_token: "old", fflogs_oauth_refresh_token: "r1" };
+    const db = fakeDb({ app_settings: [{ key: "fflogs_oauth_expires_at", value: "2026-01-01T00:00:00.000Z" }] }, fail);
+    // ログインしていない cookie の client は、書いても 0 行 (RLS)。
+    const cookieDb = fakeDb({}, () => "row-level security");
+    let refreshes = 0;
+    reset({
+      db,
+      cookieDb,
+      setting: (k) => db.tables.app_settings.find((r) => r.key === k)?.value ?? null,
+      secretGet: async (k) => secrets[k] ?? null,
+      secretSet: async (k, v) => ((secrets[k] = v), { ok: true }),
+    });
+    globalThis.fetch = async () => {
+      refreshes += 1;
+      return new Response(JSON.stringify({ access_token: `new${refreshes}`, refresh_token: "r2", expires_in: 3600 }));
+    };
+    return { count: () => refreshes };
+  };
+  const oauth = await build("oauth");
+  const twice = async (mod) => [await mod.getValidFflogsOAuthToken(), await mod.getValidFflogsOAuthToken()];
+  {
+    const w = oauthWorld();
+    check("取り直した期限が残り、次は取り直さない", [await twice(oauth), w.count()], [["new1", "new1"], 1]);
+  }
+  {
+    const w = oauthWorld((tb, op) => (tb === "app_settings" && op === "upsert" ? "boom" : null));
+    check("期限を書けなくても、取り直した分は使える", [await twice(oauth), w.count()], [["new1", "new2"], 2]);
+  }
+  globalThis.fetch = realFetch;
+  t.cookieDb = fakeDb();
+
+  // ==== 5. ログインの確かめ直し ===============================================
+  console.log("5. 3 日ぶりに複数のタブを開いたとき");
+  const membership = await build("membership");
+  const NOW = Date.now();
+  const hoursAgo = (h) => new Date(NOW - h * 3_600_000).toISOString();
+  const claims = (h) => ({ discord_id: "1", discord_guild_member: true, discord_roles: ["old"], discord_member_verified_at: hoursAgo(h) });
+  const memberWorld = ({ allowed = {}, metas = [] } = {}) => {
+    const seen = { reads: 0, discord: 0, revoked: 0, limits: [] };
+    reset({
+      rateLimit: async (scope, _id, n) => (seen.limits.push([scope, n]), { allowed: allowed[scope] ?? true }),
+      member: async () => ((seen.discord += 1), { ok: true, roles: ["r"], name: null }),
+      readMeta: async () => metas[Math.min(seen.reads++, metas.length - 1)] ?? null,
+      writeMeta: async () => {},
+      markRevoked: async () => void (seen.revoked += 1),
+    });
+    return seen;
+  };
+  const FRESH = { ...claims(0), discord_roles: ["new"], is_admin: true };
+  const second = { "membership-reval": false };
+  const reval = (mod, h) => mod.revalidateMembership("u", claims(h), NOW);
+  {
+    const seen = memberWorld({ allowed: second, metas: [claims(80), claims(80), FRESH] });
+    const r = await reval(membership, 80);
+    check("先の 1 本の結果を待って、入れる", [r, seen.reads, seen.discord], [{ status: "refreshed", roles: ["new"], isAdmin: true }, 3, 0]);
+  }
+  {
+    const seen = memberWorld({ allowed: second, metas: [claims(80)] });
+    const r = await reval(membership, 80);
+    check("結果が出なければ、今までどおり (待つのは 8 回まで)", [r, seen.reads], [{ status: "deferred", reason: "throttled" }, 8]);
+  }
+  {
+    const seen = memberWorld({ allowed: second, metas: [{ ...claims(0), discord_guild_member: false }] });
+    const r = await reval(membership, 80);
+    check("メンバーでない印を見ても、サインアウトはさせない", [r.status, seen.revoked], ["deferred", 0]);
+  }
+  {
+    const seen = memberWorld({ allowed: second });
+    const r = await reval(membership, 10);
+    check("72 時間までは待たずに通す", [r, seen.reads], [{ status: "deferred", reason: "throttled" }, 0]);
+  }
+  {
+    const seen = memberWorld({ allowed: { ...second, "membership-wait": false }, metas: [FRESH] });
+    const r = await reval(membership, 80);
+    check("待つ回数にも上限がある (1 分に 20 回)", [r.status, seen.reads, seen.limits.at(-1)], ["deferred", 0, ["membership-wait", 20]]);
+  }
+
+  // ==== 6. 使わなかった画像 ===================================================
+  console.log("6. 使わなかった画像");
+  const images = await build("images");
+  const PATH = "7e5dd5b0-6099-4678-9374-2d975149d975/1766470000000-ab12cd.png";
+  const imageWorld = ({ ok = true, links = [], fail } = {}) => {
+    const db = fakeDb({ category_links: links }, fail);
+    db.objects.add(`category-strategy-images/${PATH}`);
+    reset({ db, admin: () => (ok ? { ok: true } : { ok: false, reason: "ADMIN ロールが必要です" }) });
+    return db;
+  };
+  const left = (db) => db.objects.size;
+  {
+    const db = imageWorld();
+    check("どこからも使われていなければ消す", [await images.removeUnusedStrategyImageAction(PATH), left(db)], [{ ok: true, removed: true }, 0]);
+  }
+  for (const column of ["url", "thumbnail_url"]) {
+    const db = imageWorld({ links: [{ id: "l", [column]: `https://x.supabase.co/storage/v1/object/public/category-strategy-images/${PATH}` }] });
+    check(`使われている画像 (${column}) は消さない`, [await images.removeUnusedStrategyImageAction(PATH), left(db)], [{ ok: true, removed: false }, 1]);
+  }
+  {
+    const db = imageWorld({ ok: false });
+    check("管理者でなければ断る", [(await images.removeUnusedStrategyImageAction(PATH)).ok, left(db)], [false, 1]);
+  }
+  {
+    const db = imageWorld({ fail: () => "boom" });
+    check("使われているか読めないときは消さない", [(await images.removeUnusedStrategyImageAction(PATH)).ok, left(db)], [false, 1]);
+  }
+  {
+    const db = imageWorld();
+    const bad = ["", "../x.png", `${PATH}/../a.png`, PATH.replace(".png", ""), `a/${PATH}`, null, ["x"]];
+    const oks = [];
+    for (const p of bad) oks.push((await images.removeUnusedStrategyImageAction(p)).ok);
+    check("形の違う場所は断る", [oks.every((x) => x === false), left(db)], [true, 1]);
+  }
+  const dialog = read("src/components/portal/image-form-dialog.tsx");
+  check(
+    "ダイアログはサーバーで消し、ブラウザから remove を呼ばない",
+    [/safeAction\(removeUnusedStrategyImageAction\(path\)\)/.test(dialog), /\.remove\(/.test(dialog)],
+    [true, false],
+  );
+
+  // ==== 7. 対照 ===============================================================
+  console.log("7. 対照 (直した所を元に戻す)");
+  {
+    const old = await build("discord", (s) => s.replace("for (const batch of batches) {", "for (const batch of batches.slice(0, 1)) {"));
+    discordWorld(buried);
+    check("新しい 50 件だけだと、後ろに届かない", (await runDiscord(old))[0].inserted, 0);
+  }
+  {
+    const old = await build("notify", (s) =>
+      s.replace("if (events.length === 0 || !canPost) {", "if (true) {"));
+    const { db } = notifyWorld({ state: OLD(), status: 500 });
+    await runNotify(old);
+    check("送る前に進めると、送れなかった回でも進む", cleared(db), true);
+  }
+  {
+    const old = await build("fights", (s) => s.replace("if (saveFailedHere) {", "if (false) {"));
+    const { db } = fightsWorld();
+    await sync(old);
+    check("失敗を見ないと「済み」になる", ledgerOf(db)[0], true);
+    globalThis.fetch = realFetch;
+  }
+  {
+    const old = await build("oauth", (s) =>
+      s.replace("const supabase = createSupabaseServiceRoleClient();", "const supabase = await createClient();"));
+    const w = oauthWorld();
+    await twice(old);
+    check("cookie の client で書くと、毎回取り直す", w.count(), 2);
+    globalThis.fetch = realFetch;
+  }
+} finally {
+  Object.assign(console, quiet);
+  globalThis.fetch = realFetch;
+  rmSync(outRoot, { recursive: true, force: true });
+}
+
+if (failures > 0) {
+  console.error(`\n[check-import-sync-login] ${failures} 件の失敗`);
+  process.exit(1);
+}
+console.log("\n[check-import-sync-login] すべて合格");

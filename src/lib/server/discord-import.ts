@@ -9,10 +9,11 @@ import {
 import {
   DISCORD_IMPORT_BUDGET_MS,
   DISCORD_IMPORT_ENRICH_CONCURRENCY,
+  DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL,
   DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL,
   createLimiter,
   isPastDeadline,
-  takeNewest,
+  planImportBatches,
 } from "@/lib/discord-import-budget";
 import { fetchPageTitle } from "@/lib/server/page-title";
 import {
@@ -91,8 +92,9 @@ export type ImportResult = {
   skipped?: "disabled" | "deadline";
   /**
    * 2026-10-01 監査 C-6: 新規 URL のうち、1 チャンネルの上限
-   * (DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL) か持ち時間のせいで今回は
-   * 取り込まず次回へ回した件数。DB には入れていないので、次の実行で
+   * (DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL・
+   * DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL) か持ち時間のせいで今回は
+   * 見ずに次回へ回した件数。DB には入れていないので、次の実行で
    * もう一度「新規」として拾われる。
    */
   deferred?: number;
@@ -374,21 +376,82 @@ async function importChannel(
   }
 
   // 3. Dedupe vs existing rows.
+  // 2026-06-15: 取り込み除外リスト (category_discord_blocklist) に登録された
+  // URL は、フィルタを通っても skip する。動画/攻略リンクを削除しても dedup は
+  // URL の在不在しか見ず、Discord メッセージが残れば次回取り込みで復活して
+  // しまうため、明示除外で「今後取り込まない」を実現する。service role 読取
+  // なので RLS は bypass (admin 限定 policy の影響を受けない)。
+  // 2026-12-23: どちらかを読めなければ、このチャンネルは失敗で終える (再生リストの
+  // 取り込みと同じ)。以前は除外リストを読めなかった回に、除外した URL が入り直した。
   const supabase = createSupabaseServiceRoleClient();
-  const { data: existing } = await supabase
-    .from("category_links")
-    .select("url")
-    .eq("category_id", cat.id)
-    .eq("kind", kind);
-  const existingUrls = new Set((existing ?? []).map((r) => r.url as string));
-  const fresh = candidates.filter((c) => !existingUrls.has(c.url));
-  const duplicates = candidates.length - fresh.length;
-  if (fresh.length === 0) {
+  const [existingRes, blockedRes] = await Promise.all([
+    supabase
+      .from("category_links")
+      .select("url")
+      .eq("category_id", cat.id)
+      .eq("kind", kind),
+    supabase
+      .from("category_discord_blocklist")
+      .select("url")
+      .eq("category_id", cat.id),
+  ]);
+  if (existingRes.error) {
+    return {
+      category: cat.slug,
+      kind,
+      ok: false,
+      reason: dbError("既存のリンクの取得", existingRes.error),
+    };
+  }
+  if (blockedRes.error) {
+    return {
+      category: cat.slug,
+      kind,
+      ok: false,
+      reason: dbError("取り込み除外の取得", blockedRes.error),
+    };
+  }
+  const existingUrls = new Set((existingRes.data ?? []).map((r) => r.url as string));
+  const blockedUrls = new Set((blockedRes.data ?? []).map((r) => r.url as string));
+  const notInDb = candidates.filter((c) => !existingUrls.has(c.url));
+  const duplicates = candidates.length - notInDb.length;
+  if (notInDb.length === 0) {
     return {
       category: cat.slug,
       kind,
       ok: true,
       scanned: candidates.length,
+      duplicates,
+      inserted: 0,
+      failed: 0,
+      prefilteredCount,
+    };
+  }
+
+  // Phase 13.2 (2.1, 2026-05-13): 「本文 OR URL OR タイトル」のいずれかが、kind 別
+  // フィルタワードのいずれかに部分一致 (大小無視) すれば取り込み対象。フィルタ
+  // 未設定 (空配列) なら matchesAnyKeyword が常に true を返し、フィルタは透過する
+  // (後方互換)。タイトルを haystack に加えるのは video kind のみ — strategy kind では
+  // fetchPageTitle がサイト共通タイトル ("Google Docs" 等) を返す事が多く、
+  // 誤マッチの温床になりやすいため除外する。
+  const filterKeywords =
+    kind === "video"
+      ? cat.discordVideoFilterKeywords
+      : cat.discordStrategyFilterKeywords;
+  const matchesWithoutTitle = (c: Candidate) =>
+    matchesAnyKeyword(c.messageContent, filterKeywords) ||
+    matchesAnyKeyword(c.url, filterKeywords);
+  // 2026-12-23: 題名を読まなくても外れると分かるもの (除外リスト・攻略リンクの
+  // フィルタ) は、上限を掛ける前に外す。毎晩「新規」に戻ってきて枠を埋めるため。
+  const fresh = notInDb.filter(
+    (c) => !blockedUrls.has(c.url) && (kind === "video" || matchesWithoutTitle(c)),
+  );
+  if (fresh.length === 0) {
+    return {
+      category: cat.slug,
+      kind,
+      ok: true,
+      scanned: 0,
       duplicates,
       inserted: 0,
       failed: 0,
@@ -429,41 +492,63 @@ async function importChannel(
   // なってフィルタが事実上無効になる。フォールバックは rowsToInsert 直前まで
   // 遅らせ、フィルタ判定では `null = タイトル取得失敗 = マッチ不可` として扱う。
   //
-  // 2026-10-01 監査 C-6: enrichment するのは新しい方から上限件数まで
-  // (古い方を残すと、フィルタで弾かれ続ける古い URL が毎回枠を食って新しい
-  // 投稿に届かなくなる)。各 URL はチャンネル内 6 並列のうえで実行全体の
-  // 共有 limiter (同時 8) も通し、順番が来た時点で持ち時間を使い切って
-  // いれば手を付けずに持ち越す (null)。持ち越した URL は DB に入れないので
-  // 次回また新規として拾われる。⚠ 一度に上限を超えた初回取り込みでは、
+  // 2026-10-01 監査 C-6: enrichment するのは新しい方から。各 URL はチャンネル内
+  // 6 並列のうえで実行全体の共有 limiter (同時 8) も通し、順番が来た時点で
+  // 持ち時間を使い切っていれば手を付けずに持ち越す (null)。持ち越した URL は DB に
+  // 入れないので次回また新規として拾われる。⚠ 一度に上限を超えた初回取り込みでは、
   // 後の回で入る古い URL の方が sort_order が大きくなる (posted_at は正しい)。
-  const { kept, deferred: deferredByCap } = takeNewest(
-    fresh,
-    DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL,
-  );
-  const enrichedOrSkipped = await pmap(kept, FETCH_CONCURRENCY, (c) =>
+  //
+  // 2026-12-23: 50 件ずつの束にして、取り込む数が上限に届くまで古い方へ続ける
+  // (`planImportBatches`)。フィルタで外れた URL は毎晩戻ってくるので、新しい
+  // 50 件だけだと、それがたまったチャンネルは後ろの投稿に届かなかった。
+  const { batches, skipped: outsideWindow } = planImportBatches(fresh, {
+    batch: DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL,
+    max: DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL,
+    turn: Math.floor(Date.now() / 86_400_000),
+  });
+  const enrich = (c: Candidate) =>
     ctx.limit(async () => {
       if (isPastDeadline(ctx.deadlineAt, Date.now())) return null;
-      const [title, meta] = await Promise.all([
-        fetchPageTitle(c.url),
+      const readMeta = () =>
         kind === "video"
           ? fetchYouTubeMeta(c.url)
-          : Promise.resolve({ durationSeconds: null, uploadDate: null }),
+          : Promise.resolve({ durationSeconds: null, uploadDate: null });
+      // 本文か URL で決まるなら題名と長さを並べて読む。題名で決まるなら題名を先に
+      // 読み、外れたら長さを読みに行かない (毎晩読み直す分なので、軽くする)。
+      const sure = matchesWithoutTitle(c);
+      const [title, metaEarly] = await Promise.all([
+        fetchPageTitle(c.url),
+        sure ? readMeta() : Promise.resolve(null),
       ]);
+      const accepted =
+        sure || (title !== null && matchesAnyKeyword(title, filterKeywords));
+      const meta = metaEarly ?? (accepted ? await readMeta() : null);
       return {
         url: c.url,
         postedBy: c.postedBy,
         postedAt: c.postedAt,
-        messageContent: c.messageContent,
         title,
-        durationSeconds: meta.durationSeconds,
+        durationSeconds: meta?.durationSeconds ?? null,
+        accepted,
       };
-    }),
-  );
-  const enriched = enrichedOrSkipped.filter(
-    (e): e is NonNullable<typeof e> => e !== null,
-  );
-  const deferred =
-    deferredByCap + (enrichedOrSkipped.length - enriched.length);
+    });
+  const enriched: NonNullable<Awaited<ReturnType<typeof enrich>>>[] = [];
+  let acceptedCount = 0;
+  let deferred = outsideWindow;
+  for (const batch of batches) {
+    if (acceptedCount >= DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL) {
+      deferred += batch.length;
+      continue;
+    }
+    for (const e of await pmap(batch, FETCH_CONCURRENCY, enrich)) {
+      if (e === null) {
+        deferred += 1;
+        continue;
+      }
+      enriched.push(e);
+      if (e.accepted) acceptedCount += 1;
+    }
+  }
   if (enriched.length === 0) {
     // 1 件も enrichment に入れなかった = 持ち時間切れ。
     return {
@@ -480,41 +565,11 @@ async function importChannel(
     };
   }
 
-  // Phase 13.2 (2.1, 2026-05-13): enrichment 後にフィルタ判定。
-  // 「本文 OR URL OR タイトル」のいずれかが、kind 別フィルタワードのいずれかに
-  // 部分一致 (大小無視) すれば取り込み対象。フィルタ未設定 (空配列) なら
-  // matchesAnyKeyword が常に true を返し、フィルタは透過する (後方互換)。
-  // タイトルを haystack に加えるのは video kind のみ — strategy kind では
-  // fetchPageTitle がサイト共通タイトル ("Google Docs" 等) を返す事が多く、
-  // 誤マッチの温床になりやすいため除外する。
-  // 2026-06-15: 取り込み除外リスト (category_discord_blocklist) に登録された
-  // URL は、フィルタを通っても skip する。動画/攻略リンクを削除しても dedup
-  // (§3) は URL の在不在しか見ず、Discord メッセージが残れば次回取り込みで
-  // 復活してしまうため、明示除外で「今後取り込まない」を実現する。service role
-  // 読取なので RLS は bypass (admin 限定 policy の影響を受けない)。category 単位
-  // で video/strategy 両 pass それぞれ 1 回 SELECT する (件数は数十程度で軽い)。
-  const { data: blockedRows } = await supabase
-    .from("category_discord_blocklist")
-    .select("url")
-    .eq("category_id", cat.id);
-  const blockedUrls = new Set((blockedRows ?? []).map((r) => r.url as string));
-  const filterKeywords =
-    kind === "video"
-      ? cat.discordVideoFilterKeywords
-      : cat.discordStrategyFilterKeywords;
-  const filtered = enriched.filter((e) => {
-    if (blockedUrls.has(e.url)) return false; // 除外リスト最優先
-    if (matchesAnyKeyword(e.messageContent, filterKeywords)) return true;
-    if (matchesAnyKeyword(e.url, filterKeywords)) return true;
-    if (
-      kind === "video" &&
-      e.title !== null &&
-      matchesAnyKeyword(e.title, filterKeywords)
-    ) {
-      return true;
-    }
-    return false;
-  });
+  // 束は新しい方から見たので、入れる前に投稿の古い順へ戻す。
+  const orderOf = new Map(fresh.map((c, i) => [c.url, i]));
+  const filtered = enriched
+    .filter((e) => e.accepted)
+    .sort((x, y) => orderOf.get(x.url)! - orderOf.get(y.url)!);
   // Phase 13.3: タイトル取得成功数を統計として返値に載せる。フィルタが効きすぎる
   // と見えた場合に、portal の取り込み結果パネルから「タイトル取得が失敗していた
   // のか / 取得できているがワードが合わないだけか」を切り分けられるようにする。

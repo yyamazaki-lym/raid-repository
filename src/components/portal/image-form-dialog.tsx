@@ -35,6 +35,8 @@ import {
   updateCategoryLink,
 } from "@/lib/category-links-client";
 import { createClient } from "@/lib/supabase/client";
+import { removeUnusedStrategyImageAction } from "@/lib/server/unused-image-actions";
+import { safeAction } from "@/lib/safe-action";
 import { classifyGphotoInput } from "@/lib/google-photos-classify";
 import type { CategoryLink } from "@/lib/supabase/types";
 import { isSubmitEnter } from "@/lib/enter-key";
@@ -86,16 +88,11 @@ export function ImageFormDialog({
   // なかった」画像 (キャンセル / 別 URL で保存 / 重複アップロードで上書き) の
   // Storage 残骸を後始末するため、直近アップロードの path / publicUrl を保持する。
   const uploadedRef = useRef<{ path: string; publicUrl: string } | null>(null);
-  // 孤児オブジェクトを Storage から削除 (admin の is_admin DELETE policy 経由、
-  // best-effort)。当セッションでアップした path のみ渡るため既存参照の誤削除はない。
+  // 孤児オブジェクトを Storage から削除 (best-effort。残っても実害は緩慢な容量増
+  // のみ)。2026-12-23: ブラウザからは消えない (読み取りのポリシーが無い) ので、
+  // サーバーで消す。使われている画像はサーバー側で除く。
   const removeOrphanUpload = (path: string) => {
-    try {
-      void createClient()
-        .storage.from("category-strategy-images")
-        .remove([path]);
-    } catch {
-      // best-effort — 残っても実害は緩慢な容量増のみ
-    }
+    void safeAction(removeUnusedStrategyImageAction(path));
   };
   const open = isControlled ? controlledOpen! : internalOpen;
   const setOpen = (next: boolean) => {

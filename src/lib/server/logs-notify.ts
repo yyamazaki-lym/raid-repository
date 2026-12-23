@@ -21,7 +21,7 @@ import {
  *   1. いまの到達度を `fflogs_fights` から出す
  *   2. 前回通知時のスナップショット (`fflogs_notify_state`) と比べる
  *   3. 種類ごとの ON/OFF を見て Discord に流す
- *   4. スナップショットを更新する
+ *   4. 送れたら (送るものが無いときも) スナップショットを更新する
  * を行う。判定そのものは純関数 (`src/lib/logs-notify.ts`) 側。
  *
  * **通知は全部既定 OFF**。通知過多が調査ノート第 4 回 W-35 のデメリット欄
@@ -85,11 +85,14 @@ export async function notifyLogsEvents(input: {
       if (!snapshot || !meta) continue;
 
       const all = detectLogsEvents(prev, snapshot, newReports);
-      // スナップショットは通知の可否に関係なく必ず進める。OFF の間に起きた
-      // 更新を溜めておいて ON にした瞬間に全部飛ばす、という挙動を避ける。
-      await writeNotifyState(db, categoryId, snapshot);
-
       const events = all.filter((e) => enabled.get(e.kind) === true);
+      // スナップショットは、送るものが無い・送り先が無いときも進める。OFF の間に
+      // 起きた更新を溜めておいて ON にした瞬間に全部飛ばす、という挙動を避ける。
+      // 2026-12-23: 送るときは **送れてから** 進める (下)。以前は送る前に進めて
+      // いたので、Discord の一時的な失敗で初討伐やベスト更新の通知が消えた。
+      if (events.length === 0 || !canPost) {
+        await writeNotifyState(db, categoryId, snapshot);
+      }
       if (events.length === 0) continue;
       if (!canPost) {
         result.skipped += 1;
@@ -115,7 +118,9 @@ export async function notifyLogsEvents(input: {
       });
       if (posted.ok) {
         result.posted += 1;
+        await writeNotifyState(db, categoryId, snapshot);
       } else {
+        // 進めないので、次の同期でもう一度同じ差から送る。
         result.skipped += 1;
         result.reason ??= posted.reason;
       }
@@ -207,7 +212,13 @@ async function readNotifyState(
     .select("best_phase, best_percentage, has_clear")
     .eq("category_id", categoryId)
     .maybeSingle();
-  if (error || !data) return null;
+  // 2026-12-23: 読めないときは、このコンテンツの通知を今回は見送る。「前回の記録が
+  // 無い」と同じに扱うと、昔の討伐を「初討伐」として投稿していた (取り消せない)。
+  if (error) {
+    console.warn("[logs-notify] state read failed:", error.message);
+    throw new Error("前回の通知の記録を読めませんでした");
+  }
+  if (!data) return null;
   const row = data as {
     best_phase: number | null;
     best_percentage: number | null;

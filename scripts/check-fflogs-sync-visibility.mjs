@@ -133,7 +133,7 @@ check(
   /reason: fromV2\s*\? detailsLedgerReason\(\s*missingDetails,\s*ledgerMap\.get\(ref\.code\)\?\.reason,\s*detailsArchivedHere,\s*\)\s*: VIA_FALLBACK_MARK,/.test(sync),
   true,
 );
-check("結果: 件数を返す", /videosBridged,\s*detailsMissing,\s*detailsArchived,\s*\};/.test(sync), true);
+check("結果: 件数を返す", /videosBridged,\s*detailsMissing,\s*detailsArchived,\s*saveFailed,\s*\};/.test(sync), true);
 check(
   "詳細の取得: 保管扱いのエラーで印を立てて打ち切る",
   /if \(isArchivedReportError\(message\)\) \{[\s\S]{0,200}?archived = true;[\s\S]{0,200}?break;\s*\}/.test(sync) &&

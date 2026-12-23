@@ -277,7 +277,7 @@ console.log("\n3. 取り直しを「新しいレポート」に数えない");
 const sync = read("src/lib/server/fflogs-fights.ts");
 check(
   "台帳の fight 数が 0 (まだ pull を取り込めていない) レポートだけを数える (一時的な失敗を挟んでも数え直さない)",
-  /const isNewReport =\s*\(prevLedger\?\.fightCount \?\? 0\) === 0 && existingCategoryOf\.size === 0;/.test(sync) &&
+  /const isNewReport =\s*!saveFailedHere &&\s*\(prevLedger\?\.fightCount \?\? 0\) === 0 &&\s*existingCategoryOf\.size === 0;/.test(sync) &&
     /fightCount:\s*typeof row\.fight_count === "number"/.test(sync) &&
     /reason, fight_count",/.test(sync),
   true,

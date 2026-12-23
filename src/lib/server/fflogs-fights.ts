@@ -57,6 +57,7 @@ import {
 } from "@/lib/fflogs-category";
 import {
   CONFIRMED_PRIVATE_REASON,
+  PULL_SAVE_FAILED_REASON,
   isPermanentSyncFailure,
   PERMISSION_CHAIN_PREFIX,
   PERMISSION_ERROR_RE,
@@ -238,6 +239,11 @@ export type FflogsFightsSyncResult =
        * pull の数。取り直しても変わらないので印を分け、取り直さない。
        */
       detailsArchived: number;
+      /**
+       * 2026-12-23: 読めたのに、pull を DB に保存できなかったレポートの数。台帳は
+       * 失敗のままにして次の同期で取り直す。cron の記録はこれがあれば「一部」。
+       */
+      saveFailed: number;
     }
   | { ok: false; reason: string };
 
@@ -570,6 +576,7 @@ async function syncFflogsFightsUnlocked(opts?: {
       attendanceNoNameReports: 0,
       detailsMissing: 0,
       detailsArchived: 0,
+      saveFailed: 0,
     };
   }
 
@@ -755,6 +762,8 @@ async function syncFflogsFightsUnlocked(opts?: {
   let detailsMissing = 0;
   // 2026-10-06: そのうち FFLogs が保管扱いで断った pull の数 (取り直さない)。
   let detailsArchived = 0;
+  // 2026-12-23: pull を保存できなかったレポートの数 (結果に載せる)。
+  let saveFailed = 0;
   // W-6 (2026-09-08): 出席の自動突合。レポートごとの参加者名を集め、
   // ループの後で 1 回だけメンバーキーに解決して保存する
   // (名前はここから DB へ行かない。詳細は ./attendance-actuals.ts)。
@@ -983,6 +992,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     let detailsArchivedHere = false;
     // 2026-10-06: 詳細を途中のバッチで打ち切ったか (出席を記録しない判定)。
     let detailsTruncatedHere = false;
+    // 2026-12-23: pull の保存に 1 つでも失敗したか (台帳を「済み」にしない)。
+    let saveFailedHere = false;
     if (acceptedFights.length > 0) {
       // 2026-09-03: pull ごとの PT 合計 DPS / 死亡数。best-effort で、
       // 取れなかった pull は列を **payload に含めない** (upsert は payload
@@ -1081,6 +1092,7 @@ async function syncFflogsFightsUnlocked(opts?: {
           .upsert(rows, { onConflict: "report_code,fight_id" });
         if (error) {
           failed += 1;
+          saveFailedHere = true;
           console.warn("[fflogs-fights] upsert failed:", error.message);
           // 2026-10-05: 画面の「理由は下に表示」に出す (以前は件数だけで理由が無かった)。
           failures.push({ reportCode: ref.code, reason: `pull の保存に失敗: ${error.message}`.slice(0, 200) });
@@ -1108,8 +1120,11 @@ async function syncFflogsFightsUnlocked(opts?: {
         // (アップロードの途中で先に同期した等) レポートは 0 なので新しい。
         // 「既存を保つ」取り直しでは、保存済みの pull があれば新しくない
         // (台帳の行が無い・読めなかったレポートでも数えない)。
+        // 2026-12-23: 一部しか保存できなかった回は数えない (次に全部入った回に数える)。
         const isNewReport =
-          (prevLedger?.fightCount ?? 0) === 0 && existingCategoryOf.size === 0;
+          !saveFailedHere &&
+          (prevLedger?.fightCount ?? 0) === 0 &&
+          existingCategoryOf.size === 0;
         // 「既存を保つ」取り直しでは、**新しく出た pull** のカテゴリだけを
         // 通知の判定に渡す。保存済みの pull しか無いカテゴリを渡すと、通知の
         // 記録が無い古いコンテンツ (前の tier 等) について、何か月も前の
@@ -1127,6 +1142,30 @@ async function syncFflogsFightsUnlocked(opts?: {
           );
         }
       }
+    }
+
+    // 2026-12-23: pull を保存できなかったレポートは「済み」にしない。以前は保存に
+    // 失敗しても ok で台帳に載り、14 日より前の練習は二度と取り直さなかった (その
+    // 夜の pull が、理由の分からないまま欠けていた)。失敗の印なら、日付に関係なく
+    // 次の同期で取り直す。fight_count は書かない (「新しいレポート」の判定に使う)。
+    // 理由に DB のエラー文は入れない — "permission denied" のような文が、恒久の
+    // 失敗 (非公開) の判定に当たると、取り直しの対象から外れてしまう。
+    if (saveFailedHere) {
+      saveFailed += 1;
+      // 「既存を保つ」取り直しで前から済みの行は、一時的な失敗で書き換えない。
+      if (opts?.preserveExisting && prevLedger?.ok) return;
+      await db.from("fflogs_report_syncs").upsert(
+        {
+          report_code: ref.code,
+          category_id: categoryId,
+          session_date: sessionDate,
+          ok: false,
+          reason: PULL_SAVE_FAILED_REASON,
+          synced_at: new Date().toISOString(),
+        },
+        { onConflict: "report_code" },
+      );
+      return;
     }
 
     await db.from("fflogs_report_syncs").upsert(
@@ -1360,6 +1399,7 @@ async function syncFflogsFightsUnlocked(opts?: {
     videosBridged,
     detailsMissing,
     detailsArchived,
+    saveFailed,
   };
 }
 
