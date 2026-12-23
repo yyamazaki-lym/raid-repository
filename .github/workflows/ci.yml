@@ -70,6 +70,15 @@ jobs:
       #   壊れたことに気付けない。同じ理由で `check-ja-strings.mjs` は
       #   走査パスを `/` に正規化している (Windows の `\` だと EXCLUDE と
       #   BASELINE のどちらにも一致せず全ファイルが未登録扱いになる)。
+      #
+      # DB の自動適用の台本 (check-db-apply-retry) は、本物の psql と Postgres で動かす。
+      # 実行機に入っている Postgres を起こすだけで、外とは通信しない (2026-12-23)。
+      - name: Start local Postgres
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE ci SUPERUSER LOGIN PASSWORD 'ci'"
+          echo "CHECK_PG_URL=postgres://ci:ci@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+
       - name: Pure-function and structure checks
         run: |
           status=0
