@@ -15,8 +15,8 @@
  *   7. 読めない日付・文字列でない引数は、絞り込みを外さずに断る (DB も読まない)
  *   8. 同期式のスケジュールは、これからの予定と過去の日を分け、外した日を返さない
  *   9. 日付メモは、スケジュールにある日だけ・画面と同じ上限
- *  10. 分析メモは、下書きしか受けない。根拠の pull が無ければ断り、下書きは自分の分だけ
- *      読める。承認・却下は管理者の画面の操作だけで、見た内容と違えば止める
+ *  10. 分析メモは、下書きで受ける。根拠の pull が無ければ断り、下書きは自分の分だけ
+ *      読める。公開は、ポータルの設定が自動で確かめを通ったときか、管理者の画面の操作だけ
  *  11. 対照: 直した所を元に戻した写しで、上の結果が変わる
  *  12. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
  *      動きは PGlite で実際の schema.sql を流して確かめた (PR に結果を残した)
@@ -217,6 +217,7 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
         select: (_c, o) => ((q.count = o?.count === "exact"), api),
         insert: (p) => ((q.op = "insert"), (q.payload = p), api),
         update: (p) => ((q.op = "update"), (q.payload = p), api),
+        upsert: (p) => ((q.op = "insert"), (q.payload = p), api),
         delete: () => ((q.op = "delete"), api),
         eq: (c, v) => where((r) => r[c] === v),
         neq: (c, v) => where((r) => r[c] != null && r[c] !== v),
@@ -915,6 +916,56 @@ try {
     check("名前と pull 数を確かめられなくても、下書きは受ける", [partial.r.status, partial.r.data?.warnings.map((w) => w.code), partial.rpc[0]?.args.p_pulls_at_post], [201, ["member_name_unchecked"], null]);
     check("根拠を確かめられないときは受けない", [(await send(real, INPUT, { fail: (q) => q.table === "fflogs_fights" })).r.status], [500]);
   }
+  // 設定ごとの公開 (上の試しは、設定が「承認してから」の側の値で動いている)。
+  const AUTO = { setting: () => ({ ok: true, value: null }) };
+  const rpcOf = (approve = { data: "ok", error: null }, saved = CREATED()) => (name) => (name === "approve_analysis_memo" ? approve : saved);
+  const publish = async (mods, body, over = {}) => {
+    const x = await send(mods, body, { ...AUTO, rpc: rpcOf(), ...over });
+    const call = x.rpc.find((q) => q.name === "approve_analysis_memo");
+    return { ...x, call, seen: [x.r.status, x.r.data?.status, x.r.data?.warnings.map((w) => w.code), Boolean(call)] };
+  };
+  const OPEN_DRAFT = [201, "draft", ["needs_approval"], false];
+  const priorMemo = (over) => ({ tables: { analysis_memos: [memoRow("past", over)] } });
+  {
+    const ok = await publish(real, INPUT);
+    const a = ok.call?.args ?? {};
+    check("設定が無ければ、届いたら公開する", ok.seen, [201, "approved", [], true]);
+    check(
+      "  └ 保存した下書きを、届いた内容のまま公開する (承認した人の欄は固定の値)",
+      [ok.rpc.map((q) => q.name), a.p_id, a.p_expected_hash === ok.rpc[0].args.p_content_hash, a.p_title, a.p_findings?.length, a.p_edited, a.p_reviewer_id],
+      [["save_analysis_memo_draft", "approve_analysis_memo"], MEMO.draft, true, INPUT.title, 1, false, "auto"],
+    );
+    const asked = [];
+    const by = {};
+    for (const value of ["auto", "manual", "unknown"]) by[value] = (await publish(real, INPUT, { setting: (key) => (asked.push(key), { ok: true, value }) })).seen;
+    check("設定が「承認してから」・知らない値なら、下書きのまま", [by, [...new Set(asked)]], [{ auto: [201, "approved", [], true], manual: [201, "draft", [], false], unknown: [201, "draft", [], false] }, ["analysis_memos_approval"]]);
+    const held = {
+      設定を読めない: await publish(real, INPUT, { setting: () => ({ ok: false }) }),
+      前に却下した: await publish(real, INPUT, priorMemo({ status: "archived", archived_reason: "rejected" })),
+      前に取り下げた: await publish(real, INPUT, priorMemo({ status: "archived", archived_reason: "withdrawn" })),
+      公開中の文を直している: await publish(real, INPUT, priorMemo({ edited: true })),
+      前のメモを読めない: await publish(real, INPUT, { fail: (q) => q.table === "analysis_memos" }),
+    };
+    check("自動でも、下書きのまま残して理由を返すもの", Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v.seen])), Object.fromEntries(Object.keys(held).map((k) => [k, OPEN_DRAFT])));
+    check("  └ 名前がある・名前を確かめられない", [(await publish(real, { ...INPUT, summary: "旧たろうの位置" })).seen, (await publish(real, INPUT, { fail: (q) => q.table === "native_schedule_members" })).seen], [[201, "draft", ["member_name", "needs_approval"], false], [201, "draft", ["member_name_unchecked", "needs_approval"], false]]);
+    const NO_ROSTER = { tables: { native_schedule_members: [{ display_name: "位", fflogs_character_name: null, schedule_aliases: null }] } };
+    check("  └ 名簿に探せる名前が無い・出力元の名前に入っている", [(await publish(real, INPUT, NO_ROSTER)).seen, (await publish(real, { ...INPUT, generator: "たろうの Muse" })).seen], [[201, "draft", ["member_name_unchecked", "needs_approval"], false], [201, "draft", ["member_name", "needs_approval"], false]]);
+    const late = [];
+    for (const got of [{ data: null, error: { message: "relation secret_table" } }, { data: "changed", error: null }]) {
+      const x = await publish(real, INPUT, { rpc: rpcOf(got) });
+      late.push([x.seen, JSON.stringify(x.r.json).includes("secret_table")]);
+    }
+    check("公開だけに失敗したら、下書きで受けたと答える (DB の文は返さない)", late, [[[201, "draft", ["needs_approval"], true], false], [[201, "draft", ["needs_approval"], true], false]]);
+    const free = {
+      置き換わった旧版: await publish(real, INPUT, priorMemo({ status: "archived", archived_reason: "replaced" })),
+      別の週の却下: await publish(real, INPUT, priorMemo({ status: "archived", archived_reason: "rejected", subject_key: "2026-12-08" })),
+      別の種別の却下: await publish(real, INPUT, priorMemo({ status: "archived", archived_reason: "rejected", kind: "session-review" })),
+      直していない公開中のメモ: await publish(real, INPUT, priorMemo({})),
+    };
+    check("関係の無い前のメモでは止めない", Object.values(free).map((v) => v.seen[1]), Object.keys(free).map(() => "approved"));
+    const again = async (status) => (await publish(real, INPUT, { rpc: rpcOf(undefined, { data: { id: MEMO.draft, status, result: "unchanged" }, error: null }) })).seen;
+    check("同じ内容の再送は、下書きのままなら公開し、却下済みなら触らない", [await again("draft"), await again("archived")], [[200, "approved", [], true], [200, "archived", [], false]]);
+  }
   const listAt = async (mods, query, keyOver) => {
     stage(memoTables({ api_keys: [keyRow(keyOver)] }));
     return answer(await mods.analysis.GET(request(`/api/v1/analysis-memos${query}`)));
@@ -929,6 +980,9 @@ try {
       [{ from: "2026-12-15", to: "2026-12-21" }, 2, "長文", false],
     );
     check("  └ ロールを持つ人のキーには出る (目印を置けている)", ids(await listAt(real, "", { owner_roles: [ADMIN_ROLE, SECRET_ROLE] }))[1], 2);
+    stage({ ...memoTables(), analysis_memos: [memoRow("auto", { reviewed_by_id: "auto", reviewed_at: ago(HOUR) }), memoRow("person", { subject_key: "2026-12-08", reviewed_at: ago(HOUR) })] });
+    const marks = (await answer(await real.analysis.GET(request("/api/v1/analysis-memos")))).data.memos;
+    check("  └ 自動で公開したものは印を付け、確かめた時刻を付けない", marks.map((x) => [x.id, x.autoPublished, x.reviewedAt === null]), [["auto", true, true], ["person", false, false]]);
     const READ_ONLY = { scopes: ["read:docs"] };
     check("読み取りだけのキーでも承認済みは読める", ids(await listAt(real, "", READ_ONLY)), [[MEMO.approved], 1]);
     check("  └ 下書きと却下済みは断る", [ids(await listAt(real, "?status=draft", READ_ONLY)), ids(await listAt(real, "?status=archived", READ_ONLY))], [[403, "forbidden"], [403, "forbidden"]]);
@@ -1030,8 +1084,30 @@ try {
     check("  └ 見た内容と違えば書かず、失敗を返す", [moved.r.ok, moved.row(MEMO.draft).status], [false, "draft"]);
     const withdraw = await act(real, "withdrawAnalysisMemoAction", { id: MEMO.approved, note: "" });
     check("取り下げは承認済みだけ", [withdraw.r.ok, withdraw.row(MEMO.approved).archived_reason, (await act(real, "withdrawAnalysisMemoAction", { id: MEMO.draft, note: "" })).r.ok], [true, "withdrawn", false]);
-    const removed = await act(real, "deleteAnalysisMemoAction", MEMO.approved);
-    check("完全な削除は、その 1 件だけ", [removed.r.ok, removed.row(MEMO.approved) ?? null, removed.row(MEMO.draft)?.id], [true, null, MEMO.draft]);
+    const gone = (r) => [r.status, r.archived_reason, r.title, r.summary, r.findings, r.body, r.generator, r.review_note, r.subject_key, r.content_hash === HASH];
+    const erase = {};
+    for (const [name, id] of [["承認済み", MEMO.approved], ["下書き", MEMO.draft], ["却下済み", MEMO.rejected]]) {
+      const x = await act(real, "deleteAnalysisMemoAction", id);
+      erase[name] = [x.r.ok, gone(x.row(id)), x.writes.length];
+    }
+    check("完全な削除は、文を全部消し、対象の日と断ったことだけを残す", erase, {
+      承認済み: [true, ["archived", "withdrawn", "-", "-", [], null, "-", null, "2026-12-15", true], 1],
+      下書き: [true, ["archived", "rejected", "-", "-", [], null, "-", null, "2026-12-22", true], 1],
+      却下済み: [true, ["archived", "rejected", "-", "-", [], null, "-", null, "2026-12-08", true], 1],
+    });
+    const whole = [];
+    for (const over of [{ archived_reason: "replaced" }, { archived_reason: "withdrawn", title: "-", summary: "-", findings: [] }]) {
+      const { db } = stage(memoTables({ analysis_memos: [memoRow(MEMO.approved, { status: "archived", ...over }), memoRow(MEMO.draft)] }));
+      whole.push([(await real.memoActions.deleteAnalysisMemoAction(MEMO.approved)).ok, db.tables.analysis_memos.map((r) => r.id)]);
+    }
+    check("  └ 置き換わった旧版と、中身を消した行は、行ごと消える (ほかの行は残る)", whole, [[true, [MEMO.draft]], [true, [MEMO.draft]]]);
+    const dash = { status: "archived", archived_reason: "withdrawn", title: "-", summary: "-" };
+    const { db: fake } = stage(memoTables({ analysis_memos: [memoRow(MEMO.approved, dash), memoRow("blank", { ...dash, findings: [] })] }));
+    const shown = (await real.memoStore.fetchAnalysisMemoOverview("c-open", true)).archived.map((x) => [x.id, x.erased, "findings" in x]);
+    await real.memoActions.deleteAnalysisMemoAction(MEMO.approved);
+    check("  └ 題名と要約を - にして送ったメモは、消した行とみなさない (消すと、断った印が残る)", [shown, fake.tables.analysis_memos.find((r) => r.id === MEMO.approved)?.findings], [[[MEMO.approved, false, false], ["blank", true, false]], []]);
+    stage(memoTables({ analysis_memos: [memoRow(MEMO.draft, { status: "draft", generator: "たろうの Muse" })] }));
+    check("承認の画面にも、出力元の名前に入った名前を渡す", (await real.memoActions.fetchAnalysisMemoDetailAction(MEMO.draft)).detail?.memberNames, ["たろう"]);
     const denied = [];
     for (const [name, input] of [
       ["rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, note: "" }],
@@ -1042,6 +1118,22 @@ try {
       denied.push([x.r.ok, x.writes.length]);
     }
     check("管理者でなければ、却下・取り下げ・削除のどれもできない", denied, [[false, 0], [false, 0], [false, 0]]);
+
+    const setTo = async (mode, over) => {
+      const x = await act(real, "setAnalysisMemoApprovalAction", mode, over);
+      return [x.r.ok, x.writes.map((q) => [q.table, q.payload])];
+    };
+    check(
+      "公開の設定は、管理者が決まった値だけを書ける",
+      [await setTo("manual"), await setTo("off"), await setTo("auto", NOT_ADMIN)],
+      [[true, [["app_settings", { key: "analysis_memos_approval", value: "manual" }]]], [false, []], [false, []]],
+    );
+    const mode = async (over) => (await act(real, "fetchAnalysisMemoApprovalAction", undefined, over)).r;
+    check(
+      "  └ 読めないときは、既定の「自動」と答えない",
+      [(await mode(AUTO)).mode, (await mode({ setting: () => ({ ok: false }) })).ok, (await mode({ ...AUTO, ...NOT_ADMIN })).ok],
+      ["auto", false, false],
+    );
   }
 
   // ---- 11. 対照 ----
@@ -1092,6 +1184,15 @@ try {
       (await send(noEvidence, { ...INPUT, findings: [{ ...FINDING, evidence: [{ type: "pull", reportCode: "NONE0000000000001", fightId: 1 }] }] })).r.status,
       201,
     );
+    const guard = "src/lib/server/analysis-memo-auto-publish.ts";
+    const unread = await build(join(outDir, "unread"), {
+      [guard]: cut('if (!setting.ok) return hold("the publishing setting could not be read");\n  if (parseAnalysisMemoApproval(setting.value)', "if (parseAnalysisMemoApproval(setting.ok ? setting.value : null)"),
+    });
+    check("設定を読めないのを自動とみなす写しは、公開してしまう", (await publish(unread, INPUT, { setting: () => ({ ok: false }) })).seen[1], "approved");
+    const noPast = await build(join(outDir, "no-past"), {
+      [guard]: cut('if (rows.some((r) => r.archived_reason === "rejected" || r.archived_reason === "withdrawn")) {', "if (false) {"),
+    });
+    check("前の却下を見ない写しは、断った週のメモを公開してしまう", (await publish(noPast, INPUT, priorMemo({ status: "archived", archived_reason: "rejected" }))).seen[1], "approved");
     const allDrafts = await build(join(outDir, "all-drafts"), {
       [store]: cut('query = query.eq("owner_discord_id", owner.discordId).eq("author_label", owner.label);', ""),
     });

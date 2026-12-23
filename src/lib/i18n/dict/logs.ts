@@ -650,7 +650,11 @@ export const ja = {
   // 2026-12-23: 外部の AI が作った分析メモ (`analysis-memos-card.tsx`)。
   logsAnalysis: {
     title: "AI の分析",
-    hint: "外部の AI が練習ログから作った分析です。管理者が確かめて承認したものだけが出ます。",
+    hint: "外部の AI が練習ログから作った分析です。「自動で公開」の印があるものは、人の確認を通っていません。",
+    latest: "最新",
+    close: "AI の分析を閉じる",
+    autoPublished: "自動で公開",
+    waiting: (n: number): string => `承認待ち ${n} 件`,
     groupWeekly: "週次",
     groupDaily: "日次",
     count: (n: number): string => `${n} 件`,
@@ -689,7 +693,8 @@ export const ja = {
       `このメモが届いた後に、同じ期間のログが変わっています (届いたとき ${then} pull → 今 ${now} pull)`,
     // 管理者
     draftsTitle: "承認待ちの下書き",
-    draftsHint: "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。",
+    draftsHint:
+      "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。自動で公開する設定でも、メンバーの名前が入っているもの、前に却下・取り下げ・削除をした日や週のもの、公開中の文を管理者が直しているものは、ここに残ります。",
     archivedTitle: "公開していないメモ",
     archivedHint: "却下・取り下げ・新しい版に置き換わったもの。新しい方から 30 件まで、管理者にだけ見えます。",
     reasonRejected: "却下",
@@ -704,6 +709,8 @@ export const ja = {
     namesFound: (names: string): string =>
       `メンバーの名前に当たる語があります: ${names}。ジョブ名に直すか、その項目を外してください (機械の確かめなので、ほかの呼び名は見つけられません)。`,
     namesInBody: "補足の長文は直せません。名前があるときは載せないでください。",
+    namesInGenerator: (names: string): string =>
+      `出力元の名前に、メンバーの名前に当たる語があります: ${names}。出力元の名前はここでは直せません。公開したくないときは却下してください。`,
     namesUnchecked: "メンバーの名前が混ざっていないかを、機械で確かめられませんでした。文を読んで確かめてください。",
     approve: "承認して公開",
     approveBlocked: "採用する項目を 1 つ以上選び、題名・要約・文を空にしないでください",
@@ -720,7 +727,13 @@ export const ja = {
     delete: "完全に消す",
     deleteConfirmTitle: "この分析メモを完全に消しますか？",
     deleteConfirm:
-      "記録ごと消えて、元に戻せません。同じ内容がもう一度届くと、新しい下書きとして入ります。公開をやめるだけなら、却下か取り下げを使ってください。",
+      "文は全部消えて、元に戻せません。同じ日・週の分析がまた届いたときに自動で公開しないように、対象の日と消したことだけを「公開していないメモ」に残します。公開をやめるだけなら、却下か取り下げを使ってください。",
+    deleteReplacedConfirm: "新しい版に置き換わった旧版を、記録ごと消します。元に戻せません。",
+    deleteErasedConfirm:
+      "残っていた記録も消します。元に戻せません。この日・週の分析がまた届くと、自動で公開する設定では、承認なしで公開されるようになります。",
+    erasedTitle: "中身を消した分析",
+    erasedHint:
+      "文は残っていません。この日・週の分析がまた届いても自動で公開しないように、消したことだけを残しています。",
     toastDeleted: "分析メモを消しました",
     actionFailed: (reason: string): string => `操作できませんでした: ${reason}`,
   },
@@ -1318,7 +1331,11 @@ export const en: LogsMessages = {
   },
   logsAnalysis: {
     title: "AI analysis",
-    hint: "Analysis an external AI made from the practice logs. Only memos an admin has checked and approved appear here.",
+    hint: "Analysis an external AI made from the practice logs. Memos marked “Auto-published” have not been checked by a person.",
+    latest: "Latest",
+    close: "Close AI analysis",
+    autoPublished: "Auto-published",
+    waiting: (n) => `${n} waiting for approval`,
     groupWeekly: "Weekly",
     groupDaily: "Daily",
     count: (n) => `${n} ${plural(n, "memo", "memos")}`,
@@ -1353,7 +1370,8 @@ export const en: LogsMessages = {
     pullsChanged: (then, now) =>
       `Logs for this period changed after the memo arrived (${then} ${plural(then, "pull", "pulls")} then, ${now} now)`,
     draftsTitle: "Drafts waiting for approval",
-    draftsHint: "Only admins see these. Choose which findings to keep, edit the text, then approve.",
+    draftsHint:
+      "Only admins see these. Choose which findings to keep, edit the text, then approve. Even with automatic publishing, memos that contain member names, memos for a day or week whose memo was rejected, withdrawn or deleted before, and memos that would replace text an admin edited stay here.",
     archivedTitle: "Unpublished memos",
     archivedHint: "Rejected, withdrawn or replaced by a newer version. The latest 30 at most, visible to admins only.",
     reasonRejected: "Rejected",
@@ -1368,6 +1386,8 @@ export const en: LogsMessages = {
     namesFound: (names) =>
       `The text contains words that match member names: ${names}. Change them to job names or drop the finding (this is an automatic check and cannot find other nicknames).`,
     namesInBody: "The long notes cannot be edited. Leave them out if they contain names.",
+    namesInGenerator: (names) =>
+      `The source name contains words that match member names: ${names}. It cannot be edited here; reject the memo if it should not be published.`,
     namesUnchecked: "Could not check automatically whether member names are included. Read the text yourself before approving.",
     approve: "Approve and publish",
     approveBlocked: "Keep at least one finding, and leave no title, summary or text empty",
@@ -1384,7 +1404,13 @@ export const en: LogsMessages = {
     delete: "Delete permanently",
     deleteConfirmTitle: "Delete this analysis memo permanently?",
     deleteConfirm:
-      "The record is removed and cannot be restored. If the same content arrives again, it becomes a new draft. To only stop publishing it, reject or withdraw it instead.",
+      "All of its text is removed and cannot be restored. Only the day or week and the fact that it was deleted stay under “Unpublished memos”, so that a new memo for the same period is not published automatically. To only stop publishing it, reject or withdraw it instead.",
+    deleteReplacedConfirm: "This removes the record of an older version that was replaced. It cannot be restored.",
+    deleteErasedConfirm:
+      "This removes the remaining record too. It cannot be restored. If a new memo for this day or week arrives, automatic publishing will publish it without approval.",
+    erasedTitle: "Deleted analysis",
+    erasedHint:
+      "No text is left. Only the fact that it was deleted is kept, so that a new memo for this day or week is not published automatically.",
     toastDeleted: "Deleted the analysis memo",
     actionFailed: (reason) => `Could not complete the action: ${reason}`,
   },

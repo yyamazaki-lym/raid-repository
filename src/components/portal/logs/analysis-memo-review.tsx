@@ -77,6 +77,12 @@ export function AnalysisMemoReview({
     },
     detail.memberNames ?? [],
   );
+  // 出力元の名前は承認のときに直せないので、分けて知らせる。
+  const namesInGenerator = memberNamesIn(
+    { title: "", summary: "", findings: [], body: null },
+    detail.memberNames ?? [],
+    memo.generator,
+  );
   const contentHash = detail.contentHash ?? "";
 
   return (
@@ -88,6 +94,7 @@ export function AnalysisMemoReview({
           {includeBody ? ` ${t.namesInBody}` : ""}
         </Notice>
       )}
+      {namesInGenerator.length > 0 && <Notice>{t.namesInGenerator(namesInGenerator.join(", "))}</Notice>}
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-title`} className="text-[11px] text-muted-foreground">
           {t.fieldTitle}
@@ -192,7 +199,7 @@ export function AnalysisMemoReview({
             )
           }
         />
-        <DeleteMemoButton id={memo.id} disabled={busy} />
+        <DeleteMemoButton memo={memo} disabled={busy} />
       </div>
     </div>
   );
@@ -272,18 +279,22 @@ function ReasonForm({
   );
 }
 
-export function DeleteMemoButton({ id, disabled = false }: { id: string; disabled?: boolean }) {
+export function DeleteMemoButton({ memo, disabled = false }: { memo: AnalysisMemoMeta; disabled?: boolean }) {
   const t = useMessages().logsAnalysis;
   const confirm = useConfirm();
   const { busy, run } = useMemoAction();
   const onClick = async () => {
     const ok = await confirm({
       title: t.deleteConfirmTitle,
-      description: t.deleteConfirm,
+      description: memo.erased
+        ? t.deleteErasedConfirm
+        : memo.archivedReason === "replaced"
+          ? t.deleteReplacedConfirm
+          : t.deleteConfirm,
       confirmText: t.delete,
       destructive: true,
     });
-    if (ok) run(() => safeAction(deleteAnalysisMemoAction(id)), t.toastDeleted);
+    if (ok) run(() => safeAction(deleteAnalysisMemoAction(memo.id)), t.toastDeleted);
   };
   return (
     <Button type="button" size="sm" variant="ghost" disabled={busy || disabled} onClick={onClick}>

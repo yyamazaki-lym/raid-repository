@@ -2,11 +2,14 @@ import "server-only";
 import { createHash } from "node:crypto";
 import {
   ANALYSIS_MEMO_LIMITS,
+  AUTO_PUBLISH_REVIEWER,
   analysisMemoFingerprint,
   analysisMemoPeriod,
   analysisMemoText,
   isAnalysisMemoKind,
   isAnalysisMemoStatus,
+  isCheckableName,
+  isErasedMemo,
   memberNamesIn,
   parseAnalysisMemoInput,
   readStoredFindings,
@@ -23,6 +26,7 @@ import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
 import { jstYmdString } from "@/lib/jst-date";
 import { ReadApiInputError, ReadApiScopeError, type PageParams } from "@/lib/read-api-input";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { autoPublishAnalysisMemo } from "./analysis-memo-auto-publish";
 import {
   contentIdBySlug,
   loadContentScope,
@@ -35,9 +39,10 @@ import { listPracticeSessions, readPage } from "./read-api";
 /**
  * 分析メモ (`analysis_memos`、schema.sql 6b-14) の保存と読み取り (2026-12-23)。
  *
- * - 保存は**下書きだけ**。承認・却下は `analysis-memo-actions.ts` (ログインした
- *   管理者の操作) にしか無い。外部連携に承認の口を足さないこと — AI が自分の
- *   下書きを自分で公開できてしまう
+ * - 届いたものは必ず下書きで保存し、続けて公開してよいかを
+ *   `analysis-memo-auto-publish.ts` が決める (ポータルの設定と、名前などの確かめ)。
+ *   人の承認・却下は `analysis-memo-actions.ts` (ログインした管理者の操作)。
+ *   **送る側が公開を選べる口や欄を足さないこと** — 設定も確かめも飛ばせてしまう
  * - 表は RLS 有効 + ポリシー 0 本なので service role で触る。コンテンツの見える
  *   範囲 (ロール限定) はここで絞る (`loadContentScope`)
  * - Discord ID (キーを作った人・承認した人) は、どの応答にも入れない
@@ -103,8 +108,11 @@ async function periodStats(
   return sumAnalysisMemoStats(sessions);
 }
 
-/** 文の中の、メンバーの名前に当たる語。読めなければ投げる。 */
-async function memberNamesFound(content: AnalysisMemoContent): Promise<string[]> {
+/**
+ * 文の中の、メンバーの名前に当たる語。名簿を読めなければ投げ、名簿に探せる名前が
+ * 1 つも無ければ null (「名前は無かった」と区別する)。
+ */
+async function memberNamesFound(content: AnalysisMemoContent, extra = ""): Promise<string[] | null> {
   const { data, error } = await createSupabaseServiceRoleClient()
     .from("native_schedule_members")
     .select("display_name, fflogs_character_name, schedule_aliases");
@@ -114,7 +122,7 @@ async function memberNamesFound(content: AnalysisMemoContent): Promise<string[]>
       (v): v is string => typeof v === "string",
     ),
   );
-  return memberNamesIn(content, names);
+  return names.some(isCheckableName) ? memberNamesIn(content, names, extra) : null;
 }
 
 export type AnalysisMemoWarning = { code: string; message: string };
@@ -130,10 +138,11 @@ export type SaveAnalysisMemoResult =
   | { ok: false; code: "draft_exists" | "limit_reached"; message: string };
 
 /**
- * 下書きを 1 件保存する。入力の誤り・コンテンツや根拠の pull が見つからないときは
- * `ReadApiInputError`、DB を読めない・書けないときは普通の例外を投げる。
+ * 送られた分析を 1 件受ける (下書きで保存 → 設定が自動なら公開)。入力の誤り・
+ * コンテンツや根拠の pull が見つからないときは `ReadApiInputError`、DB を読めない・
+ * 書けないときは普通の例外を投げる。公開だけに失敗したときは、下書きで返す。
  */
-export async function saveAnalysisMemoDraft(
+export async function receiveAnalysisMemo(
   payload: unknown,
   principal: ApiKeyPrincipal,
 ): Promise<SaveAnalysisMemoResult> {
@@ -159,7 +168,7 @@ export async function saveAnalysisMemoDraft(
         return null;
       },
     ),
-    memberNamesFound(input).catch((err) => {
+    memberNamesFound(input, input.generator).catch((err) => {
       console.warn("[analysis-memos] 名前を確かめられない:", err);
       return null;
     }),
@@ -175,6 +184,7 @@ export async function saveAnalysisMemoDraft(
   }
 
   const owner = ownerOf(principal);
+  const contentHash = createHash("sha256").update(analysisMemoFingerprint(input), "utf8").digest("hex");
   const { data, error } = await createSupabaseServiceRoleClient().rpc("save_analysis_memo_draft", {
     p_category_id: categoryId,
     p_kind: input.kind,
@@ -186,7 +196,7 @@ export async function saveAnalysisMemoDraft(
     p_generator: input.generator,
     p_data_as_of: input.dataAsOf,
     p_pulls_at_post: pulls,
-    p_content_hash: createHash("sha256").update(analysisMemoFingerprint(input), "utf8").digest("hex"),
+    p_content_hash: contentHash,
     p_owner_discord_id: owner.discordId,
     p_author_label: owner.label,
     p_draft_limit: ANALYSIS_MEMO_LIMITS.openDrafts,
@@ -207,10 +217,28 @@ export async function saveAnalysisMemoDraft(
   }
   const saved = data as { id?: string; status?: string; result?: string } | null;
   if (error || !saved?.id) throw new Error(`save_analysis_memo_draft: ${error?.message ?? "no row"}`);
+  let status = saved.status as AnalysisMemoStatus;
+  // 同じ内容の再送 (unchanged) でも、下書きのままなら試す (前の要求が公開の手前で
+  // 切れていたときに、送り直しで公開できるように)。
+  if (status === "draft") {
+    const { published, heldBecause } = await autoPublishAnalysisMemo({
+      id: saved.id,
+      categoryId,
+      kind: input.kind,
+      subject: input.subject,
+      content: input,
+      contentHash,
+      names,
+    });
+    if (published) status = "approved";
+    if (heldBecause) {
+      warnings.push({ code: "needs_approval", message: `saved as a draft; an admin must approve it: ${heldBecause}` });
+    }
+  }
   return {
     ok: true,
     id: saved.id,
-    status: saved.status as AnalysisMemoStatus,
+    status,
     result: saved.result as "created" | "updated" | "unchanged",
     warnings,
   };
@@ -219,7 +247,11 @@ export async function saveAnalysisMemoDraft(
 // ---- 外部連携の読み取り -----------------------------------------------------
 
 const API_COLUMNS =
-  "id, category_id, kind, subject_key, status, title, summary, findings, body, generator, data_as_of, pulls_at_post, edited, archived_reason, review_note, reviewed_at, created_at, updated_at";
+  "id, category_id, kind, subject_key, status, title, summary, findings, body, generator, data_as_of, pulls_at_post, edited, archived_reason, review_note, reviewed_by_id, reviewed_at, created_at, updated_at";
+
+function isAutoPublished(row: Row): boolean {
+  return row.reviewed_by_id === AUTO_PUBLISH_REVIEWER;
+}
 
 function contentOf(row: Row): AnalysisMemoContent {
   return {
@@ -233,7 +265,7 @@ function contentOf(row: Row): AnalysisMemoContent {
 /**
  * 分析メモの一覧 (`GET /api/v1/analysis-memos`)。新しい対象の順。
  *
- * 既定は承認済み (管理者が直した後の中身)。`draft` / `archived` は `write:analysis`
+ * 既定は公開中のもの (管理者が直した後の中身)。`draft` / `archived` は `write:analysis`
  * も持つキーに、**自分が送った分だけ**を返す (却下の理由を読んで直せるように)。
  */
 export async function listAnalysisMemos(input: {
@@ -310,7 +342,9 @@ export async function listAnalysisMemos(input: {
       pullsAtPost: r.pulls_at_post,
       /** 管理者が、AI が送ったものから直したか。 */
       edited: r.edited,
-      reviewedAt: r.reviewed_at,
+      /** 人の確かめを通らずに、自動で公開したか。 */
+      autoPublished: isAutoPublished(r),
+      reviewedAt: isAutoPublished(r) ? null : r.reviewed_at,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       ...(status === "archived" ? { archivedReason: r.archived_reason, reviewNote: r.review_note } : {}),
@@ -333,6 +367,10 @@ export type AnalysisMemoMeta = {
   generator: string;
   dataAsOf: string;
   edited: boolean;
+  /** 人の確かめを通らずに、自動で公開したか。 */
+  autoPublished: boolean;
+  /** 管理者が中身を消した (対象の日だけが残っている)。 */
+  erased: boolean;
   updatedAt: string;
   /** 公開していないメモだけ (管理者にしか渡さない)。 */
   archivedReason: AnalysisMemoArchivedReason | null;
@@ -358,7 +396,7 @@ export type AnalysisMemoOverview =
   | { ok: false };
 
 const META_COLUMNS =
-  "id, kind, subject_key, status, title, summary, generator, data_as_of, edited, updated_at, archived_reason, review_note";
+  "id, kind, subject_key, status, title, summary, generator, data_as_of, edited, updated_at, archived_reason, review_note, reviewed_by_id";
 
 function toMeta(r: Row): AnalysisMemoMeta {
   const kind = r.kind as string;
@@ -374,6 +412,8 @@ function toMeta(r: Row): AnalysisMemoMeta {
     generator: r.generator as string,
     dataAsOf: r.data_as_of as string,
     edited: r.edited === true,
+    autoPublished: isAutoPublished(r),
+    erased: isErasedMemo(r),
     updatedAt: r.updated_at as string,
     archivedReason: (r.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
     reviewNote: (r.review_note as string | null) ?? null,
@@ -430,7 +470,8 @@ export async function fetchAnalysisMemoOverview(
   const read = (status: "draft" | "archived", limit: number) =>
     supabase
       .from(TABLE)
-      .select(META_COLUMNS)
+      // 中身を消した行かは、項目が空かで見分ける (画面には渡さない)。
+      .select(status === "archived" ? `${META_COLUMNS}, findings` : META_COLUMNS)
       .eq("category_id", categoryId)
       .eq("status", status)
       .order(status === "archived" ? "updated_at" : "subject_key", { ascending: false })
@@ -477,6 +518,9 @@ export type AnalysisMemoDetail = {
 export type StoredAnalysisMemo = {
   id: string;
   status: AnalysisMemoStatus;
+  archivedReason: AnalysisMemoArchivedReason | null;
+  /** 管理者が中身を消した (対象の日だけが残っている)。 */
+  erased: boolean;
   contentHash: string;
   content: AnalysisMemoContent;
 };
@@ -488,7 +532,7 @@ export type StoredAnalysisMemo = {
 async function readVisibleMemo(id: string, viewer: { roles: readonly string[]; isAdmin: boolean }) {
   const { data, error } = await createSupabaseServiceRoleClient()
     .from(TABLE)
-    .select("id, category_id, kind, subject_key, status, title, summary, findings, body, content_hash, pulls_at_post")
+    .select("id, category_id, kind, subject_key, status, archived_reason, title, summary, findings, body, generator, content_hash, pulls_at_post")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -508,6 +552,8 @@ export async function readStoredAnalysisMemo(
   return {
     id,
     status: got.row.status as AnalysisMemoStatus,
+    archivedReason: (got.row.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
+    erased: isErasedMemo(got.row),
     contentHash: got.row.content_hash as string,
     content: contentOf(got.row),
   };
@@ -532,8 +578,8 @@ export async function readAnalysisMemoDetail(
         })
       : null,
     forReview
-      ? memberNamesFound(content).then(
-          (names) => names.slice(0, NAME_WARNING_MAX),
+      ? memberNamesFound(content, row.generator as string).then(
+          (names) => names?.slice(0, NAME_WARNING_MAX) ?? null,
           (err) => {
             console.warn("[analysis-memos] 名前を確かめられない:", err);
             return null;

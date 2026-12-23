@@ -1,8 +1,17 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { ANALYSIS_MEMO_LIMITS, applyAnalysisMemoReview } from "@/lib/analysis-memo";
+import {
+  ANALYSIS_MEMO_APPROVAL_KEY,
+  ANALYSIS_MEMO_LIMITS,
+  ERASED_TEXT,
+  applyAnalysisMemoReview,
+  isAnalysisMemoApproval,
+  parseAnalysisMemoApproval,
+  type AnalysisMemoApproval,
+} from "@/lib/analysis-memo";
 import { ReadApiInputError } from "@/lib/read-api-input";
+import { readAppSettingStrict } from "@/lib/supabase/app-settings";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { userIsAdmin } from "./admin-roles";
 import {
@@ -152,18 +161,63 @@ export async function withdrawAnalysisMemoAction(input: {
   return archive(got, "approved", "withdrawn", input.note, got.memo.contentHash);
 }
 
-/** 完全に消す (名前が混ざっていたときなど)。元に戻せない。 */
+/**
+ * 完全に消す (名前が混ざっていたときなど)。元に戻せない。
+ *
+ * 文は全部消すが、**対象の日と「消した」ことは行として残す**。行ごと消すと、同じ
+ * 日・週の送り直しが自動で公開される。新しい版に置き換わった旧版 (断ったのでは
+ * ない) と、もう中身を消した行は、行ごと消す。
+ */
 export async function deleteAnalysisMemoAction(id: string): Promise<WriteResult> {
   const got = await loadForAdmin(id);
   if (!got.ok) return got;
-  const { data, error } = await createSupabaseServiceRoleClient()
-    .from("analysis_memos")
-    .delete()
-    .eq("id", got.memo.id)
-    .select("id");
+  const { memo, user } = got;
+  const table = createSupabaseServiceRoleClient().from("analysis_memos");
+  const { data, error } =
+    memo.erased || memo.archivedReason === "replaced"
+      ? await table.delete().eq("id", memo.id).select("id")
+      : await table
+          .update({
+            status: "archived",
+            archived_reason: memo.archivedReason ?? (memo.status === "draft" ? "rejected" : "withdrawn"),
+            title: ERASED_TEXT,
+            summary: ERASED_TEXT,
+            findings: [],
+            body: null,
+            generator: ERASED_TEXT,
+            review_note: null,
+            edited: false,
+            reviewed_by_id: user.discordId,
+            reviewed_at: new Date().toISOString(),
+          })
+          .eq("id", memo.id)
+          .select("id");
   if (error) return { ok: false, reason: dbError("分析メモの削除", error) };
   if ((data ?? []).length === 0) return { ok: false, reason: NOT_FOUND };
   revalidateQuietly();
+  return { ok: true };
+}
+
+/** 届いた分析を自動で公開するか、承認を待つか (設定 → 外部連携)。 */
+export async function fetchAnalysisMemoApprovalAction(): Promise<
+  { ok: true; mode: AnalysisMemoApproval } | { ok: false; reason: string }
+> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: NOT_ADMIN };
+  const setting = await readAppSettingStrict(ANALYSIS_MEMO_APPROVAL_KEY);
+  // 読めないのを「自動」と見せない。
+  if (!setting.ok) return { ok: false, reason: "分析の公開の設定を読み込めませんでした" };
+  return { ok: true, mode: parseAnalysisMemoApproval(setting.value) };
+}
+
+export async function setAnalysisMemoApprovalAction(mode: AnalysisMemoApproval): Promise<WriteResult> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: NOT_ADMIN };
+  if (!isAnalysisMemoApproval(mode)) return { ok: false, reason: "分析の公開の決め方が不正です" };
+  const { error } = await createSupabaseServiceRoleClient()
+    .from("app_settings")
+    .upsert({ key: ANALYSIS_MEMO_APPROVAL_KEY, value: mode }, { onConflict: "key" });
+  if (error) return { ok: false, reason: dbError("分析の公開の設定の保存", error) };
   return { ok: true };
 }
 
