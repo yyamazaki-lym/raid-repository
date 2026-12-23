@@ -174,7 +174,7 @@ if (!PG) {
   const save = (name, sql) => (writeFileSync(join(dir, name), sql), join(dir, name));
   /** 実物の台本を、workflow と同じ引数で起動する。 */
   const apply = (file) => {
-    const r = spawnSync(process.execPath, ["scripts/apply-sql.mjs", PG, "-v", "ON_ERROR_STOP=1", "--single-transaction", "-c", "SET app.check = '印';", "-f", file], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["scripts/apply-sql.mjs", PG, "-v", "ON_ERROR_STOP=1", "--single-transaction", "-c", "SET app.apply_note = '印';", "-f", file], { encoding: "utf8" });
     return { code: r.status, ways: [...r.stdout.matchAll(/^(まとめて送る|1 文ずつ): [\d.]+ 秒/gm)].map((m) => m[1]), stderr: r.stderr };
   };
   try {
@@ -185,11 +185,13 @@ if (!PG) {
       "INSERT INTO apply_check.t (n, note) VALUES (1, '日本語; ''引用'' と \\ と $x$');",
       "CREATE FUNCTION apply_check.f() RETURNS text LANGUAGE plpgsql AS $fn$ BEGIN RETURN 'a;b'; END $fn$;",
       "ALTER TABLE apply_check.t ADD COLUMN extra text;",
-      "DO $$ BEGIN INSERT INTO apply_check.t (n, note, extra) VALUES (2, current_setting('app.check'), apply_check.f()); END $$;",
+      "DO $$ BEGIN INSERT INTO apply_check.t (n, note, extra) VALUES (2, current_setting('app.apply_note'), apply_check.f()); END $$;",
       "INSERT INTO apply_check.t (n) VALUES (3)",
     ].join("\n"));
     const done = apply(good);
-    check("まとめて送る形で通る", [done.code, done.ways], [0, ["まとめて送る"]]);
+    // 落ちたときに理由が分かるよう、エラーの文も一緒に比べる。
+    const reason = (r) => (r.code === 0 ? "" : r.stderr.slice(-600));
+    check("まとめて送る形で通る", [done.code, done.ways, reason(done)], [0, ["まとめて送る"], ""]);
     check("文字・関数・前の -c の設定が、そのまま入る",
       psql("SELECT string_agg(n || '|' || coalesce(note, '-') || '|' || coalesce(extra, '-'), ' / ' ORDER BY n) FROM apply_check.t"),
       "1|日本語; '引用' と \\ と $x$|- / 2|印|a;b / 3|-|-");
@@ -197,14 +199,14 @@ if (!PG) {
     const sends = "SELECT count(DISTINCT at) FROM apply_check.t";
     const atOnce = psql(sends);
     psql("DROP TABLE apply_check.t; DROP FUNCTION apply_check.f()");
-    const plain = spawnSync("psql", [PG, "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-c", "SET app.check = '印';", "-f", good], { encoding: "utf8" });
+    const plain = spawnSync("psql", [PG, "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-c", "SET app.apply_note = '印';", "-f", good], { encoding: "utf8" });
     check("1 回で送れている (対照: ふつうの -f は文ごとに送る)", [atOnce, plain.status, psql(sends)], ["1", 0, "3"]);
 
     const wrong = apply(save("wrong.sql", "CREATE TABLE apply_check.left_over (n int);\n\nINSERT INTO apply_check.left_over VALUES ('x');\n"));
     check("SQL の誤りは失敗で終わり、何行目かが出る", [wrong.code, wrong.ways, /wrong\.sql:3: ERROR:/.test(wrong.stderr)], [3, ["まとめて送る", "1 文ずつ"], true]);
     check("  └ 途中までの変更は残らない", psql("SELECT to_regclass('apply_check.left_over') IS NULL"), "t");
     const meta = apply(save("meta.sql", "\\set n 5\nCREATE TABLE apply_check.meta AS SELECT :n AS n;\n"));
-    check("まとめて送る形だけで落ちるもの (psql の命令) は、1 文ずつで通る", [meta.code, meta.ways, psql("SELECT n FROM apply_check.meta")], [0, ["まとめて送る", "1 文ずつ"], "5"]);
+    check("まとめて送る形だけで落ちるもの (psql の命令) は、1 文ずつで通る", [meta.code, meta.ways, reason(meta), psql("SELECT n FROM apply_check.meta")], [0, ["まとめて送る", "1 文ずつ"], "", "5"]);
 
     // 本物のデッドロック: 読む側が b → a、適用が a → b の順でつかむ。止められるのは適用の側にする
     // (気付くまでの時間を、適用は 0.1 秒・読む側は 10 秒にする)。
