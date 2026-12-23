@@ -17,6 +17,14 @@ export class ReadApiInputError extends Error {
   }
 }
 
+/** キーに範囲が足りない (口そのものは通るが、頼まれた中身は返せない)。REST は 403。 */
+export class ReadApiScopeError extends Error {
+  constructor(scope: string) {
+    super(`scope ${scope} required`);
+    this.name = "ReadApiScopeError";
+  }
+}
+
 export type PageParams = { limit: number; offset: number };
 
 export function parsePageParams(params: URLSearchParams): PageParams {

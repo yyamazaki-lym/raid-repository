@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { fetchCategoryPullNotes } from "@/lib/server/pull-notes-read";
 import { findCategoryBySlug } from "@/lib/supabase/categories";
-import { getCurrentUserCanEdit } from "@/lib/server/auth";
+import { fetchAnalysisMemoOverview } from "@/lib/server/analysis-memos";
+import { getCurrentUserCanEdit, requireDiscordRoles } from "@/lib/server/auth";
 import {
   fetchCategoryFights,
   fetchFailedReportSyncs,
@@ -12,6 +13,7 @@ import { getLocale, getMessages } from "@/lib/i18n/server";
 import { localizeWipeAbilities } from "@/lib/server/wipe-ability-names";
 import { fetchCategoryManualDays } from "@/lib/supabase/practice-log-manual";
 import { fetchMissingPracticeDays } from "@/lib/server/practice-log-missing-days";
+import { AnalysisMemosCard } from "@/components/portal/logs/analysis-memos-card";
 import { LogsView } from "./logs-view";
 
 /**
@@ -65,6 +67,9 @@ export default async function LogsPage({
 
   // 監査 P3-m: enabled=false のタブはナビから除外されるが直 URL では描画される。
   if (category.tabConfig?.["logs"]?.enabled === false) notFound();
+  // 分析メモは service role で読むので、ロール限定のコンテンツかをここでも確かめる
+  // (レイアウトの確かめは、ページの読み取りと並んで走る)。
+  await requireDiscordRoles(category.requiredRoleIds);
 
   // W-33 ① (2026-09-07): カテゴリの明示指定を優先し、'auto' のときだけ
   // 名前から推測する。8.0 の新難易度は名称未発表なので、名前の辞書に
@@ -88,6 +93,7 @@ export default async function LogsPage({
     },
     manualDays,
     missingDays,
+    analysisMemos,
   ] = await Promise.all([
     fetchCategoryFights(category.id, {
       // フェーズ滞在区間は絶 (フェーズ管理コンテンツ) だけ表示に使う。
@@ -97,6 +103,7 @@ export default async function LogsPage({
     }),
     fetchCategoryManualDays(category.id),
     fetchMissingPracticeDays(category.id),
+    fetchAnalysisMemoOverview(category.id, canEdit),
   ]);
   const codes = Array.from(new Set(fights.map((f) => f.reportCode)));
   const [videoLinks, failedSyncs, pullNotes] = await Promise.all([
@@ -115,25 +122,31 @@ export default async function LogsPage({
   ]);
 
   return (
-    <LogsView
-      categoryId={category.id}
-      minDifficulty={category.fflogsMinDifficulty}
-      categoryName={category.name}
-      fights={fights}
-      totalPulls={totalPulls}
-      totalClears={totalClears}
-      truncated={truncated}
-      initialPullNotes={pullNotes.ok ? pullNotes : null}
-      progressModel={category.progressModel}
-      difficultyLabel={category.difficultyLabel}
-      initialFloorParam={firstParam(sp.floor)}
-      initialPhaseParam={firstParam(sp.phase)}
-      phaseTotalsAll={phaseTotalsAll}
-      videoLinks={videoLinks}
-      failedSyncs={failedSyncs}
-      canEdit={canEdit}
-      manualDays={manualDays}
-      missingDays={missingDays}
-    />
+    <>
+      {/* empty:hidden: 出すメモが無いときに余白だけ残さない。 */}
+      <div className="px-3 pt-3 empty:hidden">
+        <AnalysisMemosCard overview={analysisMemos} isAdmin={canEdit} />
+      </div>
+      <LogsView
+        categoryId={category.id}
+        minDifficulty={category.fflogsMinDifficulty}
+        categoryName={category.name}
+        fights={fights}
+        totalPulls={totalPulls}
+        totalClears={totalClears}
+        truncated={truncated}
+        initialPullNotes={pullNotes.ok ? pullNotes : null}
+        progressModel={category.progressModel}
+        difficultyLabel={category.difficultyLabel}
+        initialFloorParam={firstParam(sp.floor)}
+        initialPhaseParam={firstParam(sp.phase)}
+        phaseTotalsAll={phaseTotalsAll}
+        videoLinks={videoLinks}
+        failedSyncs={failedSyncs}
+        canEdit={canEdit}
+        manualDays={manualDays}
+        missingDays={missingDays}
+      />
+    </>
   );
 }

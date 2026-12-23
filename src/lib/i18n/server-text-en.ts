@@ -10,6 +10,12 @@ import type { ServerTextDictRaw } from "./server-text";
  */
 export const SERVER_TEXT_EN: ServerTextDictRaw = {
   exact: {
+    "分析メモが見つかりません。画面を読み直してください":
+      "The analysis memo was not found. Reload the page",
+    "確認している間に、下書きが更新されたか、承認・却下されました。画面を読み直してください":
+      "The draft was updated, approved or rejected while you were reviewing it. Reload the page",
+    "承認できません。題名・要約・採用する項目の文が空でないか、長すぎないかを確かめてください":
+      "Could not approve. Check that the title, summary and the text of each kept finding are not empty or too long",
     "1 レポートに紐づけられる動画は 12 本までです":
       "Up to 12 videos can be linked to one report",
     "ADMIN ロールが必要です":
@@ -640,6 +646,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Header rows: could not identify the ability-name row",
   },
   templates: {
+    "理由は ${ANALYSIS_MEMO_LIMITS.reviewNote} 文字以内で入力してください":
+      "Enter a reason of at most {0} characters",
     "${row} 行目: 日時の形式が不正です":
       "Row {0}: invalid date/time format",
     "${row} 行目: 終了が開始より前になっています":
@@ -791,6 +799,16 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Description is too long (max {0} characters)",
   },
   labels: {
+    "分析メモの読み取り":
+      "load the analysis memo",
+    "分析メモの承認":
+      "approve the analysis memo",
+    "分析メモの却下":
+      "reject the analysis memo",
+    "分析メモの取り下げ":
+      "withdraw the analysis memo",
+    "分析メモの削除":
+      "delete the analysis memo",
     "${step.table} 削除":
       "delete {0}",
     // 2026-12-08 監査 RD-5 (schedule-snapshot.ts)。

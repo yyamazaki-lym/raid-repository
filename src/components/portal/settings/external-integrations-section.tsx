@@ -34,6 +34,7 @@ const SCOPES = [
   "read:docs",
   "write:memo",
   "write:videos",
+  "write:analysis",
 ] as const;
 type Scope = (typeof SCOPES)[number];
 
@@ -98,6 +99,7 @@ export function ExternalIntegrationsSection({
     // 書き込みは既定 OFF。明示的に選んだキーだけが持つ。
     "write:memo": false,
     "write:videos": false,
+    "write:analysis": false,
   });
   const [expiry, setExpiry] = useState("");
   // 発行直後の平文。ここにだけ置き、閉じたら捨てる (再表示不可)。
@@ -141,6 +143,10 @@ export function ExternalIntegrationsSection({
           ? t.statusOwnerStopped
           : t.statusActive;
   const activeCount = keys.filter((k) => statusOf(k) === t.statusActive).length;
+  // 分析メモを書く AI は 1 つにする (どれが主か分からなくなる)。止めはせず、知らせる。
+  const analysisKeyExists = keys.some(
+    (k) => statusOf(k) === t.statusActive && k.scopes.includes("write:analysis"),
+  );
 
   const scopeLabel = (scope: Scope) =>
     scope === "read:practice"
@@ -157,7 +163,9 @@ export function ExternalIntegrationsSection({
                 ? t.scopeDocs
                 : scope === "write:memo"
                   ? t.scopeWriteMemo
-                  : t.scopeWriteVideos;
+                  : scope === "write:videos"
+                    ? t.scopeWriteVideos
+                    : t.scopeWriteAnalysis;
 
   const reload = () => {
     setLoadFailed(false);
@@ -402,6 +410,16 @@ export function ExternalIntegrationsSection({
           {scopes["write:videos"] ? (
             <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-200/90">
               {t.scopeWriteVideosWarning}
+            </p>
+          ) : null}
+          {scopes["write:analysis"] ? (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-200/90">
+              {t.scopeWriteAnalysisWarning}
+              {analysisKeyExists ? (
+                <span className="mt-1 block font-medium text-amber-100">
+                  {t.scopeWriteAnalysisTaken}
+                </span>
+              ) : null}
             </p>
           ) : null}
         </fieldset>

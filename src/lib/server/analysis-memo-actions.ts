@@ -1,0 +1,193 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { ANALYSIS_MEMO_LIMITS, applyAnalysisMemoReview } from "@/lib/analysis-memo";
+import { ReadApiInputError } from "@/lib/read-api-input";
+import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { userIsAdmin } from "./admin-roles";
+import {
+  readAnalysisMemoDetail,
+  readStoredAnalysisMemo,
+  type AnalysisMemoDetail,
+  type StoredAnalysisMemo,
+} from "./analysis-memos";
+import { assertAdminResult, requireDiscordMember, type AuthorizedUser } from "./auth";
+import { dbError } from "./db-error";
+import { limitDemoGuest } from "./external-fetch-guard";
+
+/**
+ * 分析メモの画面の操作 (2026-12-23)。
+ *
+ * 承認・却下・取り下げ・削除は管理者だけ。表は service role でしか触れないので、
+ * **この層の確かめが唯一の権限の判定**になる (どの操作も最初に `assertAdminResult`)。
+ * コンテンツのロール限定も `readStoredAnalysisMemo` が見る。
+ */
+
+type WriteResult = { ok: true } | { ok: false; reason: string };
+
+const UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+/** 公開デモの匿名ゲストが中身を開ける回数 (IP ごと。注釈の読み取りと同じ)。 */
+const DEMO_GUEST_LIMIT = { limit: 60, windowMs: 60_000 };
+
+const NOT_ADMIN = "ADMIN ロールが必要です";
+const NOT_FOUND = "分析メモが見つかりません。画面を読み直してください";
+const STALE = "確認している間に、下書きが更新されたか、承認・却下されました。画面を読み直してください";
+
+export type AnalysisMemoDetailResult =
+  | { ok: true; detail: AnalysisMemoDetail }
+  | { ok: false; reason: string };
+
+/** メモを開いたときの中身。承認済み以外は管理者だけ。 */
+export async function fetchAnalysisMemoDetailAction(id: string): Promise<AnalysisMemoDetailResult> {
+  const user = await requireDiscordMember();
+  if (typeof id !== "string" || !UUID_RE.test(id)) return { ok: false, reason: NOT_FOUND };
+  const limited = await limitDemoGuest(user, "analysis-memos", DEMO_GUEST_LIMIT);
+  if (limited) return { ok: false, reason: limited };
+  try {
+    const detail = await readAnalysisMemoDetail(id, viewerOf(user));
+    return detail ? { ok: true, detail } : { ok: false, reason: NOT_FOUND };
+  } catch (e) {
+    return { ok: false, reason: dbError("分析メモの読み取り", e) };
+  }
+}
+
+/**
+ * 下書きを承認してメンバーに見せる。同じ対象の前の承認済みは引っ込む。
+ * `contentHash` は画面で見た下書きの値。確認の間に AI が送り直していたら断る
+ * (見ていない内容を公開しない)。
+ */
+export async function approveAnalysisMemoAction(input: {
+  id: string;
+  contentHash: string;
+  review: unknown;
+}): Promise<WriteResult> {
+  const got = await loadForAdmin(input?.id);
+  if (!got.ok) return got;
+  const { memo, user } = got;
+  if (memo.status !== "draft" || memo.contentHash !== input.contentHash) {
+    return { ok: false, reason: STALE };
+  }
+  let reviewed: ReturnType<typeof applyAnalysisMemoReview>;
+  try {
+    reviewed = applyAnalysisMemoReview(memo.content, input.review);
+  } catch (e) {
+    if (!(e instanceof ReadApiInputError)) throw e;
+    return {
+      ok: false,
+      reason: "承認できません。題名・要約・採用する項目の文が空でないか、長すぎないかを確かめてください",
+    };
+  }
+  const { content, edited } = reviewed;
+  const { data, error } = await createSupabaseServiceRoleClient().rpc("approve_analysis_memo", {
+    p_id: memo.id,
+    p_expected_hash: memo.contentHash,
+    p_title: content.title,
+    p_summary: content.summary,
+    p_findings: content.findings,
+    p_body: content.body,
+    p_edited: edited,
+    p_reviewer_id: user.discordId,
+  });
+  if (error) return { ok: false, reason: dbError("分析メモの承認", error) };
+  if (data !== "ok") return { ok: false, reason: data === "missing" ? NOT_FOUND : STALE };
+  revalidateQuietly();
+  return { ok: true };
+}
+
+/** 下書きを却下する。同じ内容の再送では戻らない。理由は送った AI が読める。 */
+export async function rejectAnalysisMemoAction(input: {
+  id: string;
+  contentHash: string;
+  note: string;
+}): Promise<WriteResult> {
+  const got = await loadForAdmin(input?.id);
+  if (!got.ok) return got;
+  if (typeof input.contentHash !== "string") return { ok: false, reason: STALE };
+  return archive(got, "draft", "rejected", input.note, input.contentHash);
+}
+
+/** 承認済みを取り下げる (メンバーから見えなくする)。 */
+export async function withdrawAnalysisMemoAction(input: {
+  id: string;
+  note: string;
+}): Promise<WriteResult> {
+  const got = await loadForAdmin(input?.id);
+  if (!got.ok) return got;
+  return archive(got, "approved", "withdrawn", input.note, got.memo.contentHash);
+}
+
+/** 完全に消す (名前が混ざっていたときなど)。元に戻せない。 */
+export async function deleteAnalysisMemoAction(id: string): Promise<WriteResult> {
+  const got = await loadForAdmin(id);
+  if (!got.ok) return got;
+  const { data, error } = await createSupabaseServiceRoleClient()
+    .from("analysis_memos")
+    .delete()
+    .eq("id", got.memo.id)
+    .select("id");
+  if (error) return { ok: false, reason: dbError("分析メモの削除", error) };
+  if ((data ?? []).length === 0) return { ok: false, reason: NOT_FOUND };
+  revalidateQuietly();
+  return { ok: true };
+}
+
+// ---- 共通 (⚠ "use server" のファイルなので export しない) --------------------
+
+function viewerOf(user: AuthorizedUser) {
+  return { roles: user.roles, isAdmin: userIsAdmin(user.roles) };
+}
+
+type Loaded = { ok: true; memo: StoredAnalysisMemo; user: AuthorizedUser };
+
+async function loadForAdmin(id: unknown): Promise<Loaded | { ok: false; reason: string }> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: NOT_ADMIN };
+  if (typeof id !== "string" || !UUID_RE.test(id)) return { ok: false, reason: NOT_FOUND };
+  try {
+    const memo = await readStoredAnalysisMemo(id, viewerOf(auth.user));
+    return memo ? { ok: true, memo, user: auth.user } : { ok: false, reason: NOT_FOUND };
+  } catch (e) {
+    return { ok: false, reason: dbError("分析メモの読み取り", e) };
+  }
+}
+
+/** 公開しない状態にする。状態と内容が、確かめたときのままのときだけ書く。 */
+async function archive(
+  { memo, user }: Loaded,
+  from: "draft" | "approved",
+  reason: "rejected" | "withdrawn",
+  rawNote: unknown,
+  contentHash: string,
+): Promise<WriteResult> {
+  const note = typeof rawNote === "string" ? rawNote.replace(/\r\n?/g, "\n").trim() : "";
+  if (note.length > ANALYSIS_MEMO_LIMITS.reviewNote) {
+    return { ok: false, reason: `理由は ${ANALYSIS_MEMO_LIMITS.reviewNote} 文字以内で入力してください` };
+  }
+  const { data, error } = await createSupabaseServiceRoleClient()
+    .from("analysis_memos")
+    .update({
+      status: "archived",
+      archived_reason: reason,
+      review_note: note || null,
+      reviewed_by_id: user.discordId,
+      reviewed_at: new Date().toISOString(),
+    })
+    .match({ id: memo.id, status: from, content_hash: contentHash })
+    .select("id");
+  if (error) {
+    return { ok: false, reason: dbError(reason === "rejected" ? "分析メモの却下" : "分析メモの取り下げ", error) };
+  }
+  // 0 行の更新を成功にしない (別の人が先に操作した・AI が送り直した)。
+  if ((data ?? []).length === 0) return { ok: false, reason: STALE };
+  revalidateQuietly();
+  return { ok: true };
+}
+
+function revalidateQuietly() {
+  try {
+    revalidatePath("/category", "layout");
+  } catch {
+    // best-effort
+  }
+}

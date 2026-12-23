@@ -1,7 +1,9 @@
 // 外部連携 (REST API + MCP) の静的検査。
 // - /api/v1/* は原則 GET のみで readApiRoute を通ること。
-//   例外は memos (POST: write:memo 認可 + GET: read:docs) と
+//   例外は memos (POST: write:memo 認可 + GET: read:docs)、
+//   analysis-memos (POST: write:analysis 認可 + GET: read:docs)、
 //   videos/tags (POST / DELETE: write:videos 認可) のみ
+// - 分析メモの承認は外部連携に無いこと (AI が自分の下書きを公開できない)
 // - videos / docs はそれぞれ read:videos / read:docs スコープで守られること
 // - MCP ツールに書き込み系の名前が無いこと
 // - API キー表の SQL がハッシュ保存 + 権限剥奪になっていること
@@ -24,10 +26,23 @@ for (const entry of readdirSync(v1Dir, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue;
   const src = readFileSync(join(v1Dir, entry.name, "route.ts"), "utf8");
   if (entry.name === "memos") {
-    // 唯一の書き込み経路。POST は write:memo、GET は read:docs 認可を必須にする。
+    // 書き込み経路。POST は write:memo、GET は read:docs 認可を必須にする。
     check("memos: POST+GET のみ", /export async function POST/.test(src) && /export const GET/.test(src) && !/export (const|async function) (PUT|PATCH|DELETE)/.test(src));
     check("memos: write:memo 認可", src.includes('authorizeApiKey(req, "write:memo")'));
     check("memos: GET は read:docs", src.includes('readApiRoute("read:docs"'));
+    continue;
+  }
+  if (entry.name === "analysis-memos") {
+    // 分析メモの下書き (2026-12-23)。動かした結果は check-api-access.mjs。
+    check("analysis-memos: POST+GET のみ", /export async function POST/.test(src) && /export const GET/.test(src) && !/export (const|async function) (PUT|PATCH|DELETE)/.test(src));
+    check("analysis-memos: write:analysis 認可", src.includes('authorizeApiKey(req, "write:analysis")'));
+    check("analysis-memos: GET は read:docs", src.includes('readApiRoute("read:docs"'));
+    const store = readFileSync(join(root, "src/lib/server/analysis-memos.ts"), "utf8");
+    check(
+      "analysis-memos: 外部連携から呼ぶ側に、承認・更新・削除が無い",
+      !/rpc\("approve_analysis_memo"|\.from\([^)]*\)\s*\.(insert|update|upsert|delete)\(/.test(src + store) &&
+        !/from "[^"]*analysis-memo-actions"/.test(src + store),
+    );
     continue;
   }
   if (entry.name === "videos") {
@@ -105,7 +120,7 @@ check("sql: 権限剥奪", sql.includes("REVOKE ALL ON TABLE public.api_keys"));
 check("sql: RLS 有効", sql.includes("ENABLE ROW LEVEL SECURITY"));
 
 const apiKeys = readFileSync(join(root, "src/lib/server/api-keys.ts"), "utf8");
-check("api-keys: write スコープ定義", apiKeys.includes('WRITE_SCOPES = ["write:memo", "write:videos"]'));
+check("api-keys: write スコープ定義", apiKeys.includes('WRITE_SCOPES = ["write:memo", "write:videos", "write:analysis"]'));
 check("api-keys: read:videos 定義", apiKeys.includes('"read:videos"'));
 check("api-keys: read:docs 定義", apiKeys.includes('"read:docs"'));
 check("api-keys: 既定発行は読み取りのみ", apiKeys.includes("input.scopes ?? [...READ_SCOPES]"));

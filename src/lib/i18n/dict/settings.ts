@@ -275,7 +275,7 @@ export const ja = {
     purgeConfirmDescription: (name: string, lines: string) =>
       `「${name}」はこのあと削除します。次のデータは、消さなければ DB に残ります。\n` +
       `${lines}\n` +
-      `チームの注釈と日付メモは消さず、書いた人の ID だけ外します (日付メモは名前が残ります)。` +
+      `チームの注釈・日付メモ・分析メモは消さず、書いた人の ID だけ外します (日付メモは名前が残ります)。` +
       `消したデータは元に戻せません。`,
     purgeItem: (id: string, n: number): string =>
       `・${
@@ -293,7 +293,11 @@ export const ja = {
                     ? "外部連携の API キー (消すと使えなくなる)"
                     : id === "teamNotesAuthor"
                       ? "チームのミス注釈 (書いた人の ID を外す)"
-                      : "日付メモ (書いた人の ID を外す)"
+                      : id === "analysisMemoOwner"
+                        ? "分析メモ (キーを作った人の ID を外す)"
+                        : id === "analysisMemoReviewer"
+                          ? "分析メモ (承認した人の ID を外す)"
+                          : "日付メモ (書いた人の ID を外す)"
       } ${n} 件`,
     purgeConfirmButton: "個人データも消す",
     purgeKeepButton: "残す",
@@ -933,7 +937,7 @@ export const ja = {
     targetsLabel: "削除対象",
     target1:
       "コンテンツ + 関連 (動画 / 攻略情報 / マクロ / ウェイマーク / 募集文 / ロット管理 / 軽減表 / BiS リンク / 週次消化)",
-    target2: "練習ログ (FFLogs の pull 記録 / 同期台帳 / 動画オフセット)",
+    target2: "練習ログ (FFLogs の pull 記録 / 同期台帳 / 動画オフセット / 分析メモ)",
     target3: "過去スケジュール / 日付メモ / タグ",
     // 2026-12-15 (監査 RG-4 + RH-3 の決定): 消すかどうかを選べる 2 つ。
     optionsLabel: "選べるもの",
@@ -1065,7 +1069,7 @@ export const ja = {
   externalIntegrations: {
     title: "外部連携",
     description:
-      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモ追加) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。キーは、作った人が Discord サーバーの管理者でいる間だけ使え、その人が画面で見られるコンテンツだけを返します。",
+      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモの追加・分析メモの下書きなど) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。キーは、作った人が Discord サーバーの管理者でいる間だけ使え、その人が画面で見られるコンテンツだけを返します。",
     badgeCount: (n: number): string => `${n} 件有効`,
     badgeEmpty: "キーなし",
     loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
@@ -1108,6 +1112,11 @@ export const ja = {
     scopeWriteVideos: "動画タグ書き込み (write:videos)",
     scopeWriteVideosWarning:
       "注意: これは書き込み権限です。このキーを持つ連携先は、動画集積のタグを付け外しできます。信頼できる連携先にだけ付けてください。",
+    scopeWriteAnalysis: "分析メモの下書き (write:analysis)",
+    scopeWriteAnalysisWarning:
+      "注意: これは書き込み権限です。このキーを持つ連携先は、練習ログに分析メモの下書きを送れます。メンバーに見えるのは、管理者が画面で承認したものだけです。承認済みメモを読ませるには read:docs も付けてください。",
+    scopeWriteAnalysisTaken:
+      "分析メモを書けるキーが、もう 1 本あります。2 つの AI に配ると、片方の承認済みメモをもう片方が置き換えることがあります。作り直すときは、古いキーを失効させ、連携先の名前を同じにしてください (前の下書きを続けて更新できます)。",
     expiryField: "有効期限 (任意)",
     expiryHint: "空欄なら期限なし。指定した日の終わりまで有効です。",
     issue: "発行する",
@@ -1123,7 +1132,7 @@ export const ja = {
     dismissIssued: "コピーしたので閉じる",
     howToTitle: "連携方法",
     howToRest:
-      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加、write:videos を付けたキーは POST / DELETE /api/v1/videos/tags で動画タグを付け外しできます。",
+      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos / analysis-memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加、write:videos を付けたキーは POST / DELETE /api/v1/videos/tags で動画タグを付け外し、write:analysis を付けたキーは POST /api/v1/analysis-memos で分析メモの下書きを送れます。",
     howToMcp:
       "MCP: /api/mcp (Streamable HTTP) に同じ Bearer キーで接続します。使えるツールはキーの範囲で決まります。",
     howToDocs:
@@ -1366,7 +1375,7 @@ export const en: SettingsMessages = {
     purgeConfirmDescription: (name, lines) =>
       `“${name}” will be deleted next. The following data stays in the DB unless you remove it.\n` +
       `${lines}\n` +
-      `Team notes and date memos are kept; only the author ID is removed (date memos keep the name). ` +
+      `Team notes, date memos and analysis memos are kept; only the author ID is removed (date memos keep the name). ` +
       `Removed data cannot be restored.`,
     purgeItem: (id, n) =>
       `- ${
@@ -1384,7 +1393,11 @@ export const en: SettingsMessages = {
                     ? "External integration API keys (they stop working)"
                     : id === "teamNotesAuthor"
                       ? "Team pull notes (author ID removed)"
-                      : "Date memos (author ID removed)"
+                      : id === "analysisMemoOwner"
+                        ? "Analysis memos (key owner ID removed)"
+                        : id === "analysisMemoReviewer"
+                          ? "Analysis memos (approver ID removed)"
+                          : "Date memos (author ID removed)"
       }: ${n}`,
     purgeConfirmButton: "Remove personal data too",
     purgeKeepButton: "Keep it",
@@ -1960,7 +1973,7 @@ export const en: SettingsMessages = {
     targetsLabel: "What gets deleted",
     target1:
       "Content and related data (videos / guides / macros / waymarks / recruitment posts / loot / mitigation sheets / BiS links / weekly clears)",
-    target2: "Practice logs (FFLogs pull records / sync ledger / video offsets)",
+    target2: "Practice logs (FFLogs pull records / sync ledger / video offsets / analysis memos)",
     target3: "Past schedules / date memos / tags",
     optionsLabel: "Optional",
     optionSettings: "Also delete app settings",
@@ -2083,7 +2096,7 @@ export const en: SettingsMessages = {
   externalIntegrations: {
     title: "External integrations",
     description:
-      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed. A key works only while the person who issued it is an admin of the Discord server, and it only returns content that person can see on screen.",
+      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos, drafting analysis memos, and so on) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed. A key works only while the person who issued it is an admin of the Discord server, and it only returns content that person can see on screen.",
     badgeCount: (n) => `${n} active`,
     badgeEmpty: "No keys",
     loadFailed: "Could not load. Press Reload to try again.",
@@ -2126,6 +2139,11 @@ export const en: SettingsMessages = {
     scopeWriteVideos: "Write video tags (write:videos)",
     scopeWriteVideosWarning:
       "Warning: this is a write permission. A service holding this key can add and remove tags on videos in the collection. Only grant it to services you trust.",
+    scopeWriteAnalysis: "Draft analysis memos (write:analysis)",
+    scopeWriteAnalysisWarning:
+      "Warning: this is a write permission. A service holding this key can send draft analysis memos to the practice log. Members only see memos an admin has approved on screen. Add read:docs as well if the service should read approved memos.",
+    scopeWriteAnalysisTaken:
+      "Another active key can already write analysis memos. If two AIs share this permission, one can replace the other's approved memo. When reissuing, revoke the old key and keep the same service name (so existing drafts can still be updated).",
     expiryField: "Expiry date (optional)",
     expiryHint: "Leave empty for no expiry. The key stays valid through the end of the chosen day.",
     issue: "Issue key",
@@ -2141,7 +2159,7 @@ export const en: SettingsMessages = {
     dismissIssued: "Copied, close",
     howToTitle: "How to connect",
     howToRest:
-      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos). Keys with write:memo can add date memos via POST /api/v1/memos, and keys with write:videos can add and remove video tags via POST / DELETE /api/v1/videos/tags.",
+      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos / analysis-memos). Keys with write:memo can add date memos via POST /api/v1/memos, keys with write:videos can add and remove video tags via POST / DELETE /api/v1/videos/tags, and keys with write:analysis can send draft analysis memos via POST /api/v1/analysis-memos.",
     howToMcp:
       "MCP: connect to /api/mcp (Streamable HTTP) with the same Bearer key. Available tools depend on the key's scopes.",
     howToDocs:

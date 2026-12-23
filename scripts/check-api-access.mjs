@@ -15,8 +15,10 @@
  *   7. 読めない日付・文字列でない引数は、絞り込みを外さずに断る (DB も読まない)
  *   8. 同期式のスケジュールは、これからの予定と過去の日を分け、外した日を返さない
  *   9. 日付メモは、スケジュールにある日だけ・画面と同じ上限
- *  10. 対照: 直した所を元に戻した写しで、上の結果が変わる
- *  11. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
+ *  10. 分析メモは、下書きしか受けない。根拠の pull が無ければ断り、下書きは自分の分だけ
+ *      読める。承認・却下は管理者の画面の操作だけで、見た内容と違えば止める
+ *  11. 対照: 直した所を元に戻した写しで、上の結果が変わる
+ *  12. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
  *      動きは PGlite で実際の schema.sql を流して確かめた (PR に結果を残した)
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -54,8 +56,13 @@ const STUBS = {
     "export async function checkRateLimit(...a) { return globalThis.__api.rateLimit(...a); }\n",
   "src/lib/schedule/next-session.ts":
     "export async function fetchScheduleRaw() { return globalThis.__api.sheet(); }\n",
-  "src/lib/server/auth.ts":
-    "export async function assertAdminResult() { return globalThis.__api.admin(); }\n",
+  "src/lib/server/auth.ts": [
+    "export async function assertAdminResult() { return globalThis.__api.admin(); }",
+    "export async function requireDiscordMember() { return globalThis.__api.viewer; }",
+    "",
+  ].join("\n"),
+  "src/lib/server/external-fetch-guard.ts":
+    "export async function limitDemoGuest(...a) { return globalThis.__api.guest(...a); }\n",
   "src/lib/server/discord-membership.ts": [
     "export async function fetchGuildMember(id) { return globalThis.__api.member(id); }",
     'export async function updateUserAppMetadata() { throw new Error("使わない"); }',
@@ -82,6 +89,8 @@ const ENTRIES = {
   tags: "src/app/api/v1/videos/tags/route.ts",
   docs: "src/app/api/v1/docs/route.ts",
   memos: "src/app/api/v1/memos/route.ts",
+  analysis: "src/app/api/v1/analysis-memos/route.ts",
+  memoActions: "src/lib/server/analysis-memo-actions.ts",
 };
 
 /** 口から import をたどって JS を出し、読み込む。`patches` は { パス: 書き換える関数 }。 */
@@ -209,6 +218,7 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
         update: (p) => ((q.op = "update"), (q.payload = p), api),
         delete: () => ((q.op = "delete"), api),
         eq: (c, v) => where((r) => r[c] === v),
+        match: (o) => where((r) => Object.entries(o).every(([c, v]) => r[c] === v)),
         is: (c, v) => where((r) => (r[c] ?? null) === v),
         not: (c, op, v) => {
           if (op !== "is" || v !== null) throw new Error(`偽の DB は not(${c}, ${op}) を知らない`);
@@ -247,7 +257,7 @@ const PLAIN = `rrk_${"a".repeat(43)}`;
 const HIDDEN = "HIDDEN-CONTENT-MARKER";
 const ALL = [
   "read:practice", "read:schedule", "read:mitigation", "read:loot", "read:videos", "read:docs",
-  "write:memo", "write:videos",
+  "write:memo", "write:videos", "write:analysis",
 ];
 process.env.DISCORD_ADMIN_ROLE_IDS = ADMIN_ROLE;
 delete process.env.DISCORD_MEMBERSHIP_TTL_MS;
@@ -359,6 +369,8 @@ try {
         return over.member ?? { ok: true, roles: [ADMIN_ROLE], name: "作った人" };
       },
       sheetTable: () => ({ ok: true, table: { headers: [HIDDEN], rows: [] } }),
+      viewer: over.viewer ?? { userId: "u", discordId: ME, roles: [ADMIN_ROLE] },
+      guest: over.guest ?? (() => null),
     };
     return { db: globalThis.__api.db, calls };
   }
@@ -722,8 +734,202 @@ try {
     check("本文が null でも 400", (await memo(real, "null")).r.status, 400);
   }
 
-  // ---- 10. 対照 ----
-  console.log("\n10. 対照 (直した所を元に戻した写し)");
+  // ---- 10. 分析メモ ----
+  console.log("\n10. 分析メモ");
+  const EVIDENCE = [{ type: "pull", reportCode: "OPEN0000000000001", fightId: 1 }];
+  const FINDING = { type: "problem", text: "散開が遅れる", count: { hit: 3, of: 10 }, evidence: EVIDENCE };
+  const INPUT = {
+    category: "open", kind: "weekly", subject: "2026-12-15", title: "突破率は横ばい", summary: "要約",
+    findings: [FINDING], generator: "Muse", dataAsOf: "2026-12-22T08:54:00+09:00",
+  };
+  const MEMO = {
+    draft: "44444444-4444-4444-8444-444444444441",
+    approved: "44444444-4444-4444-8444-444444444442",
+    rejected: "44444444-4444-4444-8444-444444444443",
+    hidden: "44444444-4444-4444-8444-444444444444",
+    others: "44444444-4444-4444-8444-444444444445",
+  };
+  const HASH = "a".repeat(64);
+  const memoRow = (id, over = {}) => ({
+    id, category_id: "c-open", kind: "weekly", subject_key: "2026-12-15", status: "approved", title: "題名",
+    summary: "要約", findings: [FINDING, { ...FINDING, type: "next", text: "塔の順を決める", count: null, evidence: [] }],
+    body: "長文", generator: "Muse", data_as_of: ago(HOUR), pulls_at_post: 4, content_hash: HASH, edited: false,
+    archived_reason: null, review_note: null, owner_discord_id: ME, author_label: "Muse", reviewed_by_id: OTHER,
+    reviewed_at: null, created_at: ago(HOUR), updated_at: ago(HOUR), ...over,
+  });
+  const memoTables = (over = {}) => ({
+    ...contentTables(),
+    native_schedule_members: [
+      { display_name: "たろう", fflogs_character_name: "Taro Yamada", schedule_aliases: ["旧たろう"] },
+    ],
+    analysis_memos: [
+      memoRow(MEMO.draft, { status: "draft", subject_key: "2026-12-22", title: "下書き" }),
+      memoRow(MEMO.approved),
+      memoRow(MEMO.rejected, { status: "archived", archived_reason: "rejected", review_note: "4 本目が抜けている", subject_key: "2026-12-08" }),
+      memoRow(MEMO.hidden, { category_id: "c-hidden", title: HIDDEN }),
+      memoRow(MEMO.others, { status: "draft", subject_key: "2026-12-01", owner_discord_id: OTHER, title: "別の連携先" }),
+    ],
+    ...over,
+  });
+  const CREATED = () => ({ data: { id: MEMO.draft, status: "draft", result: "created" }, error: null });
+  const send = async (mods, body, over = {}) => {
+    const { db } = stage(memoTables(over.tables), { ...over, db: { rpc: over.rpc ?? CREATED, fail: over.fail } });
+    const r = await answer(await mods.analysis.POST(request("/api/v1/analysis-memos", { method: "POST", body })));
+    return { r, rpc: db.log.filter((q) => q.op === "rpc"), writes: db.writes().filter((q) => q.table !== "api_keys") };
+  };
+  {
+    const ok = await send(real, INPUT);
+    const a = ok.rpc[0]?.args ?? {};
+    check("下書きを DB の関数で 1 件だけ書き、201", [ok.r.status, ok.r.data, ok.writes.length, ok.rpc.map((q) => q.name)], [201, { id: MEMO.draft, status: "draft", result: "created", warnings: [] }, 1, ["save_analysis_memo_draft"]]);
+    check(
+      "  └ 対象・持ち主・期間の pull 数・上限を渡す",
+      [a.p_category_id, a.p_kind, a.p_subject_key, a.p_owner_discord_id, a.p_author_label, a.p_pulls_at_post, a.p_draft_limit, a.p_data_as_of],
+      ["c-open", "weekly", "2026-12-15", ME, "Muse", 1, 30, "2026-12-21T23:54:00.000Z"],
+    );
+    const hashOf = async (body) => (await send(real, body)).rpc[0]?.args.p_content_hash;
+    const reordered = Object.fromEntries(Object.entries({ ...INPUT, dataAsOf: "2026-12-22T09:30:00+09:00" }).reverse());
+    check("  └ データの時刻と欄の順が違うだけなら、同じ内容とみなす", [/^[0-9a-f]{64}$/.test(a.p_content_hash), await hashOf(reordered) === a.p_content_hash], [true, true]);
+    check("  └ 文が違えば、違う内容とみなす", (await hashOf({ ...INPUT, summary: "別の要約" })) === a.p_content_hash, false);
+    const again = await send(real, INPUT, { rpc: () => ({ data: { id: MEMO.rejected, status: "archived", result: "unchanged" }, error: null }) });
+    check("同じ内容の再送は 200 で、今ある状態を返す", [again.r.status, again.r.data.status, again.r.data.result], [200, "archived", "unchanged"]);
+
+    const refused = {};
+    const refuse = async (name, body, over) => {
+      const x = await send(real, body, over);
+      refused[name] = [x.r.status, x.r.code, x.rpc.length];
+    };
+    const other = { ...INPUT, findings: [{ ...FINDING, evidence: [{ type: "pull", reportCode: "NONE0000000000001", fightId: 1 }] }] };
+    await refuse("範囲が無い", INPUT, { tables: { api_keys: [keyRow({ scopes: ALL.filter((x) => x !== "write:analysis") })] } });
+    await refuse("ロール限定のコンテンツ", { ...INPUT, category: "hidden" });
+    await refuse("無いコンテンツ", { ...INPUT, category: "nothing" });
+    await refuse("別のコンテンツの pull が根拠", other);
+    await refuse("無い番号の pull が根拠", { ...INPUT, findings: [{ ...FINDING, evidence: [...EVIDENCE, { type: "pull", reportCode: "OPEN0000000000001", fightId: 99 }] }] });
+    await refuse("知らない欄", { ...INPUT, status: "approved" });
+    await refuse("週次の対象が火曜でない", { ...INPUT, subject: "2026-12-16" });
+    await refuse("まだ来ていない日", { ...INPUT, kind: "session-review", subject: "2026-12-25" });
+    await refuse("本文が null", "null");
+    await refuse("本文が JSON でない", "{");
+    check("断るときは DB の関数を呼ばない", refused, {
+      範囲が無い: [403, "forbidden", 0],
+      ロール限定のコンテンツ: [400, "bad_request", 0],
+      無いコンテンツ: [400, "bad_request", 0],
+      "別のコンテンツの pull が根拠": [400, "bad_request", 0],
+      "無い番号の pull が根拠": [400, "bad_request", 0],
+      知らない欄: [400, "bad_request", 0],
+      週次の対象が火曜でない: [400, "bad_request", 0],
+      まだ来ていない日: [400, "bad_request", 0],
+      "本文が null": [400, "bad_request", 0],
+      "本文が JSON でない": [400, "bad_request", 0],
+    });
+    const secret = await send(real, { ...INPUT, category: "hidden" });
+    const absent = await send(real, { ...INPUT, category: "nothing" });
+    check("  └ ロール限定のコンテンツは、無いコンテンツと同じ答え (あることを教えない)", secret.r.json, absent.r.json);
+
+    const failed = {};
+    for (const message of ["analysis_memo_draft_taken", "analysis_memo_draft_limit", "relation secret_table"]) {
+      const x = await send(real, INPUT, { rpc: () => ({ data: null, error: { message } }) });
+      failed[message] = [x.r.status, x.r.code, JSON.stringify(x.r.json).includes(message)];
+    }
+    check("別の連携先の下書き・上限は 409、DB の失敗は 500 (DB の文は返さない)", failed, {
+      analysis_memo_draft_taken: [409, "draft_exists", false],
+      analysis_memo_draft_limit: [409, "limit_reached", false],
+      "relation secret_table": [500, "internal", false],
+    });
+    const named = await send(real, { ...INPUT, body: "旧たろうと taro yamada の位置" });
+    check("メンバーの名前に当たる語は、受けたうえで知らせる (名前は返さない)", [named.r.status, named.r.data.warnings.map((w) => w.code), /たろう|yamada/i.test(JSON.stringify(named.r.json))], [201, ["member_name"], false]);
+    const partial = await send(real, INPUT, { fail: (q) => q.table === "native_schedule_members" || (q.table === "fflogs_fights" && q.count) });
+    check("名前と pull 数を確かめられなくても、下書きは受ける", [partial.r.status, partial.r.data?.warnings.map((w) => w.code), partial.rpc[0]?.args.p_pulls_at_post], [201, ["member_name_unchecked"], null]);
+    check("根拠を確かめられないときは受けない", [(await send(real, INPUT, { fail: (q) => q.table === "fflogs_fights" })).r.status], [500]);
+  }
+  const listAt = async (mods, query, keyOver) => {
+    stage(memoTables({ api_keys: [keyRow(keyOver)] }));
+    return answer(await mods.analysis.GET(request(`/api/v1/analysis-memos${query}`)));
+  };
+  {
+    const ids = (r) => (r.data ? [r.data.memos.map((x) => x.id), r.data.total] : [r.status, r.code]);
+    const all = await listAt(real, "");
+    check("既定は承認済みだけ・ロール限定のコンテンツは出ない", ids(all), [[MEMO.approved], 1]);
+    check(
+      "  └ 期間・項目・長文を返し、人の ID と却下の理由の欄は無い",
+      [all.data.memos[0].period, all.data.memos[0].findings.length, all.data.memos[0].body, new RegExp(`${ME}|${OTHER}|reviewNote|reviewed_by`).test(JSON.stringify(all.json))],
+      [{ from: "2026-12-15", to: "2026-12-21" }, 2, "長文", false],
+    );
+    check("  └ ロールを持つ人のキーには出る (目印を置けている)", ids(await listAt(real, "", { owner_roles: [ADMIN_ROLE, SECRET_ROLE] }))[1], 2);
+    const READ_ONLY = { scopes: ["read:docs"] };
+    check("読み取りだけのキーでも承認済みは読める", ids(await listAt(real, "", READ_ONLY)), [[MEMO.approved], 1]);
+    check("  └ 下書きと却下済みは断る", [ids(await listAt(real, "?status=draft", READ_ONLY)), ids(await listAt(real, "?status=archived", READ_ONLY))], [[403, "forbidden"], [403, "forbidden"]]);
+    check("read:docs の無いキーには返さない", ids(await listAt(real, "", { scopes: ["write:analysis"] })), [403, "forbidden"]);
+    check("下書きは、自分が送った分だけ", ids(await listAt(real, "?status=draft")), [[MEMO.draft], 1]);
+    check("  └ 作った人が同じでも、名前の違うキーには返さない", ids(await listAt(real, "?status=draft", { label: "別の AI" })), [[], 0]);
+    const archived = await listAt(real, "?status=archived");
+    check("却下した分は、理由つきで読める", [ids(archived), archived.data.memos[0].archivedReason, archived.data.memos[0].reviewNote], [[[MEMO.rejected], 1], "rejected", "4 本目が抜けている"]);
+    check("検索は項目の文と長文にも当たる", [ids(await listAt(real, "?q=塔の順")), ids(await listAt(real, "?q=長文")), ids(await listAt(real, "?q=無い語"))], [[[MEMO.approved], 1], [[MEMO.approved], 1], [[], 0]]);
+    check("種別・コンテンツで絞る", [ids(await listAt(real, "?kind=session-review")), ids(await listAt(real, "?category=open&kind=weekly")), ids(await listAt(real, "?category=hidden"))], [[[], 0], [[MEMO.approved], 1], [[], 0]]);
+    check("知らない種別・状態は 400", [ids(await listAt(real, "?kind=daily")), ids(await listAt(real, "?status=all"))], [[400, "bad_request"], [400, "bad_request"]]);
+    check("総数を超えた offset は、空のページと総数", ids(await listAt(real, "?offset=50")), [[], 1]);
+  }
+  const NOT_ADMIN = { admin: () => ({ ok: false, reason: "not_admin" }), viewer: { userId: "u", discordId: ME, roles: [] } };
+  const act = async (mods, name, input, over = {}) => {
+    const { db } = stage(memoTables(), { ...over, db: { rpc: over.rpc ?? (() => ({ data: "ok", error: null })) } });
+    const r = await mods.memoActions[name](input);
+    return { r, rpc: db.log.filter((q) => q.op === "rpc"), writes: db.writes(), queries: db.log.length, row: (id) => db.tables.analysis_memos.find((x) => x.id === id) };
+  };
+  const REVIEW = { title: "直した題名", summary: "要約", findings: [{ index: 0, text: "散開が遅れる" }], includeBody: false };
+  {
+    const seen = async (id, over) => (await act(real, "fetchAnalysisMemoDetailAction", id, over)).r;
+    const mine = await seen(MEMO.approved, NOT_ADMIN);
+    check("メンバーは承認済みの中身を読める (照合の値・名前の確かめは渡さない)", [mine.ok, mine.detail?.findings.length, mine.detail?.contentHash, mine.detail?.memberNames], [true, 2, null, []]);
+    check("  └ 同じ期間のポータルの数字と、届いたときの pull 数を付ける", [mine.detail?.stats?.pulls, mine.detail?.pullsAtPost], [1, 4]);
+    check("メンバーは下書き・却下済み・ロール限定のメモを読めない", [(await seen(MEMO.draft, NOT_ADMIN)).ok, (await seen(MEMO.rejected, NOT_ADMIN)).ok, (await seen(MEMO.hidden, NOT_ADMIN)).ok], [false, false, false]);
+    check("管理者は下書きを読める (照合の値つき)。ロール限定は管理者でも読めない", [(await seen(MEMO.draft)).detail?.contentHash, (await seen(MEMO.hidden)).ok], [HASH, false]);
+    const guest = await act(real, "fetchAnalysisMemoDetailAction", MEMO.approved, { ...NOT_ADMIN, guest: () => "待ってください" });
+    check("デモのゲストは回数で止まる (止まったら DB を読まない)", [guest.r, guest.queries], [{ ok: false, reason: "待ってください" }, 0]);
+
+    const approve = (mods, over, input = {}) => act(mods, "approveAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, review: REVIEW, ...input }, over);
+    const ok = await approve(real);
+    const a = ok.rpc[0]?.args ?? {};
+    check(
+      "承認は DB の関数を 1 回。直した文・採用した項目・承認した人を渡し、直したことを印す",
+      [ok.r, ok.rpc.map((q) => q.name), a.p_expected_hash, a.p_title, a.p_findings?.length, a.p_body, a.p_edited, a.p_reviewer_id],
+      [{ ok: true }, ["approve_analysis_memo"], HASH, "直した題名", 1, null, true, ME],
+    );
+    const stopped = {
+      管理者でない: await approve(real, NOT_ADMIN),
+      見た内容と違う: await approve(real, {}, { contentHash: "b".repeat(64) }),
+      もう承認済み: await approve(real, {}, { id: MEMO.approved }),
+      ロール限定のコンテンツ: await approve(real, {}, { id: MEMO.hidden }),
+      採用した項目が無い: await approve(real, {}, { review: { ...REVIEW, findings: [] } }),
+      題名が空: await approve(real, {}, { review: { ...REVIEW, title: " " } }),
+      無い項目を指す: await approve(real, {}, { review: { ...REVIEW, findings: [{ index: 9, text: "x" }] } }),
+    };
+    check("承認を止めるときは DB の関数を呼ばない", Object.fromEntries(Object.entries(stopped).map(([k, v]) => [k, [v.r.ok, v.rpc.length]])), Object.fromEntries(Object.keys(stopped).map((k) => [k, [false, 0]])));
+    const late = [];
+    for (const data of ["changed", "not_draft", "missing", null]) late.push((await approve(real, { rpc: () => ({ data, error: null }) })).r.ok);
+    check("DB の関数が ok 以外を返したら、成功にしない", late, [false, false, false, false]);
+
+    const reject = await act(real, "rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, note: " 抜けがある " });
+    const rejected = reject.row(MEMO.draft);
+    check("却下は下書きを引っ込め、理由と操作した人を残す", [reject.r, rejected.status, rejected.archived_reason, rejected.review_note, rejected.reviewed_by_id], [{ ok: true }, "archived", "rejected", "抜けがある", ME]);
+    const moved = await act(real, "rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: "b".repeat(64), note: "" });
+    check("  └ 見た内容と違えば書かず、失敗を返す", [moved.r.ok, moved.row(MEMO.draft).status], [false, "draft"]);
+    const withdraw = await act(real, "withdrawAnalysisMemoAction", { id: MEMO.approved, note: "" });
+    check("取り下げは承認済みだけ", [withdraw.r.ok, withdraw.row(MEMO.approved).archived_reason, (await act(real, "withdrawAnalysisMemoAction", { id: MEMO.draft, note: "" })).r.ok], [true, "withdrawn", false]);
+    const removed = await act(real, "deleteAnalysisMemoAction", MEMO.approved);
+    check("完全な削除は、その 1 件だけ", [removed.r.ok, removed.row(MEMO.approved) ?? null, removed.row(MEMO.draft)?.id], [true, null, MEMO.draft]);
+    const denied = [];
+    for (const [name, input] of [
+      ["rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, note: "" }],
+      ["withdrawAnalysisMemoAction", { id: MEMO.approved, note: "" }],
+      ["deleteAnalysisMemoAction", MEMO.approved],
+    ]) {
+      const x = await act(real, name, input, NOT_ADMIN);
+      denied.push([x.r.ok, x.writes.length]);
+    }
+    check("管理者でなければ、却下・取り下げ・削除のどれもできない", denied, [[false, 0], [false, 0], [false, 0]]);
+  }
+
+  // ---- 11. 対照 ----
+  console.log("\n11. 対照 (直した所を元に戻した写し)");
   {
     const cut = (from, to) => (s) => s.replace(from, to);
     const noOwner = await build(join(outDir, "no-owner"), {
@@ -763,10 +969,33 @@ try {
       "src/lib/server/api-keys.ts": cut("  if (error) throw new Error(`revokeApiKey failed: ${error.message}`);\n  if ((data", "  if (error) return true;\n  if ((data"),
     });
     check("失敗を捨てる写しは、止まっていないキーを「失効した」と答える", await revoke(silent, KEY_ID, contentTables(), { db: { fail: (q) => q.op === "update" } }), [200, true, null]);
+    const store = "src/lib/server/analysis-memos.ts";
+    const noEvidence = await build(join(outDir, "no-evidence"), { [store]: cut("if (missing.length > 0) {", "if (false) {") });
+    check(
+      "根拠を確かめない写しは、別のコンテンツの pull を受ける",
+      (await send(noEvidence, { ...INPUT, findings: [{ ...FINDING, evidence: [{ type: "pull", reportCode: "NONE0000000000001", fightId: 1 }] }] })).r.status,
+      201,
+    );
+    const allDrafts = await build(join(outDir, "all-drafts"), {
+      [store]: cut('query = query.eq("owner_discord_id", owner.discordId).eq("author_label", owner.label);', ""),
+    });
+    check("持ち主で絞らない写しは、別の連携先の下書きも返す", (await listAt(allDrafts, "?status=draft")).data.total, 2);
+    const openDrafts = await build(join(outDir, "open-drafts"), {
+      [store]: cut('if (!row || (row.status !== "approved" && !viewer.isAdmin)) return null;', "if (!row) return null;"),
+    });
+    check("状態を見ない写しは、メンバーに下書きを見せる", (await act(openDrafts, "fetchAnalysisMemoDetailAction", MEMO.draft, NOT_ADMIN)).r.ok, true);
+    const anyScope = await build(join(outDir, "any-scope"), {
+      [store]: cut("return content ? { row, scope, slug: content.slug } : null;", 'return { row, scope, slug: content?.slug ?? "" };'),
+    });
+    check("コンテンツの範囲を見ない写しは、ロール限定のメモを見せる", (await act(anyScope, "fetchAnalysisMemoDetailAction", MEMO.hidden, NOT_ADMIN)).r.ok, true);
+    const noHash = await build(join(outDir, "no-hash"), {
+      "src/lib/server/analysis-memo-actions.ts": cut(' || memo.contentHash !== input.contentHash', ""),
+    });
+    check("照合しない写しは、見ていない内容を承認しに行く", (await act(noHash, "approveAnalysisMemoAction", { id: MEMO.draft, contentHash: "b".repeat(64), review: REVIEW })).rpc.length, 1);
   }
 
-  // ---- 11. DB の定義 ----
-  console.log("\n11. DB の定義");
+  // ---- 12. DB の定義 ----
+  console.log("\n12. DB の定義");
   {
     const schema = read("supabase/schema.sql");
     const fn = /CREATE OR REPLACE FUNCTION public\.add_schedule_memo_from_api\([\s\S]*?\$fn\$;/.exec(schema)?.[0] ?? "";
@@ -791,6 +1020,32 @@ try {
     );
     const cols = /ALTER TABLE public\.api_keys\s*ADD COLUMN IF NOT EXISTS owner_roles\s+text\[\],\s*ADD COLUMN IF NOT EXISTS owner_verified_at\s+timestamptz,\s*ADD COLUMN IF NOT EXISTS owner_name\s+text;/;
     check("キーの表に、確かめの結果の列がある (単体の定義も同じ)", [cols.test(schema), cols.test(read("supabase/muse-integration.sql"))], [true, true]);
+    const LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('analysis_memos', 0));";
+    for (const [name, args] of [
+      ["save_analysis_memo_draft", "uuid, text, text, text, text, jsonb, text, text, timestamptz, integer, text, text, text, integer"],
+      ["approve_analysis_memo", "uuid, text, text, text, jsonb, text, boolean, text"],
+    ]) {
+      const body = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\([\\s\\S]*?\\$fn\\$;`).exec(schema)?.[0] ?? "";
+      check(`${name}: 同じ鍵で 1 件ずつ・行を押さえる・SECURITY DEFINER にしない`, [body.includes(LOCK), /FOR UPDATE;/.test(body), /SECURITY DEFINER/.test(body)], [true, true, false]);
+      const sig = `public.${name}(${args})`;
+      check(
+        "  └ 呼べるのは service role だけ",
+        [
+          schema.includes(`REVOKE EXECUTE ON FUNCTION\n  ${sig}\n  FROM PUBLIC, anon, authenticated;`),
+          schema.includes(`GRANT EXECUTE ON FUNCTION\n  ${sig}\n  TO service_role;`),
+        ],
+        [true, true],
+      );
+    }
+    check(
+      "分析メモの表は service role だけ (権限を外し、RLS を有効にし、ポリシーを張らない)",
+      [
+        schema.includes("REVOKE ALL ON public.analysis_memos FROM anon, authenticated;\nGRANT ALL ON public.analysis_memos TO service_role;"),
+        /ALTER TABLE public\.analysis_memos\s+ENABLE ROW LEVEL SECURITY;/.test(schema),
+        /POLICY[^;]*\banalysis_memos\b/.test(schema),
+      ],
+      [true, true, false],
+    );
   }
 } finally {
   Date.now = realNow;

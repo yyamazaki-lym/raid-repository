@@ -193,7 +193,7 @@ try {
     const revoked = new Set(
       [...schema.slice(revokeAt, schema.indexOf("FROM anon, authenticated;", revokeAt)).matchAll(/public\.(\w+)/g)].map((x) => x[1]),
     );
-    check("schema の権限を外した表を拾えている (7 表)", revoked.size, 7);
+    check("schema の権限を外した表を拾えている (8 表)", revoked.size, 8);
     check(
       "service role で消すのは、権限を外した表のうち消す対象の 4 表",
       viaService,
