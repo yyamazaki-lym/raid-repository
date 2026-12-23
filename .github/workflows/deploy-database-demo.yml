@@ -77,8 +77,9 @@ jobs:
       #   - psql は複数の -c / -f を **同一セッションで順に**実行するので、
       #     先頭の SET が後続の -f から見える。DB に痕跡も残らない。
       #
-      # 2026-12-23: 流すのは scripts/apply-sql.mjs (中身は psql)。ページの読み取りと
-      # デッドロックになったときだけ、間を空けてやり直す (やり直しも SET から流す)。
+      # 2026-12-23: 流すのは scripts/apply-sql.mjs (中身は psql)。全文をまとめて 1 回で送り、
+      # 表をつかむ時間を短くする (1 文ずつだと約 1 分、その間ページが止まっていた)。
+      # 失敗したときのやり直し方は、台本の頭に書いてある (やり直しも SET から流す)。
       - name: Apply supabase/schema.sql (public demo mode)
         if: steps.guard.outputs.skip == 'false'
         env:

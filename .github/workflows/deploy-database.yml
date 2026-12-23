@@ -65,8 +65,9 @@ jobs:
       # 引き継ぐ (上流の本番はこちら)。fork は初回に必ず設定する
       # (docs/setup.md の手順 10)。
       #
-      # 2026-12-23: 流すのは scripts/apply-sql.mjs (中身は psql)。ページの読み取りと
-      # デッドロックになったときだけ、間を空けてやり直す。
+      # 2026-12-23: 流すのは scripts/apply-sql.mjs (中身は psql)。全文をまとめて 1 回で送り、
+      # 表をつかむ時間を短くする (1 文ずつだと約 1 分、その間ページが止まっていた)。
+      # 失敗したときのやり直し方は、台本の頭に書いてある。
       - name: Apply supabase/schema.sql
         if: steps.guard.outputs.skip == 'false'
         env:
