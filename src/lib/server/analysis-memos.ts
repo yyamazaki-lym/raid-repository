@@ -413,7 +413,7 @@ function toMeta(r: Row): AnalysisMemoMeta {
     dataAsOf: r.data_as_of as string,
     edited: r.edited === true,
     autoPublished: isAutoPublished(r),
-    erased: isErasedMemo(r as { status: unknown; title: unknown; summary: unknown }),
+    erased: isErasedMemo(r),
     updatedAt: r.updated_at as string,
     archivedReason: (r.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
     reviewNote: (r.review_note as string | null) ?? null,
@@ -470,7 +470,8 @@ export async function fetchAnalysisMemoOverview(
   const read = (status: "draft" | "archived", limit: number) =>
     supabase
       .from(TABLE)
-      .select(META_COLUMNS)
+      // 中身を消した行かは、項目が空かで見分ける (画面には渡さない)。
+      .select(status === "archived" ? `${META_COLUMNS}, findings` : META_COLUMNS)
       .eq("category_id", categoryId)
       .eq("status", status)
       .order(status === "archived" ? "updated_at" : "subject_key", { ascending: false })
@@ -518,6 +519,8 @@ export type StoredAnalysisMemo = {
   id: string;
   status: AnalysisMemoStatus;
   archivedReason: AnalysisMemoArchivedReason | null;
+  /** 管理者が中身を消した (対象の日だけが残っている)。 */
+  erased: boolean;
   contentHash: string;
   content: AnalysisMemoContent;
 };
@@ -529,7 +532,7 @@ export type StoredAnalysisMemo = {
 async function readVisibleMemo(id: string, viewer: { roles: readonly string[]; isAdmin: boolean }) {
   const { data, error } = await createSupabaseServiceRoleClient()
     .from(TABLE)
-    .select("id, category_id, kind, subject_key, status, archived_reason, title, summary, findings, body, content_hash, pulls_at_post")
+    .select("id, category_id, kind, subject_key, status, archived_reason, title, summary, findings, body, generator, content_hash, pulls_at_post")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -550,6 +553,7 @@ export async function readStoredAnalysisMemo(
     id,
     status: got.row.status as AnalysisMemoStatus,
     archivedReason: (got.row.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
+    erased: isErasedMemo(got.row),
     contentHash: got.row.content_hash as string,
     content: contentOf(got.row),
   };
@@ -574,7 +578,7 @@ export async function readAnalysisMemoDetail(
         })
       : null,
     forReview
-      ? memberNamesFound(content).then(
+      ? memberNamesFound(content, row.generator as string).then(
           (names) => names?.slice(0, NAME_WARNING_MAX) ?? null,
           (err) => {
             console.warn("[analysis-memos] 名前を確かめられない:", err);

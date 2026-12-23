@@ -7,7 +7,6 @@ import {
   ERASED_TEXT,
   applyAnalysisMemoReview,
   isAnalysisMemoApproval,
-  isErasedMemo,
   parseAnalysisMemoApproval,
   type AnalysisMemoApproval,
 } from "@/lib/analysis-memo";
@@ -174,9 +173,8 @@ export async function deleteAnalysisMemoAction(id: string): Promise<WriteResult>
   if (!got.ok) return got;
   const { memo, user } = got;
   const table = createSupabaseServiceRoleClient().from("analysis_memos");
-  const erased = isErasedMemo({ status: memo.status, ...memo.content });
   const { data, error } =
-    erased || memo.archivedReason === "replaced"
+    memo.erased || memo.archivedReason === "replaced"
       ? await table.delete().eq("id", memo.id).select("id")
       : await table
           .update({

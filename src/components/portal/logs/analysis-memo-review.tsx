@@ -77,6 +77,12 @@ export function AnalysisMemoReview({
     },
     detail.memberNames ?? [],
   );
+  // 出力元の名前は承認のときに直せないので、分けて知らせる。
+  const namesInGenerator = memberNamesIn(
+    { title: "", summary: "", findings: [], body: null },
+    detail.memberNames ?? [],
+    memo.generator,
+  );
   const contentHash = detail.contentHash ?? "";
 
   return (
@@ -88,6 +94,7 @@ export function AnalysisMemoReview({
           {includeBody ? ` ${t.namesInBody}` : ""}
         </Notice>
       )}
+      {namesInGenerator.length > 0 && <Notice>{t.namesInGenerator(namesInGenerator.join(", "))}</Notice>}
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-title`} className="text-[11px] text-muted-foreground">
           {t.fieldTitle}

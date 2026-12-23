@@ -1101,6 +1101,13 @@ try {
       whole.push([(await real.memoActions.deleteAnalysisMemoAction(MEMO.approved)).ok, db.tables.analysis_memos.map((r) => r.id)]);
     }
     check("  └ 置き換わった旧版と、中身を消した行は、行ごと消える (ほかの行は残る)", whole, [[true, [MEMO.draft]], [true, [MEMO.draft]]]);
+    const dash = { status: "archived", archived_reason: "withdrawn", title: "-", summary: "-" };
+    const { db: fake } = stage(memoTables({ analysis_memos: [memoRow(MEMO.approved, dash), memoRow("blank", { ...dash, findings: [] })] }));
+    const shown = (await real.memoStore.fetchAnalysisMemoOverview("c-open", true)).archived.map((x) => [x.id, x.erased, "findings" in x]);
+    await real.memoActions.deleteAnalysisMemoAction(MEMO.approved);
+    check("  └ 題名と要約を - にして送ったメモは、消した行とみなさない (消すと、断った印が残る)", [shown, fake.tables.analysis_memos.find((r) => r.id === MEMO.approved)?.findings], [[[MEMO.approved, false, false], ["blank", true, false]], []]);
+    stage(memoTables({ analysis_memos: [memoRow(MEMO.draft, { status: "draft", generator: "たろうの Muse" })] }));
+    check("承認の画面にも、出力元の名前に入った名前を渡す", (await real.memoActions.fetchAnalysisMemoDetailAction(MEMO.draft)).detail?.memberNames, ["たろう"]);
     const denied = [];
     for (const [name, input] of [
       ["rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, note: "" }],

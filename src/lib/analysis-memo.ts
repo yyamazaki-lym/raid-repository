@@ -106,11 +106,20 @@ export const AUTO_PUBLISH_REVIEWER = "auto";
 /**
  * 管理者が完全に消したメモの、題名と要約の値。中身は残さず、対象の日と「消した」ことだけを
  * archived の行として残す (行ごと消すと、同じ対象の送り直しが自動で公開される)。
+ *
+ * 題名と要約だけでは決めない (送る側が `-` と書ける)。項目が 1 つも無い形は、入力の
+ * 確かめも承認も通らないので、消した行にしか無い。
  */
 export const ERASED_TEXT = "-";
 
-export function isErasedMemo(row: { status: unknown; title: unknown; summary: unknown }): boolean {
-  return row.status === "archived" && row.title === ERASED_TEXT && row.summary === ERASED_TEXT;
+export function isErasedMemo(row: Record<string, unknown>): boolean {
+  return (
+    row.status === "archived" &&
+    row.title === ERASED_TEXT &&
+    row.summary === ERASED_TEXT &&
+    Array.isArray(row.findings) &&
+    row.findings.length === 0
+  );
 }
 
 // ---- 上限 -------------------------------------------------------------------

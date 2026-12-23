@@ -215,6 +215,12 @@ try {
     check("1 文字の名前は見ない (ふつうの文に当たる)", memo.memberNamesIn(content, ["位", " "]), []);
     check("  └ 全角と半角・見えない文字の違いはそろえて拾う。中身のほかの文 (出力元の名前) も見る", [memo.memberNamesIn({ ...content, title: "ＴＡ\u200bＲＯとﾊﾅｺ" }, ["taro", "ハナコ"]), memo.memberNamesIn(content, ["じろう"], "じろうの AI")], [["taro", "ハナコ"], ["じろう"]]);
     check("  └ 探せる名前か (空・1 文字・見えない文字だけは探せない)", ["太郎", "位", " ", "\u200b\u200b"].map(memo.isCheckableName), [true, false, false, false]);
+    const blank = { status: "archived", title: memo.ERASED_TEXT, summary: memo.ERASED_TEXT, findings: [] };
+    check(
+      "中身を消した行かは、項目が空のときだけ (題名と要約を - と書いて送っても、消した行に見せられない)",
+      [blank, { ...blank, findings: [finding] }, { ...blank, findings: undefined }, { ...blank, status: "approved" }].map(memo.isErasedMemo),
+      [true, false, false, false],
+    );
     check("週次は火〜月・日次はその日・年をまたぐ", [memo.analysisMemoPeriod("weekly", "2026-12-29"), memo.analysisMemoPeriod("session-review", "2026-12-23")], [{ from: "2026-12-29", to: "2027-01-04" }, { from: "2026-12-23", to: "2026-12-23" }]);
     check("知らない種別・形の違う対象は null (画面を落とさない)", [memo.storedAnalysisMemoPeriod("daily", "2026-12-23"), memo.storedAnalysisMemoPeriod("weekly", "x"), memo.storedAnalysisMemoPeriod("weekly", "")], [null, null, null]);
     check(

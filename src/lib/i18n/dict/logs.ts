@@ -709,6 +709,8 @@ export const ja = {
     namesFound: (names: string): string =>
       `メンバーの名前に当たる語があります: ${names}。ジョブ名に直すか、その項目を外してください (機械の確かめなので、ほかの呼び名は見つけられません)。`,
     namesInBody: "補足の長文は直せません。名前があるときは載せないでください。",
+    namesInGenerator: (names: string): string =>
+      `出力元の名前に、メンバーの名前に当たる語があります: ${names}。出力元の名前はここでは直せません。公開したくないときは却下してください。`,
     namesUnchecked: "メンバーの名前が混ざっていないかを、機械で確かめられませんでした。文を読んで確かめてください。",
     approve: "承認して公開",
     approveBlocked: "採用する項目を 1 つ以上選び、題名・要約・文を空にしないでください",
@@ -1384,6 +1386,8 @@ export const en: LogsMessages = {
     namesFound: (names) =>
       `The text contains words that match member names: ${names}. Change them to job names or drop the finding (this is an automatic check and cannot find other nicknames).`,
     namesInBody: "The long notes cannot be edited. Leave them out if they contain names.",
+    namesInGenerator: (names) =>
+      `The source name contains words that match member names: ${names}. It cannot be edited here; reject the memo if it should not be published.`,
     namesUnchecked: "Could not check automatically whether member names are included. Read the text yourself before approving.",
     approve: "Approve and publish",
     approveBlocked: "Keep at least one finding, and leave no title, summary or text empty",
