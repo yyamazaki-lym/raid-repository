@@ -26,6 +26,9 @@
  *      ページの境目の日の中身が欠けることも、同じ検査の中で見る
  *  10. 進捗サマリーが、200 日を超える練習日・1000 本を超える直近 10 回・100 倍で
  *      入っている残り HP でも、欠けた数字や逆の順位を返さない (2026-12-23)
+ *  11. 集計の口が、同じレポートに混ざった別のコンテンツの pull を画面と同じ決め方で
+ *      除く (2026-12-23)。pull ごとの読み取りは行を残して `otherContent` の印を付ける。
+ *      除かない写し・外す前に同じ pull を決める写しで結果が変わることも見る
  *
  * 偽の DB は PostgREST と同じく、絞り・並べ・`range()` の範囲を **1 回 1000 行
  * まで** 返す。**選んだ列に関係なく行の全部の列を返す** (列の選び方に頼らず、
@@ -65,6 +68,7 @@ const EXPECTED_IMPORTS = [
   "./sheet-table",
   "@/lib/schedule/source-mode",
   "@/lib/supabase/fflogs-fights",
+  "@/lib/content-model",
   "@/lib/fflogs-duplicate-pulls",
   "@/lib/fflogs-fight-detail",
   "@/lib/fflogs-progress",
@@ -77,6 +81,8 @@ const EXPECTED_IMPORTS = [
  */
 const EXPECTED_CLOSURE = [
   "src/lib/app-timezone.ts",
+  "src/lib/content-groups.ts",
+  "src/lib/content-model.ts",
   "src/lib/discord-text.ts",
   "src/lib/fflogs-duplicate-pulls.ts",
   "src/lib/fflogs-fight-detail.ts",
@@ -456,12 +462,25 @@ try {
   const rawPct = build(join(outDir, "rawpct"), (s) =>
     s.replace(PERCENT_LINE, "const percentage = numberOrNull(row.fight_percentage);"),
   );
+  // 対照 9: 集計で、混ざった別のコンテンツの pull を除かない写し (2026-12-23 より前)。
+  const OTHER_LINE = "return new Set([...checks.duplicateOf.keys(), ...checks.otherContent]);";
+  check("対照 9 を作る行が、1 か所だけある", source.split(OTHER_LINE).length - 1, 1);
+  const withOther = build(join(outDir, "withother"), (s) =>
+    s.replace(OTHER_LINE, "return new Set(checks.duplicateOf.keys());"),
+  );
+  // 対照 10: 別のコンテンツを外す前に、同じ pull を決める写し (2026-12-23 より前)。
+  const GROUP_LINE = "for (const group of [tier, others]) {";
+  check("対照 10 を作る行が、1 か所だけある", source.split(GROUP_LINE).length - 1, 1);
+  const dupFirst = build(join(outDir, "dupfirst"), (s) => s.replace(GROUP_LINE, "for (const group of [fights]) {"));
 
   const { listPulls, listPracticeSessions, getProgressSummary } = await import(pathToFileURL(real.entry).href);
   const { listPracticeSessions: listPracticeSessionsOnePage, getProgressSummary: getProgressSummaryOnePage } =
     await import(pathToFileURL(onePage.entry).href);
   const { getProgressSummary: getProgressSummary200Days } = await import(pathToFileURL(days200.entry).href);
   const { getProgressSummary: getProgressSummaryRawPct } = await import(pathToFileURL(rawPct.entry).href);
+  const { listPracticeSessions: listPracticeSessionsWithOther, getProgressSummary: getProgressSummaryWithOther } =
+    await import(pathToFileURL(withOther.entry).href);
+  const { listPulls: listPullsDupFirst } = await import(pathToFileURL(dupFirst.entry).href);
   const { listPracticeSessions: listPracticeSessionsDateOrder } = await import(
     pathToFileURL(dateOrderOnly.entry).href
   );
@@ -545,6 +564,7 @@ try {
     ],
     discarded: true,
     duplicateOf: null,
+    otherContent: false,
   });
   check("4 本目: 最初の死亡から 10 秒以内だけをまとめ、後の死亡は総数に入れる (技名は日本語)", p1.get(`${A}:4`).wipe, {
     tSeconds: 100,
@@ -637,9 +657,14 @@ try {
   const p2e = byKey(r2e.result);
   check("コンテンツを指定しなければ全部 (12 行)", [r2e.result.total, r2e.result.pulls.length], [12, 12]);
   check(
-    "コンテンツ未割り当ての pull は category が null (日付も null のまま)",
-    [p2e.get(`${D}:3`).category, p2e.get(`${D}:3`).sessionDate, p2e.get(`${D}:3`).duplicateOf],
-    [null, null, null],
+    "コンテンツ未割り当ての pull は category が null (日付も null のまま。別のコンテンツかも判定しない)",
+    [
+      p2e.get(`${D}:3`).category,
+      p2e.get(`${D}:3`).sessionDate,
+      p2e.get(`${D}:3`).duplicateOf,
+      p2e.get(`${D}:3`).otherContent,
+    ],
+    [null, null, null, null],
   );
   check("別のコンテンツの pull には、そのコンテンツの名前が付く", p2e.get(`${D}:2`).category, {
     slug: "m9s",
@@ -1481,6 +1506,165 @@ try {
     "対照 8: 直さずに比べる写しでは、34.21% を見落とし、100 倍の値がそのまま出る",
     pctOf(await run(mixedPct(), "m9s", getProgressSummaryRawPct)),
     [55.5, [55.5, 5000]],
+  );
+
+  // --- 11. 混ざった別のコンテンツの pull (2026-12-23) ---
+  console.log("\n11. 集計の口は、同じレポートに混ざった別のコンテンツの pull を数えない");
+  const [P, Q, R, S] = ["PPPPpppp11112222", "QQQQqqqq33334444", "RRRRrrrr55556666", "SSSSssss77778888"];
+  /** 層の戦闘は 101〜103、混ざった別のコンテンツは 5001〜5003 (死亡 1 件つき)。 */
+  const mixed = (code, id, day, startS, encounterId, extra = {}) =>
+    fight(code, id, startS, 240, {
+      category_id: "c-sv",
+      session_date: `2026-12-${String(day).padStart(2, "0")}`,
+      encounter_id: encounterId,
+      last_phase: null,
+      start_ms: T0 - (20 - day) * DAY + startS * 1000,
+      end_ms: T0 - (20 - day) * DAY + (startS + 240) * 1000,
+      death_events: [{ t: 1000, job: encounterId >= 5000 ? "Machinist" : "Bard", ability: "X" }],
+      ...extra,
+    });
+  const MIXED_FIGHTS = [
+    // 12-10 を 2 人が上げた。P は全部で 5 本 (層は 2 本)、Q は全部で 4 本 (層は 3 本)。
+    mixed(P, 1, 10, 0, 101),
+    mixed(P, 2, 10, 600, 102),
+    mixed(P, 3, 10, 1200, 5001, { kill: true, fight_percentage: 0 }),
+    mixed(P, 4, 10, 1800, 5002, { kill: true, fight_percentage: 0 }),
+    mixed(P, 5, 10, 2400, 5003, { kill: true, fight_percentage: 0 }),
+    mixed(Q, 1, 10, 3, 101),
+    mixed(Q, 2, 10, 603, 102),
+    mixed(Q, 3, 10, 3000, 103, { kill: true, fight_percentage: 20 }),
+    mixed(Q, 4, 10, 1203, 5001, { kill: true, fight_percentage: 0 }),
+    // 12-11 は別のコンテンツだけ。
+    mixed(R, 1, 11, 0, 5001, { kill: true, fight_percentage: 0 }),
+    // 12-09 は層の 4 本と、戦闘の番号が分からない 1 本。
+    ...[1, 2, 3, 4].map((n) => mixed(S, n, 9, n * 600, 101)),
+    mixed(S, 5, 9, 4200, null),
+  ];
+  const mixedDb = (category = {}) =>
+    makeDb({
+      categories: [{ id: "c-sv", slug: "sv", name: "至天の座アルカディア零式:ヘビー級", status: "active", ...category }],
+      fflogs_fights: MIXED_FIGHTS,
+      fflogs_pull_notes: [],
+    });
+  const sv = () => sessionsInput({ categorySlug: "sv" });
+  const dayCounts = (r) => r.result.sessions.map((s) => [s.sessionDate, s.pulls, s.kills, s.bestFightPercentage]);
+  const r11 = await run(mixedDb(), sv(), listPracticeSessions);
+  check(
+    "零式: 層の戦闘だけを数える (別のコンテンツだけの日は、行を作らない)",
+    [dayCounts(r11), r11.result.total],
+    [
+      [
+        ["2026-12-10", 3, 1, 20],
+        ["2026-12-09", 4, 0, 60],
+      ],
+      2,
+    ],
+  );
+  check(
+    "対照 9: 除かない写しでは、別のコンテンツの討伐・日・残り HP 0 が混ざる",
+    dayCounts(await run(mixedDb(), sv(), listPracticeSessionsWithOther)),
+    [
+      ["2026-12-11", 1, 1, 0],
+      ["2026-12-10", 6, 4, 0],
+      ["2026-12-09", 5, 0, 60],
+    ],
+  );
+  const summaryOf = (r) => {
+    const s = r.result[0];
+    return [s.sessionCount, s.pulls, s.kills, s.lastSessionDate, tally(s.recentDeaths.byJob, "job")];
+  };
+  check(
+    "進捗サマリー: 数・最後の練習日・死亡の集計にも入れない",
+    summaryOf(await run(mixedDb(), "sv", getProgressSummary)),
+    [2, 7, 1, "2026-12-10", { Bard: 7 }],
+  );
+  check(
+    "対照 9: 除かない写しでは、進捗サマリーの死亡にも混ざる (戦闘の番号が分からない 1 本も数える)",
+    summaryOf(await run(mixedDb(), "sv", getProgressSummaryWithOther)),
+    [3, 12, 5, "2026-12-11", { Bard: 8, Machinist: 4 }],
+  );
+
+  const svPulls = () => input({ categorySlug: "sv", page: page(200) });
+  const r11p = await run(mixedDb(), svPulls());
+  const markedOther = (r) => r.result.pulls.filter((p) => p.otherContent === true).map(keyOf).sort();
+  const dupPairs = (r) =>
+    r.result.pulls
+      .filter((p) => p.duplicateOf)
+      .map((p) => `${keyOf(p)} -> ${keyOf(p.duplicateOf)}`)
+      .sort();
+  check(
+    "pull ごとの読み取りは 15 行とも返し、別のコンテンツの行にだけ印を付ける",
+    [r11p.result.pulls.length, r11p.result.total, markedOther(r11p), r11p.result.pulls.filter((p) => p.otherContent === null).length],
+    [15, 15, [`${P}:3`, `${P}:4`, `${P}:5`, `${Q}:4`, `${R}:1`, `${S}:5`], 0],
+  );
+  check(
+    "同じ pull の数える側は、層の pull が多いログ (画面と同じ)。別のコンテンツの行にも、同じ pull の印は付く",
+    dupPairs(r11p),
+    [`${P}:1 -> ${Q}:1`, `${P}:2 -> ${Q}:2`, `${Q}:4 -> ${P}:3`],
+  );
+  check(
+    "対照 10: 外す前に決める写しでは、別のコンテンツも足して多いログが数える側になる",
+    dupPairs(await run(mixedDb(), svPulls(), listPullsDupFirst)),
+    [`${Q}:1 -> ${P}:1`, `${Q}:2 -> ${P}:2`, `${Q}:4 -> ${P}:3`],
+  );
+  check(
+    "どちらの印も無い行 (練習日のある行) の数は、集計の pull 数と同じ",
+    r11p.result.pulls.filter((p) => p.duplicateOf === null && p.otherContent !== true && p.sessionDate !== null).length,
+    r11.result.sessions.reduce((sum, s) => sum + s.pulls, 0),
+  );
+
+  // 絶はフェーズで管理するので外さない。コンテンツの設定 (進行モデル) は名前より優先する。
+  const pullsAndMarks = async (category) => [
+    (await run(mixedDb(category), sv(), listPracticeSessions)).result.sessions.reduce((sum, s) => sum + s.pulls, 0),
+    markedOther(await run(mixedDb(category), svPulls())).length,
+  ];
+  check("絶は外さない (同じ pull だけを除いて 12 本)", await pullsAndMarks({ name: "絶もうひとつの未来" }), [12, 0]);
+  check("名前が零式でも、設定がフェーズ管理なら外さない", await pullsAndMarks({ progress_model: "phases" }), [12, 0]);
+  check(
+    "名前が絶でも、設定が層の管理なら外す",
+    await pullsAndMarks({ name: "絶もうひとつの未来", progress_model: "floors" }),
+    [7, 6],
+  );
+
+  // 名前と設定を読めなければ、層で管理するかを決められない。
+  const isModelRead = (q) => q.table === "categories" && q.columns.includes("progress_model");
+  const failModel = () => {
+    const db = mixedDb();
+    db.state.fail = isModelRead;
+    return db;
+  };
+  check(
+    "名前と設定を読めなければ、集計は失敗で返す (混ざった数字を返さない)",
+    [
+      await rejectsWith(failModel(), listPracticeSessions, sv()),
+      await rejectsWith(failModel(), getProgressSummary, "sv"),
+    ],
+    ["duplicate pull check failed", "duplicate pull check failed"],
+  );
+  const unchecked = (r) => [
+    r.result.pulls.length,
+    r.result.duplicatesChecked,
+    r.result.pulls.every((p) => p.duplicateOf === null && p.otherContent === null),
+  ];
+  console.warn = () => {};
+  let r11fail;
+  try {
+    r11fail = await run(failModel(), svPulls());
+  } finally {
+    console.warn = warn;
+  }
+  check("そのとき pull ごとの読み取りは、印なしで返して、判定できなかったと伝える", unchecked(r11fail), [15, false, true]);
+  const gone = mixedDb();
+  gone.state.tables.categories = [];
+  check(
+    "pull のコンテンツが一覧に無いときも、判定できなかったと伝える",
+    unchecked(await run(gone, input({ page: page(200) }))),
+    [15, false, true],
+  );
+  check(
+    "名前と設定の読み取りは 1 回だけ、要る列だけ",
+    r11.requests.filter(isModelRead).map((q) => [q.columns, q.filters]),
+    [["id, name, progress_model", [["in", "id", ["c-sv"]]]]],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

@@ -70,14 +70,22 @@ MCP に書き込みツールは出さない。
   1 本に数える**（2026-12-22 から。画面の練習ログと同じ数え方）。
   同じ夜を 2 人が上げると同じ pull が 2 行になるが、pull 数・討伐数・
   戦闘時間・フェーズ別の到達数・死亡の集計には、数える側の 1 行だけを
-  入れる。`pulls` の `duplicateOf` が `null` で練習日のある行の数と同じに
-  なる。
+  入れる。`pulls` の `duplicateOf` が `null` で `otherContent` が `true` で
+  なく、練習日のある行の数と同じになる。
   - 2026-12-22 より前に取った数字は、そういう夜だけ 2 重になっている。
     外の側で保存している場合は取り直す（1 人だけが上げた夜は変わらない）
   - 数える pull が 1 本も無い日は行を作らない（2 本のログで練習日が
     ずれたときの、数えない側の日。練習日数にも入れない）
   - 同じ pull の判定を読めなかったときは、2 重の数字を返さずに失敗
     （REST は 500、MCP はツールのエラー）で返す。時間をおいて読み直す
+- `practice-sessions` と `progress-summary` は、**同じレポートに混ざった
+  別のコンテンツの pull を数えない**（2026-12-23 から。画面の練習ログと
+  同じ決め方）。零式など層で分けるコンテンツだけで、絶は変わらない。
+  - 2026-12-23 より前に取った数字は、混ざった分だけ多い。外の側で
+    保存している場合は取り直す
+  - 別のコンテンツの pull しか無い日は行を作らない
+  - 画面との違いとして残るのは 2 つ: 手動の記録は API に入らない /
+    零式の画面の「クリア」は最終層だけで、`kills` は全部の層
 - `practice-sessions` と `progress-summary` は、**絞り込みに当たる pull を
   全部読んで数える**（2026-12-22 から。前は新しい 1000 本だけを数えていて、
   pull が 1000 本を超えると古い日が落ちていた）。
@@ -122,12 +130,16 @@ MCP に書き込みツールは出さない。
     `teamNotesIncluded` が `false` になる
   - `duplicateOf`: 同じ夜を 2 人が上げると同じ pull が 2 行になる。
     集計に数えない側の行に、数える側の pull（`reportCode` / `fightId`）を
-    付ける。件数や原因を数えるときは、`duplicateOf` が `null` の行だけを
-    数える（`practice-sessions` / `progress-summary` も同じ数え方。上の補足）
+    付ける。件数や原因を数えるときは、`duplicateOf` が `null` で
+    `otherContent` が `true` でない行だけを数える（`practice-sessions` /
+    `progress-summary` も同じ数え方。上の補足）
+  - `otherContent`: 同じレポートに混ざった、別のコンテンツの pull なら
+    `true`（2026-12-23 追加）。絶はいつも `false`。判定を読めないときと、
+    コンテンツ未割り当ての pull は `null`
 
   プレイヤー名・Discord ID・個人の注釈（`scope='self'`）は返さない。
-  応答の `duplicatesChecked` が `false` のときは同じ pull の判定を
-  読めておらず、`duplicateOf` は全部 `null`。`teamNotesTruncated` は
+  応答の `duplicatesChecked` が `false` のときは数えない pull の判定を
+  読めておらず、`duplicateOf` と `otherContent` は全部 `null`。`teamNotesTruncated` は
   注釈が 1 万行を超えて読み切れなかったとき（ふつうは `false`）。
 - `schedule` は `app_settings.schedule_source_mode` で読む先が変わり、
   応答の `sourceMode` に出る。`native` は今後の予定と出席
@@ -278,7 +290,8 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
   `read:docs` の無いキーには注釈を返さないこと・
   別のログと同じ pull の印・1000 行を超える注釈の読み切りを確認。
   集計の口（`practice-sessions` / `progress-summary`）が同じ pull を
-  1 本に数えること・判定を読めないときは失敗で返すこと・pull が
+  1 本に数えること・混ざった別のコンテンツの pull を数えないこと・
+  判定を読めないときは失敗で返すこと・pull が
   1000 本を超えても全部の日を数えること・読み切れないときは失敗で
   返すこともここで確認。
   API キーの発行は共有の DB への書き込みになるので、本物の口は叩かない）

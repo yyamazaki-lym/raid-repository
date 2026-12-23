@@ -80,7 +80,7 @@ check("mcp: 書き込み系ツールなし", !/name: "(create|update|delete|set|
 {
   const readApi = readFileSync(join(root, "src/lib/server/read-api.ts"), "utf8").replace(/\r\n/g, "\n");
   const start = readApi.indexOf("async function teamNotesForPulls(");
-  const end = readApi.indexOf("async function duplicateMapForCategories(");
+  const end = readApi.indexOf("async function pullChecksForCategories(");
   const notes = start >= 0 && end > start ? readApi.slice(start, end) : "";
   check("read-api: pull の注釈はチームの帰属で絞る", notes.includes('.eq("scope", "team")'));
   check(

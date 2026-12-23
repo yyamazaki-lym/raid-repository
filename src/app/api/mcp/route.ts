@@ -90,7 +90,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "list_pulls",
     description:
-      "pull ごとの練習ログ (1 行 = 1 pull、新しい順: 開始時刻/戦闘時間/到達フェーズ/残HP/PT合計DPS/死亡の時系列 (ジョブと致命技)/フェーズの切り替わり/チーム共有のミス注釈 (キーに read:docs もあるときだけ。無ければ null)。プレイヤー名と個人の注釈は含まない。duplicateOf が付いた行は別のログと同じ pull で、集計には数えない)",
+      "pull ごとの練習ログ (1 行 = 1 pull、新しい順: 開始時刻/戦闘時間/到達フェーズ/残HP/PT合計DPS/死亡の時系列 (ジョブと致命技)/フェーズの切り替わり/チーム共有のミス注釈 (キーに read:docs もあるときだけ。無ければ null)。プレイヤー名と個人の注釈は含まない。duplicateOf が付いた行は別のログと同じ pull、otherContent が true の行は同じレポートに混ざった別のコンテンツの pull で、どちらも集計には数えない)",
     scope: "read:practice",
     inputSchema: {
       type: "object",
