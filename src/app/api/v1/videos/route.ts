@@ -1,7 +1,8 @@
 import "server-only";
 import type { NextRequest } from "next/server";
 import { readApiRoute } from "@/lib/server/read-api-route";
-import { listVideos, parsePageParams } from "@/lib/server/read-api";
+import { parsePageParams } from "@/lib/read-api-input";
+import { listVideos } from "@/lib/server/read-api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,5 +28,6 @@ export const GET = readApiRoute("read:videos", async (req: NextRequest, principa
     q: params.get("q"),
     ownerDiscordId: principal.ownerDiscordId,
     page: parsePageParams(params),
+    viewerRoles: principal.ownerRoles,
   });
 });

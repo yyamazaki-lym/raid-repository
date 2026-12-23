@@ -3,7 +3,7 @@
  * 実行: `node scripts/check-member-data.mjs`
  *
  *   1. **schema の網羅**: メンバーの ID を持つ列 (`discord_user_id` /
- *      `created_by_id` / `author_user_id`) が、整理の対象 (MEMBER_DATA_TARGETS)
+ *      `created_by_id` / `author_user_id` / `owner_discord_id`) が、整理の対象 (MEMBER_DATA_TARGETS)
  *      ・FK で CASCADE する表・メンバー行そのもの・意図した除外のどれかに
  *      必ず入っている。新しい表にメンバーの ID の列を足したら、ここで落ちる
  *      (削除のときに残るのか消すのかを決めさせる)
@@ -67,11 +67,11 @@ try {
     const schema = readFileSync("supabase/schema.sql", "utf8");
     const cols = new Map(); // "table.column" -> FK あり?
     for (const m of schema.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\n\);/g)) {
-      for (const c of m[2].matchAll(/^\s+(discord_user_id|created_by_id|author_user_id)\s+text[^\n]*(\n\s+REFERENCES public\.native_schedule_members)?/gm)) {
+      for (const c of m[2].matchAll(/^\s+(discord_user_id|created_by_id|author_user_id|owner_discord_id)\s+text[^\n]*(\n\s+REFERENCES public\.native_schedule_members)?/gm)) {
         cols.set(`${m[1]}.${c[1]}`, Boolean(c[2]) || /REFERENCES public\.native_schedule_members/.test(c[0]));
       }
     }
-    for (const m of schema.matchAll(/ALTER TABLE public\.(\w+)\s+ADD COLUMN IF NOT EXISTS (discord_user_id|created_by_id|author_user_id) text/g)) {
+    for (const m of schema.matchAll(/ALTER TABLE public\.(\w+)\s+ADD COLUMN IF NOT EXISTS (discord_user_id|created_by_id|author_user_id|owner_discord_id) text/g)) {
       cols.set(`${m[1]}.${m[2]}`, false);
     }
     const targets = new Set(md.MEMBER_DATA_TARGETS.map((t) => `${t.table}.${t.column}`));
@@ -95,6 +95,7 @@ try {
     check("合計 (未指定は 0、負は 0)", md.memberDataTotal({ linkReads: 2, selfNotes: 3, lootWeekly: -1 }), 5);
     check("空なら 0 (2 段目の確認を出さない)", md.memberDataTotal({}), 0);
     check("delete は個人の記録、detach は共有の記録", md.MEMBER_DATA_TARGETS.filter((t) => t.action === "detach").map((t) => t.id).sort(), ["memoAuthor", "teamNotesAuthor"]);
+    check("外部連携のキーは行ごと消す (ID だけ外すと持ち主の無いキーになる)", md.MEMBER_DATA_TARGETS.find((t) => t.id === "apiKeys"), { id: "apiKeys", table: "api_keys", column: "owner_discord_id", action: "delete" });
     check("自分用の注釈は scope=self だけ消す", md.MEMBER_DATA_TARGETS.find((t) => t.id === "selfNotes").filter, { column: "scope", value: "self" });
     check("チームの注釈は scope=team だけ ID を外す", md.MEMBER_DATA_TARGETS.find((t) => t.id === "teamNotesAuthor").filter, { column: "scope", value: "team" });
     const actions = readFileSync("src/lib/server/native-schedule-actions.ts", "utf8");

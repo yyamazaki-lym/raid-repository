@@ -1,7 +1,8 @@
 import "server-only";
 import type { NextRequest } from "next/server";
 import { readApiRoute } from "@/lib/server/read-api-route";
-import { listPulls, parsePageParams, validDate } from "@/lib/server/read-api";
+import { parsePageParams, validDate } from "@/lib/read-api-input";
+import { listPulls } from "@/lib/server/read-api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,10 +21,11 @@ export const GET = readApiRoute("read:practice", async (req: NextRequest, princi
   const params = req.nextUrl.searchParams;
   return listPulls({
     categorySlug: params.get("category"),
-    date: validDate(params.get("date")),
-    from: validDate(params.get("from")),
-    to: validDate(params.get("to")),
+    date: validDate(params.get("date"), "date"),
+    from: validDate(params.get("from"), "from"),
+    to: validDate(params.get("to"), "to"),
     page: parsePageParams(params),
     includeTeamNotes: principal.scopes.includes("read:docs"),
+    viewerRoles: principal.ownerRoles,
   });
 });

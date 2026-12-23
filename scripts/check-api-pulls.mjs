@@ -36,7 +36,9 @@
  *
  * .ts は typescript の transpileModule で一時ディレクトリへ JS にして import する
  * (依存追加なし)。`read-api.ts` から import をたどり、DB のクライアントと、
- * この検査で使わない外への読み取り (シート・設定) だけを偽物に差し替える。
+ * この検査で使わない外への読み取り (シート) だけを偽物に差し替える。
+ *
+ * 認可・ロール限定のコンテンツ・入力の誤り・ページの終わりは `check-api-access.mjs`。
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,8 +67,9 @@ const READ_API = "src/lib/server/read-api.ts";
 const EXPECTED_IMPORTS = [
   "server-only",
   "@/lib/supabase/server",
+  "./api-content-scope",
   "./sheet-table",
-  "@/lib/schedule/source-mode",
+  "@/lib/read-api-input",
   "@/lib/supabase/fflogs-fights",
   "@/lib/content-model",
   "@/lib/fflogs-duplicate-pulls",
@@ -81,6 +84,7 @@ const EXPECTED_IMPORTS = [
  */
 const EXPECTED_CLOSURE = [
   "src/lib/app-timezone.ts",
+  "src/lib/category-visibility.ts",
   "src/lib/content-groups.ts",
   "src/lib/content-model.ts",
   "src/lib/discord-text.ts",
@@ -94,7 +98,7 @@ const EXPECTED_CLOSURE = [
   "src/lib/logs/pull-note-tags.ts",
   "src/lib/perf-tone.ts",
   "src/lib/practice-log-manual.ts",
-  "src/lib/schedule/source-mode.ts",
+  "src/lib/server/api-content-scope.ts",
   "src/lib/server/read-api.ts",
   "src/lib/server/sheet-table.ts",
   "src/lib/session-date.ts",
@@ -114,10 +118,6 @@ const STUBS = new Map([
   [
     "src/lib/server/sheet-table.ts",
     'export async function fetchSheetTable() { throw new Error("シートの読み取りはこの検査では使わない"); }\n',
-  ],
-  [
-    "src/lib/schedule/source-mode.ts",
-    'export async function getScheduleSourceMode() { throw new Error("設定の読み取りはこの検査では使わない"); }\n',
   ],
 ]);
 
@@ -445,13 +445,15 @@ try {
     s.replace(SESSION_PAGES_LINE, "").replace(SESSION_COMPLETE_LINE, ""),
   );
   // 対照 6: 日ごとの集計の並びを、練習日だけにした写し (同じ日の中の順を決めない)。
+  const SESSION_DATE_ORDER = '      .order("session_date", { ascending: false })\n';
   const SESSION_TIEBREAK_LINES = [
+    SESSION_DATE_ORDER,
     '      .order("start_ms", { ascending: false })\n',
     '      .order("fight_id", { ascending: false })\n',
     '      .order("report_code", { ascending: true })\n',
   ].join("");
   check("対照 6 を作る行が、1 か所だけある", source.split(SESSION_TIEBREAK_LINES).length - 1, 1);
-  const dateOrderOnly = build(join(outDir, "dateorder"), (s) => s.replace(SESSION_TIEBREAK_LINES, ""));
+  const dateOrderOnly = build(join(outDir, "dateorder"), (s) => s.replace(SESSION_TIEBREAK_LINES, SESSION_DATE_ORDER));
   // 対照 7: 進捗サマリーに足す日を 200 日で切る写し (2026-12-23 より前)。
   const ALL_DAYS_LINE = "page: { limit: Infinity, offset: 0 },";
   check("対照 7 を作る行が、1 か所だけある", source.split(ALL_DAYS_LINE).length - 1, 1);
@@ -870,9 +872,9 @@ try {
     [
       route.includes('readApiRoute("read:practice"'),
       route.includes('categorySlug: params.get("category")'),
-      route.includes('date: validDate(params.get("date"))'),
-      route.includes('from: validDate(params.get("from"))'),
-      route.includes('to: validDate(params.get("to"))'),
+      route.includes('date: validDate(params.get("date"), "date")'),
+      route.includes('from: validDate(params.get("from"), "from")'),
+      route.includes('to: validDate(params.get("to"), "to")'),
       route.includes("page: parsePageParams(params)"),
     ],
     [true, true, true, true, true, true],
@@ -889,9 +891,9 @@ try {
     "MCP: list_pulls は read:practice で、日付は形を確かめ、limit は 200 まで",
     [
       tool.includes('scope: "read:practice"'),
-      tool.includes("date: validDate(str(args.date))"),
-      tool.includes("from: validDate(str(args.from))"),
-      tool.includes("to: validDate(str(args.to))"),
+      tool.includes('date: dateArg(args, "date")'),
+      tool.includes('from: dateArg(args, "from")'),
+      tool.includes('to: dateArg(args, "to")'),
       tool.includes("Math.min(200, Math.max(1, Math.floor(num(args.limit, 50))))"),
     ],
     [true, true, true, true, true],

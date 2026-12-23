@@ -1,7 +1,14 @@
 import "server-only";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import {
+  contentIdBySlug,
+  loadContentScope,
+  visibleContentFilter,
+  type ContentRow,
+  type ContentScope,
+} from "./api-content-scope";
 import { fetchSheetTable } from "./sheet-table";
-import { getScheduleSourceMode } from "@/lib/schedule/source-mode";
+import type { PageParams } from "@/lib/read-api-input";
 import { MAX_FIGHTS, fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
 import { isProgressModel, resolveProgressModel } from "@/lib/content-model";
 import { duplicatePulls, pullKey } from "@/lib/fflogs-duplicate-pulls";
@@ -21,7 +28,11 @@ import { isDiscardTag } from "@/lib/logs/pull-note-tags";
  * (`/api/mcp`) の両方がここを呼ぶ。認可は呼び出し側
  * (`authorizeReadApi`) で済ませた前提で service role で読む
  * (admin export と同じ流儀)。ここでは書き込みは一切しない
- * (メモ書き込みは `/api/v1/memos` 側)。
+ * (メモ書き込みは `/api/v1/memos` 側)。スケジュールは `read-api-schedule.ts`。
+ *
+ * ⚠ **コンテンツに付いたデータを返す口は、必ず `viewerRoles` (キーを作った人の
+ * ロール) を受け取り、`loadContentScope` で見られるコンテンツに絞る** (2026-12-23。
+ * service role で読むので、ロール限定のコンテンツも黙って読めてしまう)。
  *
  * 軽減表・ロットの実運用の正は Google Sheets なので、カテゴリに
  * シート URL があれば CSV テーブルも併記する (DB テーブル分は従来通り)。
@@ -29,52 +40,45 @@ import { isDiscardTag } from "@/lib/logs/pull-note-tags";
 
 type Row = Record<string, unknown>;
 
-export type PageParams = { limit: number; offset: number };
+type PageResult = PromiseLike<{
+  data: unknown;
+  error: { message: string; code?: string } | null;
+  count: number | null;
+}>;
 
-export function parsePageParams(params: URLSearchParams): PageParams {
-  const limitRaw = Number(params.get("limit") ?? 50);
-  const offsetRaw = Number(params.get("offset") ?? 0);
-  return {
-    limit: Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50,
-    offset: Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0,
-  };
+/**
+ * 1 ページ読む。`offset` が総数を超えているときは、空のページと総数を返す。
+ *
+ * PostgREST は、件数つきの照会で範囲が総数を超えると 416 (`PGRST103`) を返す
+ * (件数は付かない)。以前はそのまま 500 で返していて、「空になるまでページを送る」
+ * 読み方をする連携が、最後のページで失敗していた (2026-12-23)。
+ */
+async function readPage(
+  build: (from: number, to: number) => PageResult,
+  page: PageParams,
+): Promise<{ rows: Row[]; total: number }> {
+  const got = await build(page.offset, page.offset + page.limit - 1);
+  if (!got.error) {
+    const rows = (got.data ?? []) as Row[];
+    return { rows, total: got.count ?? rows.length };
+  }
+  if (got.error.code !== "PGRST103") throw new Error(got.error.message);
+  // 総数だけを取り直す。
+  const head = await build(0, 0);
+  if (head.error) throw new Error(head.error.message);
+  return { rows: [], total: head.count ?? 0 };
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-export function validDate(value: string | null): string | null {
-  return value && DATE_RE.test(value) ? value : null;
+/** シート URL 付きコンテンツ (slug 指定時はその 1 件、該当なしは null)。 */
+function contentsForSheets(scope: ContentScope, slug: string | null): ContentRow[] | null {
+  if (!slug) return scope.visible;
+  const found = scope.visible.filter((c) => c.slug === slug);
+  return found.length > 0 ? found : null;
 }
 
-async function categoryIdBySlug(slug: string | null): Promise<string | null | undefined> {
-  if (!slug) return undefined; // フィルタなし
-  const supabase = createSupabaseServiceRoleClient();
-  const { data } = await supabase.from("categories").select("id").eq("slug", slug).maybeSingle();
-  return (data?.id as string | undefined) ?? null; // null = 該当なし
-}
-
-type CategoryRow = {
-  id: string;
-  slug: string;
-  name: string;
-  mitigation_sheet_url: string | null;
-  loot_sheet_url: string | null;
-};
-
-/** シート URL 付きカテゴリ一覧 (slug 指定時はその 1 件、該当なしは null)。 */
-async function categoriesWithSheets(
-  slug: string | null,
-): Promise<CategoryRow[] | null> {
-  const supabase = createSupabaseServiceRoleClient();
-  let query = supabase
-    .from("categories")
-    .select("id, slug, name, mitigation_sheet_url, loot_sheet_url")
-    .order("sort_order", { ascending: true });
-  if (slug) query = query.eq("slug", slug);
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as CategoryRow[];
-  if (slug && rows.length === 0) return null;
-  return rows;
+/** コンテンツの id → {slug, name}。 */
+function contentNames(scope: ContentScope): Map<string, { slug: string; name: string }> {
+  return new Map(scope.visible.map((c) => [c.id, { slug: c.slug, name: c.name }]));
 }
 
 /** シート CSV テーブルの上限行数 (応答肥大の歯止め。超過分は truncated)。 */
@@ -86,8 +90,8 @@ const SHEET_ROW_LIMIT = 2000;
  * (DB 分の応答は止めない)。
  */
 async function sheetTablesFor(
-  categories: CategoryRow[],
-  urlOf: (c: CategoryRow) => string | null,
+  categories: ContentRow[],
+  urlOf: (c: ContentRow) => string | null,
 ) {
   const targets = categories.filter((c) => (urlOf(c) ?? "").trim() !== "");
   return Promise.all(
@@ -113,14 +117,16 @@ async function sheetTablesFor(
   );
 }
 
-export async function listCategories() {
-  const supabase = createSupabaseServiceRoleClient();
-  const { data, error } = await supabase
-    .from("categories")
-    .select("id, slug, name, status, sort_order, updated_at")
-    .order("sort_order", { ascending: true });
-  if (error) throw new Error(error.message);
-  return data ?? [];
+export async function listCategories(viewerRoles: readonly string[]) {
+  const scope = await loadContentScope(viewerRoles);
+  return scope.visible.map(({ id, slug, name, status, sort_order, updated_at }) => ({
+    id,
+    slug,
+    name,
+    status,
+    sort_order,
+    updated_at,
+  }));
 }
 
 type FightRow = {
@@ -182,10 +188,13 @@ async function fetchSessionFightRows<T = FightRow>(
     from: string | null;
     to: string | null;
     categoryId: string | undefined;
+    /** コンテンツを指定しないときに、見られるコンテンツへ絞る。 */
+    scope: ContentScope;
   },
   columns: string = SESSION_FIGHT_COLUMNS,
 ): Promise<T[]> {
   const supabase = createSupabaseServiceRoleClient();
+  const visible = visibleContentFilter(filter.scope);
   const fetchPage = (from: number, to: number, withCount: boolean) => {
     let query = supabase
       .from("fflogs_fights")
@@ -199,6 +208,7 @@ async function fetchSessionFightRows<T = FightRow>(
     if (filter.from) query = query.gte("session_date", filter.from);
     if (filter.to) query = query.lte("session_date", filter.to);
     if (filter.categoryId) query = query.eq("category_id", filter.categoryId);
+    else if (visible) query = query.or(visible);
     return query;
   };
 
@@ -241,7 +251,7 @@ async function fetchSessionFightRows<T = FightRow>(
  * 数えない側の日や、別のコンテンツの pull しか無い日。画面も練習日数に数えない)。
  *
  * `knownUncounted` は、呼ぶ側が同じコンテンツの「数えない pull」をもう読んで
- * いるとき (`getProgressSummary`)。無ければここで読む。
+ * いるとき (`getProgressSummary`)。無ければここで読む。`knownScope` も同じ。
  */
 export async function listPracticeSessions(
   input: {
@@ -249,12 +259,15 @@ export async function listPracticeSessions(
     to: string | null;
     categorySlug: string | null;
     page: PageParams;
+    viewerRoles: readonly string[];
   },
   knownUncounted?: ReadonlySet<string>,
+  knownScope?: ContentScope,
 ): Promise<{ sessions: PracticeSession[]; total: number }> {
-  const categoryId = await categoryIdBySlug(input.categorySlug);
+  const scope = knownScope ?? (await loadContentScope(input.viewerRoles));
+  const categoryId = contentIdBySlug(scope, input.categorySlug);
   if (categoryId === null) return { sessions: [], total: 0 };
-  const rows = await fetchSessionFightRows({ from: input.from, to: input.to, categoryId });
+  const rows = await fetchSessionFightRows({ from: input.from, to: input.to, categoryId, scope });
   // 数えない pull の判定は、日付で絞った行ではなくコンテンツの全部の pull で決める
   // (数える側はレポートごとの pull 数、層はどの戦闘が多いかで決まる)。
   const uncounted =
@@ -331,6 +344,7 @@ async function recentDeathSummary(
   categoryId: string,
   uncounted: ReadonlySet<string>,
   dates: readonly string[],
+  scope: ContentScope,
 ) {
   const rows = dates.length
     ? (
@@ -339,7 +353,7 @@ async function recentDeathSummary(
           fight_id: number;
           session_date: string;
           death_events: unknown;
-        }>({ from: dates[dates.length - 1], to: dates[0], categoryId }, DEATH_FIGHT_COLUMNS)
+        }>({ from: dates[dates.length - 1], to: dates[0], categoryId, scope }, DEATH_FIGHT_COLUMNS)
       ).filter(
         (r) => !uncounted.has(pullKey({ reportCode: r.report_code, fightId: Number(r.fight_id) })),
       )
@@ -383,23 +397,28 @@ async function recentDeathSummary(
 }
 
 /** カテゴリ別の攻略進捗サマリー。 */
-export async function getProgressSummary(categorySlug: string | null) {
-  const categories = await listCategories();
-  const targets = categorySlug ? categories.filter((c: Row) => c.slug === categorySlug) : categories;
+export async function getProgressSummary(
+  categorySlug: string | null,
+  viewerRoles: readonly string[],
+) {
+  const scope = await loadContentScope(viewerRoles);
+  const targets = scope.visible.filter((c) => !categorySlug || c.slug === categorySlug);
   const summaries = [];
   for (const category of targets) {
     // 数えない pull の判定はコンテンツごとに 1 回だけ読み、日ごとの集計と死亡の集計で使い回す。
-    const uncounted = await uncountedPullKeys([category.id as string]);
+    const uncounted = await uncountedPullKeys([category.id]);
     const { sessions, total } = await listPracticeSessions(
       {
         from: null,
         to: null,
-        categorySlug: category.slug as string,
+        categorySlug: category.slug,
+        viewerRoles,
         // pull 数・討伐数は全部の日を足す (2026-12-23。前は新しい 200 日ぶんだけで、
         // 全部の日を数える sessionCount と食い違っていた)。
         page: { limit: Infinity, offset: 0 },
       },
       uncounted,
+      scope,
     );
     const recentSessions = sessions.slice(0, RECENT_SESSION_COUNT);
     const pulls = sessions.reduce((sum, s) => sum + s.pulls, 0);
@@ -424,9 +443,10 @@ export async function getProgressSummary(categorySlug: string | null) {
       recentSessions,
       // 直近 10 セッションの死亡集計 (ジョブ別・致命技別、名前なし)。
       recentDeaths: await recentDeathSummary(
-        category.id as string,
+        category.id,
         uncounted,
         recentSessions.map((s) => s.sessionDate),
+        scope,
       ),
     });
   }
@@ -695,6 +715,7 @@ export async function listPulls(input: {
   page: PageParams;
   /** キーに注釈を読む範囲 (`read:docs`) があるか。 */
   includeTeamNotes: boolean;
+  viewerRoles: readonly string[];
 }): Promise<{
   pulls: PullRecord[];
   total: number;
@@ -712,36 +733,39 @@ export async function listPulls(input: {
     teamNotesIncluded: input.includeTeamNotes,
     teamNotesTruncated: false,
   };
-  const categoryId = await categoryIdBySlug(input.categorySlug);
+  const scope = await loadContentScope(input.viewerRoles);
+  const categoryId = contentIdBySlug(scope, input.categorySlug);
   if (categoryId === null) return empty;
+  const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
-  let query = supabase
-    .from("fflogs_fights")
-    .select(PULL_COLUMNS, { count: "exact" })
-    // 同じ時刻の pull があってもページの境目で行がずれないよう、鍵まで並べる。
-    .order("start_ms", { ascending: false })
-    .order("fight_id", { ascending: false })
-    .order("report_code", { ascending: true })
-    .range(input.page.offset, input.page.offset + input.page.limit - 1);
-  if (categoryId) query = query.eq("category_id", categoryId);
-  if (input.date) {
-    query = query.eq("session_date", input.date);
-  } else {
-    if (input.from) query = query.gte("session_date", input.from);
-    if (input.to) query = query.lte("session_date", input.to);
-  }
-  const { data, error, count } = await query;
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as unknown as Row[];
-  if (rows.length === 0) return { ...empty, total: count ?? 0 };
+  const { rows, total } = await readPage((from, to) => {
+    let query = supabase
+      .from("fflogs_fights")
+      .select(PULL_COLUMNS, { count: "exact" })
+      // 同じ時刻の pull があってもページの境目で行がずれないよう、鍵まで並べる。
+      .order("start_ms", { ascending: false })
+      .order("fight_id", { ascending: false })
+      .order("report_code", { ascending: true })
+      .range(from, to);
+    if (categoryId) query = query.eq("category_id", categoryId);
+    else if (visible) query = query.or(visible);
+    if (input.date) {
+      query = query.eq("session_date", input.date);
+    } else {
+      if (input.from) query = query.gte("session_date", input.from);
+      if (input.to) query = query.lte("session_date", input.to);
+    }
+    return query;
+  }, input.page);
+  if (rows.length === 0) return { ...empty, total };
 
   const reportCodes = [...new Set(rows.map((r) => r.report_code as string))];
   const fightIds = [...new Set(rows.map((r) => Number(r.fight_id)))];
   const categoryIds = [
     ...new Set(rows.map((r) => r.category_id).filter((v): v is string => typeof v === "string")),
   ];
-  const [categories, teamNotes, checks] = await Promise.all([
-    categoryMap(),
+  const categories = contentNames(scope);
+  const [teamNotes, checks] = await Promise.all([
     // 注釈を読む範囲が無いキーでは、注釈の表を読まない。
     input.includeTeamNotes ? teamNotesForPulls(reportCodes, fightIds) : null,
     pullChecksForCategories(categoryIds),
@@ -818,107 +842,10 @@ export async function listPulls(input: {
   });
   return {
     pulls,
-    total: count ?? pulls.length,
+    total,
     duplicatesChecked: checks !== null,
     teamNotesIncluded: teamNotes !== null,
     teamNotesTruncated: teamNotes?.truncated ?? false,
-  };
-}
-
-/**
- * スケジュールと出席。`app_settings.schedule_source_mode` で読む先が変わる。
- * - native: `native_schedule_*` の今後の予定 (from 〜 from+days) と出席。
- * - sync: 未来の予定は外部 (character-sheets) 側にあり DB に無いため、
- *   `schedule_past_sessions` の直近の過去セッションと出欠スナップショットを返す。
- * - disabled: どちらも返さない。
- * 応答の `sourceMode` でどちらを読んだか分かる。
- */
-export async function getSchedule(input: { from: string | null; days: number }) {
-  const supabase = createSupabaseServiceRoleClient();
-  const from = input.from ?? new Date().toISOString().slice(0, 10);
-  const toDate = new Date(`${from}T00:00:00Z`);
-  toDate.setUTCDate(toDate.getUTCDate() + Math.min(180, Math.max(1, input.days)));
-  const to = toDate.toISOString().slice(0, 10);
-  const sourceMode = await getScheduleSourceMode();
-
-  if (sourceMode === "sync") {
-    // 直近 60 件の過去セッション (to 以前、新しい順に取って時系列へ戻す)。
-    const { data: past, error } = await supabase
-      .from("schedule_past_sessions")
-      .select("raw_date, parsed_date, start_time, end_time, day_of_week, source, attendances, user_names")
-      .lte("parsed_date", `${to}T23:59:59Z`)
-      .order("parsed_date", { ascending: false })
-      .limit(60);
-    if (error) throw new Error(error.message);
-    const pastSessions = ((past ?? []) as Row[]).reverse().map((row) => {
-      const map =
-        row.attendances && typeof row.attendances === "object"
-          ? (row.attendances as Record<string, unknown>)
-          : {};
-      const names = Array.isArray(row.user_names)
-        ? (row.user_names as string[])
-        : Object.keys(map);
-      return {
-        rawDate: row.raw_date,
-        parsedDate: row.parsed_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
-        dayOfWeek: row.day_of_week,
-        source: row.source,
-        attendances: names.map((name) => ({
-          displayName: name,
-          symbol: typeof map[name] === "string" ? map[name] : null,
-        })),
-      };
-    });
-    return { from, to, sourceMode, sessions: [], pastSessions };
-  }
-
-  if (sourceMode === "disabled") {
-    return { from, to, sourceMode, sessions: [], pastSessions: [] };
-  }
-
-  const { data: sessions, error } = await supabase
-    .from("native_schedule_sessions")
-    .select("id, raw_date, parsed_date, start_time, end_time, day_of_week, status, note")
-    .gte("parsed_date", `${from}T00:00:00Z`)
-    .lte("parsed_date", `${to}T23:59:59Z`)
-    .order("parsed_date", { ascending: true })
-    .limit(200);
-  if (error) throw new Error(error.message);
-  const ids = ((sessions ?? []) as Row[]).map((s) => s.id as string);
-  const [attendances, members] = await Promise.all([
-    ids.length
-      ? supabase
-          .from("native_schedule_attendances")
-          .select("session_id, discord_user_id, symbol, comment")
-          .in("session_id", ids)
-      : Promise.resolve({ data: [], error: null }),
-    supabase
-      .from("native_schedule_members")
-      .select("discord_user_id, display_name, is_active")
-      .order("sort_order", { ascending: true }),
-  ]);
-  if (attendances.error) throw new Error(attendances.error.message);
-  if (members.error) throw new Error(members.error.message);
-  const nameById = new Map(
-    ((members.data ?? []) as Row[]).map((m) => [m.discord_user_id as string, m.display_name as string]),
-  );
-  return {
-    from,
-    to,
-    sourceMode,
-    pastSessions: [],
-    sessions: ((sessions ?? []) as Row[]).map((s) => ({
-      ...s,
-      attendances: ((attendances.data ?? []) as Row[])
-        .filter((a) => a.session_id === s.id)
-        .map((a: Row) => ({
-          displayName: nameById.get(a.discord_user_id as string) ?? null,
-          symbol: a.symbol,
-          comment: a.comment,
-        })),
-    })),
   };
 }
 
@@ -928,10 +855,15 @@ export async function getSchedule(input: { from: string | null; days: number }) 
  * テーブル (`sheetTables`、source: "google-sheet") も返す。
  * 実運用の正はシート側。
  */
-export async function getMitigationSheet(categorySlug: string | null) {
-  const categories = await categoriesWithSheets(categorySlug);
+export async function getMitigationSheet(
+  categorySlug: string | null,
+  viewerRoles: readonly string[],
+) {
+  const scope = await loadContentScope(viewerRoles);
+  const categories = contentsForSheets(scope, categorySlug);
   if (categories === null) return { sheets: [], sheetTables: [] };
   const categoryId = categorySlug ? categories[0].id : undefined;
+  const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
   let phaseQuery = supabase
     .from("mitigation_phases")
@@ -939,6 +871,7 @@ export async function getMitigationSheet(categorySlug: string | null) {
     .order("sort_order", { ascending: true })
     .limit(500);
   if (categoryId) phaseQuery = phaseQuery.eq("category_id", categoryId);
+  else if (visible) phaseQuery = phaseQuery.or(visible);
   const { data: phases, error } = await phaseQuery;
   if (error) throw new Error(error.message);
   const phaseIds = ((phases ?? []) as Row[]).map((p) => p.id as string);
@@ -970,22 +903,27 @@ export async function getLootHistory(input: {
   categorySlug: string | null;
   status: string | null;
   page: PageParams;
+  viewerRoles: readonly string[];
 }) {
-  const categories = await categoriesWithSheets(input.categorySlug);
+  const scope = await loadContentScope(input.viewerRoles);
+  const categories = contentsForSheets(scope, input.categorySlug);
   if (categories === null) {
     return { items: [], total: 0, sheetTables: [], weeklyChecks: null };
   }
   const categoryId = input.categorySlug ? categories[0].id : undefined;
+  const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
-  let itemQuery = supabase
-    .from("loot_items")
-    .select("id, category_id, name, slot, sort_order, updated_at", { count: "exact" })
-    .order("sort_order", { ascending: true })
-    .range(input.page.offset, input.page.offset + input.page.limit - 1);
-  if (categoryId) itemQuery = itemQuery.eq("category_id", categoryId);
-  const { data: items, error, count } = await itemQuery;
-  if (error) throw new Error(error.message);
-  const itemIds = ((items ?? []) as Row[]).map((i) => i.id as string);
+  const { rows: items, total } = await readPage((from, to) => {
+    let itemQuery = supabase
+      .from("loot_items")
+      .select("id, category_id, name, slot, sort_order, updated_at", { count: "exact" })
+      .order("sort_order", { ascending: true })
+      .range(from, to);
+    if (categoryId) itemQuery = itemQuery.eq("category_id", categoryId);
+    else if (visible) itemQuery = itemQuery.or(visible);
+    return itemQuery;
+  }, input.page);
+  const itemIds = items.map((i) => i.id as string);
   let entryQuery = itemIds.length
     ? supabase
         .from("loot_entries")
@@ -1036,11 +974,11 @@ export async function getLootHistory(input: {
   }
 
   return {
-    items: ((items ?? []) as Row[]).map((item) => ({
+    items: items.map((item) => ({
       ...item,
       entries: ((entries ?? []) as Row[]).filter((e) => e.loot_item_id === item.id),
     })),
-    total: count ?? 0,
+    total,
     sheetTables: await sheetTablesFor(categories, (c) => c.loot_sheet_url),
     weeklyChecks,
   };
@@ -1050,19 +988,6 @@ export async function getLootHistory(input: {
 function ilikePattern(q: string): string {
   const escaped = q.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&").replace(/"/g, '\\"');
   return `"%${escaped}%"`;
-}
-
-/** カテゴリ id → {slug, name} の対応表。 */
-async function categoryMap() {
-  const supabase = createSupabaseServiceRoleClient();
-  const { data, error } = await supabase.from("categories").select("id, slug, name");
-  if (error) throw new Error(error.message);
-  return new Map(
-    ((data ?? []) as Row[]).map((c) => [
-      c.id as string,
-      { slug: c.slug as string, name: c.name as string },
-    ]),
-  );
 }
 
 const LINK_KINDS = ["video", "strategy", "image", "gphoto"] as const;
@@ -1084,9 +1009,12 @@ export async function listVideos(input: {
   q: string | null;
   ownerDiscordId: string;
   page: PageParams;
+  viewerRoles: readonly string[];
 }) {
-  const categoryId = await categoryIdBySlug(input.categorySlug);
+  const scope = await loadContentScope(input.viewerRoles);
+  const categoryId = contentIdBySlug(scope, input.categorySlug);
   if (categoryId === null) return { videos: [], total: 0 };
+  const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
 
   // タグ絞り込みは先に該当 link id を引く (上限 2000 件)。
@@ -1103,35 +1031,36 @@ export async function listVideos(input: {
     if (tagLinkIds.length === 0) return { videos: [], total: 0 };
   }
 
-  let query = supabase
-    .from("category_links")
-    .select(
-      "id, category_id, kind, title, url, description, logs_url, duration_seconds, posted_at, is_favorite, thumbnail_url, source",
-      { count: "exact" },
-    )
-    .order("posted_at", { ascending: false, nullsFirst: false })
-    .order("created_at", { ascending: false })
-    .range(input.page.offset, input.page.offset + input.page.limit - 1);
   const kind = input.kind ?? "video";
-  if (kind !== "all") {
-    if (!(LINK_KINDS as readonly string[]).includes(kind)) return { videos: [], total: 0 };
-    query = query.eq("kind", kind);
+  if (kind !== "all" && !(LINK_KINDS as readonly string[]).includes(kind)) {
+    return { videos: [], total: 0 };
   }
-  if (categoryId) query = query.eq("category_id", categoryId);
-  if (input.favorite !== null) query = query.eq("is_favorite", input.favorite);
-  if (tagLinkIds) query = query.in("id", tagLinkIds);
-  if (input.q) {
-    const p = ilikePattern(input.q);
-    query = query.or(`title.ilike.${p},description.ilike.${p},url.ilike.${p}`);
-  }
-  const { data, error, count } = await query;
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as Row[];
+  const { rows, total } = await readPage((from, to) => {
+    let query = supabase
+      .from("category_links")
+      .select(
+        "id, category_id, kind, title, url, description, logs_url, duration_seconds, posted_at, is_favorite, thumbnail_url, source",
+        { count: "exact" },
+      )
+      .order("posted_at", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .range(from, to);
+    if (kind !== "all") query = query.eq("kind", kind);
+    if (categoryId) query = query.eq("category_id", categoryId);
+    else if (visible) query = query.or(visible);
+    if (input.favorite !== null) query = query.eq("is_favorite", input.favorite);
+    if (tagLinkIds) query = query.in("id", tagLinkIds);
+    if (input.q) {
+      const p = ilikePattern(input.q);
+      query = query.or(`title.ilike.${p},description.ilike.${p},url.ilike.${p}`);
+    }
+    return query;
+  }, input.page);
   const ids = rows.map((r) => r.id as string);
   const urls = [...new Set(rows.map((r) => r.url as string))];
 
-  const [categories, tags, reads, reportVideos] = await Promise.all([
-    categoryMap(),
+  const categories = contentNames(scope);
+  const [tags, reads, reportVideos] = await Promise.all([
     ids.length
       ? supabase
           .from("tags")
@@ -1187,7 +1116,7 @@ export async function listVideos(input: {
           label: v.label,
         })),
     })),
-    total: count ?? 0,
+    total,
   };
 }
 
@@ -1203,21 +1132,28 @@ export async function searchDocs(input: {
   categorySlug: string | null;
   q: string | null;
   page: PageParams;
+  viewerRoles: readonly string[];
 }) {
-  const categoryId = await categoryIdBySlug(input.categorySlug);
+  const scope = await loadContentScope(input.viewerRoles);
+  const categoryId = contentIdBySlug(scope, input.categorySlug);
   if (categoryId === null) return { docs: [], total: 0, pullNotes: [] };
+  const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
 
-  let docQuery = supabase
-    .from("strategy_docs")
-    .select("id, category_id, title, body_md, updated_by_name, updated_at", { count: "exact" })
-    .order("updated_at", { ascending: false })
-    .range(input.page.offset, input.page.offset + input.page.limit - 1);
-  if (categoryId) docQuery = docQuery.eq("category_id", categoryId);
-  if (input.q) {
-    const p = ilikePattern(input.q);
-    docQuery = docQuery.or(`title.ilike.${p},body_md.ilike.${p}`);
-  }
+  const docPage = readPage((from, to) => {
+    let docQuery = supabase
+      .from("strategy_docs")
+      .select("id, category_id, title, body_md, updated_by_name, updated_at", { count: "exact" })
+      .order("updated_at", { ascending: false })
+      .range(from, to);
+    if (categoryId) docQuery = docQuery.eq("category_id", categoryId);
+    else if (visible) docQuery = docQuery.or(visible);
+    if (input.q) {
+      const p = ilikePattern(input.q);
+      docQuery = docQuery.or(`title.ilike.${p},body_md.ilike.${p}`);
+    }
+    return docQuery;
+  }, input.page);
 
   let noteQuery = supabase
     .from("fflogs_pull_notes")
@@ -1226,16 +1162,17 @@ export async function searchDocs(input: {
     .order("created_at", { ascending: false })
     .limit(50);
   if (categoryId) noteQuery = noteQuery.eq("category_id", categoryId);
+  else if (visible) noteQuery = noteQuery.or(visible);
   if (input.q) {
     const p = ilikePattern(input.q);
     noteQuery = noteQuery.or(`tag.ilike.${p},note.ilike.${p}`);
   }
 
-  const [docs, notes, categories] = await Promise.all([docQuery, noteQuery, categoryMap()]);
-  if (docs.error) throw new Error(docs.error.message);
+  const categories = contentNames(scope);
+  const [docs, notes] = await Promise.all([docPage, noteQuery]);
   if (notes.error) throw new Error(notes.error.message);
   return {
-    docs: ((docs.data ?? []) as Row[]).map((d) => {
+    docs: docs.rows.map((d) => {
       const body = (d.body_md as string | null) ?? "";
       return {
         id: d.id,
@@ -1247,7 +1184,7 @@ export async function searchDocs(input: {
         updatedAt: d.updated_at,
       };
     }),
-    total: docs.count ?? 0,
+    total: docs.total,
     pullNotes: ((notes.data ?? []) as Row[]).map((n) => ({
       id: n.id,
       reportCode: n.report_code,
@@ -1266,19 +1203,18 @@ export async function searchDocs(input: {
  */
 export async function listMemos(input: { q: string | null; page: PageParams }) {
   const supabase = createSupabaseServiceRoleClient();
-  let query = supabase
-    .from("schedule_session_memos")
-    .select("id, raw_date, body, author_name, created_at, updated_at", { count: "exact" })
-    .order("created_at", { ascending: false })
-    .range(input.page.offset, input.page.offset + input.page.limit - 1);
-  if (input.q) {
+  const { rows, total } = await readPage((from, to) => {
+    const query = supabase
+      .from("schedule_session_memos")
+      .select("id, raw_date, body, author_name, created_at, updated_at", { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(from, to);
+    if (!input.q) return query;
     const p = ilikePattern(input.q);
-    query = query.or(`body.ilike.${p},author_name.ilike.${p},raw_date.ilike.${p}`);
-  }
-  const { data, error, count } = await query;
-  if (error) throw new Error(error.message);
+    return query.or(`body.ilike.${p},author_name.ilike.${p},raw_date.ilike.${p}`);
+  }, input.page);
   return {
-    memos: ((data ?? []) as Row[]).map((m) => ({
+    memos: rows.map((m) => ({
       id: m.id,
       rawDate: m.raw_date,
       body: m.body,
@@ -1286,6 +1222,6 @@ export async function listMemos(input: { q: string | null; page: PageParams }) {
       createdAt: m.created_at,
       updatedAt: m.updated_at,
     })),
-    total: count ?? 0,
+    total,
   };
 }

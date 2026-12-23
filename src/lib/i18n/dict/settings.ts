@@ -289,9 +289,11 @@ export const ja = {
                 ? "ログからの出席の実績"
                 : id === "selfNotes"
                   ? "自分用のミス注釈"
-                  : id === "teamNotesAuthor"
-                    ? "チームのミス注釈 (書いた人の ID を外す)"
-                    : "日付メモ (書いた人の ID を外す)"
+                  : id === "apiKeys"
+                    ? "外部連携の API キー (消すと使えなくなる)"
+                    : id === "teamNotesAuthor"
+                      ? "チームのミス注釈 (書いた人の ID を外す)"
+                      : "日付メモ (書いた人の ID を外す)"
       } ${n} 件`,
     purgeConfirmButton: "個人データも消す",
     purgeKeepButton: "残す",
@@ -1063,7 +1065,7 @@ export const ja = {
   externalIntegrations: {
     title: "外部連携",
     description:
-      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモ追加) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。",
+      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモ追加) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。キーは、作った人が Discord サーバーの管理者でいる間だけ使え、その人が画面で見られるコンテンツだけを返します。",
     badgeCount: (n: number): string => `${n} 件有効`,
     badgeEmpty: "キーなし",
     loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
@@ -1073,6 +1075,10 @@ export const ja = {
     statusActive: "有効",
     statusRevoked: "失効済み",
     statusExpired: "期限切れ",
+    statusOwnerStopped: "停止中 (作った人が管理者でない)",
+    owner: (name: string): string => `作った人 ${name}`,
+    ownerSelf: "自分",
+    ownerIdOnly: (id: string): string => `Discord ID ${id}`,
     createdAt: (at: string): string => `作成 ${at}`,
     lastUsedAt: (at: string): string => `最終使用 ${at}`,
     lastUsedNever: "未使用",
@@ -1085,6 +1091,7 @@ export const ja = {
     revokeConfirmButton: "失効する",
     toastRevoked: "キーを失効しました",
     toastRevokeFailed: (reason: string): string => `失効できませんでした: ${reason}`,
+    revokeNotConfirmed: "失効したことを確かめられませんでした",
     issueTitle: "新しいキーを発行",
     labelField: "連携先の名前",
     labelPlaceholder: "例: Muse / 自作ダッシュボード",
@@ -1097,7 +1104,7 @@ export const ja = {
     scopeDocs: "攻略ドキュメント・メモ (read:docs)",
     scopeWriteMemo: "メモ書き込み (write:memo)",
     scopeWriteMemoWarning:
-      "注意: これは書き込み権限です。このキーを持つ連携先は、スケジュールの日付メモを追加できます (編集・削除はできません)。信頼できる連携先にだけ付けてください。",
+      "注意: これは書き込み権限です。このキーを持つ連携先は、スケジュールにある日の日付メモを、あなたのメモとして追加できます (編集・削除はできません。件数の上限は画面と同じです)。信頼できる連携先にだけ付けてください。",
     scopeWriteVideos: "動画タグ書き込み (write:videos)",
     scopeWriteVideosWarning:
       "注意: これは書き込み権限です。このキーを持つ連携先は、動画集積のタグを付け外しできます。信頼できる連携先にだけ付けてください。",
@@ -1373,9 +1380,11 @@ export const en: SettingsMessages = {
                 ? "Attendance from logs"
                 : id === "selfNotes"
                   ? "Personal pull notes"
-                  : id === "teamNotesAuthor"
-                    ? "Team pull notes (author ID removed)"
-                    : "Date memos (author ID removed)"
+                  : id === "apiKeys"
+                    ? "External integration API keys (they stop working)"
+                    : id === "teamNotesAuthor"
+                      ? "Team pull notes (author ID removed)"
+                      : "Date memos (author ID removed)"
       }: ${n}`,
     purgeConfirmButton: "Remove personal data too",
     purgeKeepButton: "Keep it",
@@ -2074,7 +2083,7 @@ export const en: SettingsMessages = {
   externalIntegrations: {
     title: "External integrations",
     description:
-      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed.",
+      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed. A key works only while the person who issued it is an admin of the Discord server, and it only returns content that person can see on screen.",
     badgeCount: (n) => `${n} active`,
     badgeEmpty: "No keys",
     loadFailed: "Could not load. Press Reload to try again.",
@@ -2084,6 +2093,10 @@ export const en: SettingsMessages = {
     statusActive: "Active",
     statusRevoked: "Revoked",
     statusExpired: "Expired",
+    statusOwnerStopped: "Stopped (issuer is no longer an admin)",
+    owner: (name) => `Issued by ${name}`,
+    ownerSelf: "you",
+    ownerIdOnly: (id) => `Discord ID ${id}`,
     createdAt: (at) => `Created ${at}`,
     lastUsedAt: (at) => `Last used ${at}`,
     lastUsedNever: "Never used",
@@ -2096,6 +2109,7 @@ export const en: SettingsMessages = {
     revokeConfirmButton: "Revoke",
     toastRevoked: "Key revoked",
     toastRevokeFailed: (reason) => `Could not revoke: ${reason}`,
+    revokeNotConfirmed: "could not confirm that the key was revoked",
     issueTitle: "Issue a new key",
     labelField: "Service name",
     labelPlaceholder: "e.g. Muse / my dashboard",
@@ -2108,7 +2122,7 @@ export const en: SettingsMessages = {
     scopeDocs: "Strategy docs and memos (read:docs)",
     scopeWriteMemo: "Write memos (write:memo)",
     scopeWriteMemoWarning:
-      "Warning: this is a write permission. A service holding this key can add schedule date memos (it cannot edit or delete them). Only grant it to services you trust.",
+      "Warning: this is a write permission. A service holding this key can add date memos, as your own memos, to sessions in the schedule (it cannot edit or delete them, and the same limits as the screen apply). Only grant it to services you trust.",
     scopeWriteVideos: "Write video tags (write:videos)",
     scopeWriteVideosWarning:
       "Warning: this is a write permission. A service holding this key can add and remove tags on videos in the collection. Only grant it to services you trust.",

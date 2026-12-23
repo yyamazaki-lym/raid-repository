@@ -40,6 +40,11 @@ type Scope = (typeof SCOPES)[number];
 type ApiKeyRow = {
   id: string;
   owner_discord_id: string;
+  /** 作った人のサーバーでの表示名 (キーがまだ使われていなければ null)。 */
+  owner_name: string | null;
+  /** 作った人が管理者でなくなり、今は断っているキー。 */
+  owner_stopped: boolean;
+  is_mine: boolean;
   label: string;
   key_prefix: string;
   scopes: string[];
@@ -132,7 +137,9 @@ export function ExternalIntegrationsSection({
       ? t.statusRevoked
       : k.expires_at && new Date(k.expires_at).getTime() <= now
         ? t.statusExpired
-        : t.statusActive;
+        : k.owner_stopped
+          ? t.statusOwnerStopped
+          : t.statusActive;
   const activeCount = keys.filter((k) => statusOf(k) === t.statusActive).length;
 
   const scopeLabel = (scope: Scope) =>
@@ -212,7 +219,12 @@ export function ExternalIntegrationsSection({
       return;
     startTransition(async () => {
       try {
-        await adminApi("DELETE", `/api/admin/api-keys?id=${encodeURIComponent(k.id)}`);
+        const { revoked } = await adminApi<{ revoked: boolean }>(
+          "DELETE",
+          `/api/admin/api-keys?id=${encodeURIComponent(k.id)}`,
+        );
+        // 漏れたキーを止める操作なので、止まったと確かめられたときだけ成功と出す。
+        if (revoked !== true) throw new Error(t.revokeNotConfirmed);
         toast.success(t.toastRevoked);
         reload();
       } catch (e) {
@@ -310,7 +322,9 @@ export function ExternalIntegrationsSection({
                   className={
                     status === t.statusActive
                       ? "text-[11px] text-emerald-300"
-                      : "text-[11px] text-muted-foreground"
+                      : status === t.statusOwnerStopped
+                        ? "text-[11px] text-amber-200/90"
+                        : "text-[11px] text-muted-foreground"
                   }
                 >
                   {status}
@@ -320,11 +334,14 @@ export function ExternalIntegrationsSection({
                 {k.scopes.join(" · ")}
               </span>
               <span className="text-[11px] leading-relaxed text-muted-foreground/85">
-                {t.createdAt(fmt(k.created_at))} /{" "}
+                {t.owner(
+                  k.is_mine ? t.ownerSelf : (k.owner_name ?? t.ownerIdOnly(k.owner_discord_id)),
+                )}{" "}
+                / {t.createdAt(fmt(k.created_at))} /{" "}
                 {k.last_used_at ? t.lastUsedAt(fmt(k.last_used_at)) : t.lastUsedNever} /{" "}
                 {k.expires_at ? t.expiresAt(fmt(k.expires_at)) : t.expiresNever}
               </span>
-              {status === t.statusActive ? (
+              {status === t.statusActive || status === t.statusOwnerStopped ? (
                 <div>
                   <Button
                     type="button"

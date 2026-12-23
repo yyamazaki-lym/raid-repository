@@ -29,7 +29,12 @@ const DISCORD_API = "https://discord.com/api/v10";
 const MEMBERSHIP_FETCH_TIMEOUT_MS = 10_000;
 
 export type GuildMembership =
-  | { ok: true; roles: string[] }
+  | {
+      ok: true;
+      roles: string[];
+      /** サーバーでの表示名 (無ければ Discord の表示名・ユーザー名)。 */
+      name: string | null;
+    }
   | {
       ok: false;
       reason: "missing_config" | "not_in_guild" | "discord_error";
@@ -73,8 +78,16 @@ export async function fetchGuildMember(
     return { ok: false, reason: "discord_error", detail: detail.slice(0, 500) };
   }
 
-  const data = (await res.json()) as { roles?: string[] };
-  return { ok: true, roles: Array.isArray(data.roles) ? data.roles : [] };
+  const data = (await res.json()) as {
+    roles?: string[];
+    nick?: string | null;
+    user?: { global_name?: string | null; username?: string | null };
+  };
+  return {
+    ok: true,
+    roles: Array.isArray(data.roles) ? data.roles : [],
+    name: data.nick || data.user?.global_name || data.user?.username || null,
+  };
 }
 
 export type AppMetadataUpdate = {
