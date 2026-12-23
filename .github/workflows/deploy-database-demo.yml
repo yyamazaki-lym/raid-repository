@@ -21,6 +21,7 @@ on:
     paths:
       - 'supabase/schema.sql'
       - 'supabase/seed-demo.sql'
+      - 'scripts/apply-sql.mjs'
       - '.github/workflows/deploy-database-demo.yml'
   workflow_dispatch:
 
@@ -75,12 +76,15 @@ jobs:
       #     永続設定にする必要がない。
       #   - psql は複数の -c / -f を **同一セッションで順に**実行するので、
       #     先頭の SET が後続の -f から見える。DB に痕跡も残らない。
+      #
+      # 2026-12-23: 流すのは scripts/apply-sql.mjs (中身は psql)。ページの読み取りと
+      # デッドロックになったときだけ、間を空けてやり直す (やり直しも SET から流す)。
       - name: Apply supabase/schema.sql (public demo mode)
         if: steps.guard.outputs.skip == 'false'
         env:
           SUPABASE_DB_URL_DEMO: ${{ secrets.SUPABASE_DB_URL_DEMO }}
         run: |
-          psql "$SUPABASE_DB_URL_DEMO" \
+          node scripts/apply-sql.mjs "$SUPABASE_DB_URL_DEMO" \
             -v ON_ERROR_STOP=1 \
             --single-transaction \
             -c "SET app.public_demo = 'true';" \
@@ -149,7 +153,7 @@ jobs:
         env:
           SUPABASE_DB_URL_DEMO: ${{ secrets.SUPABASE_DB_URL_DEMO }}
         run: |
-          psql "$SUPABASE_DB_URL_DEMO" \
+          node scripts/apply-sql.mjs "$SUPABASE_DB_URL_DEMO" \
             -v ON_ERROR_STOP=1 \
             --single-transaction \
             -f supabase/seed-demo.sql
