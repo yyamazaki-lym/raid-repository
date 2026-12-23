@@ -18,6 +18,7 @@ on:
     branches: [main]
     paths:
       - 'supabase/schema.sql'
+      - 'scripts/apply-sql.mjs'
       - '.github/workflows/deploy-database.yml'
   workflow_dispatch:
 
@@ -63,6 +64,9 @@ jobs:
       # 同一セッションで渡す。無ければ schema.sql 13-0 が既存ジョブの宛先を
       # 引き継ぐ (上流の本番はこちら)。fork は初回に必ず設定する
       # (docs/setup.md の手順 10)。
+      #
+      # 2026-12-23: 流すのは scripts/apply-sql.mjs (中身は psql)。ページの読み取りと
+      # デッドロックになったときだけ、間を空けてやり直す。
       - name: Apply supabase/schema.sql
         if: steps.guard.outputs.skip == 'false'
         env:
@@ -79,7 +83,7 @@ jobs:
             echo "app.cron_base_url = ${CRON_BASE_URL}"
             set -- "$@" -c "SET app.cron_base_url = '${CRON_BASE_URL}';"
           fi
-          psql "$SUPABASE_DB_URL" "$@" -f supabase/schema.sql
+          node scripts/apply-sql.mjs "$SUPABASE_DB_URL" "$@" -f supabase/schema.sql
 
       # 2026-08-05 セキュリティ監査 H-2 の回帰ガード。
       #

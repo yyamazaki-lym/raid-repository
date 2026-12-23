@@ -326,6 +326,37 @@ ALTER TABLE public.categories
     AND (background_pos_y IS NULL OR background_pos_y BETWEEN 0 AND 100)
   ) NOT VALID;
 
+-- 2026-12-23 (L-27): 位置が 0・0 (左上) で入った行を、**一度だけ**「未設定 = 中央」へ戻す。
+--
+-- 9/3 からこの日まで、画面が「未設定」を 0・0 と読んでいて、コンテンツの編集を保存する
+-- たびに、位置を決めていない行へ 0・0 が入っていた。わざと左上にした行とは見分けが
+-- 付かないので、横も縦もちょうど 0 の行を全部戻す (利用者の決定)。
+--
+-- 直した後は 0・0 をわざと選べるので、流すのは 1 回だけにする。印は列のコメントに
+-- 持つ (app_settings に置くと「全データ初期化」で消え、次の適用でもう一度戻してしまう)。
+DO $$
+DECLARE
+  c_done CONSTANT text := '2026-12-23: 0・0 の行を未設定へ戻した (L-27)';
+  v_note text;
+  v_rows integer;
+BEGIN
+  SELECT col_description(a.attrelid, a.attnum) INTO v_note
+    FROM pg_attribute a
+   WHERE a.attrelid = 'public.categories'::regclass
+     AND a.attname = 'background_pos_x';
+  IF strpos(coalesce(v_note, ''), c_done) > 0 THEN
+    RETURN;
+  END IF;
+
+  UPDATE public.categories
+     SET background_pos_x = NULL, background_pos_y = NULL
+   WHERE background_pos_x = 0 AND background_pos_y = 0;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+  EXECUTE format('COMMENT ON COLUMN public.categories.background_pos_x IS %L', c_done);
+  RAISE NOTICE '[bg-pos] 左上 (0・0) で入っていた % 行を、未設定 (中央) へ戻しました', v_rows;
+END $$;
+
 -- 2026-10-02: 動画を取り込む YouTube の再生リスト (実機要望)。
 -- 限定公開の動画はチャンネルの動画一覧・検索に出ない (YouTube ヘルプの公開
 -- 設定の表) が、再生リストには載る。admin が登録した再生リストを毎晩の
