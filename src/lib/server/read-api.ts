@@ -7,6 +7,7 @@ import {
   type ContentRow,
   type ContentScope,
 } from "./api-content-scope";
+import { ReadApiFailure } from "./api-error-text";
 import { fetchSheetTable } from "./sheet-table";
 import type { PageParams } from "@/lib/read-api-input";
 import { MAX_FIGHTS, fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
@@ -217,7 +218,7 @@ async function fetchSessionFightRows<T = FightRow>(
   if (typeof first.count !== "number") throw new Error("practice sessions count unavailable");
   const total = first.count;
   if (total > MAX_FIGHTS) {
-    throw new Error("too many pulls to aggregate; narrow the range with from/to or category");
+    throw new ReadApiFailure("too many pulls to aggregate; narrow the range with from/to or category");
   }
   const rows = (first.data ?? []) as unknown as T[];
   const starts: number[] = [];

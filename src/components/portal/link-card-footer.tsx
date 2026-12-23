@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Eye, Plus, Tag, X } from "lucide-react";
+import { Check, Eye, Loader2, Plus, Tag, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { useMessages } from "@/lib/i18n/client";
@@ -90,12 +90,17 @@ export function LinkCardFooter({
 
   const addTag = (label: string) => {
     const value = label.trim();
-    if (!value) return;
-    setDraft("");
-    setAdding(false);
+    if (!value || pending) return;
     startTransition(async () => {
       const result = await safeAction(addCategoryLinkTagAction(linkId, value));
-      if (!result.ok) toast.error(m.linkCard.tagFailed(result.reason));
+      // 2026-12-23: 保存できてから欄を閉じる。以前は送る前に閉じていて、
+      // 失敗すると打った文字が消えていた。
+      if (!result.ok) {
+        toast.error(m.linkCard.tagFailed(result.reason));
+        return;
+      }
+      setDraft("");
+      setAdding(false);
     });
   };
 
@@ -168,6 +173,7 @@ export function LinkCardFooter({
             <Input
               autoFocus
               value={draft}
+              readOnly={pending}
               maxLength={LINK_TAG_MAX_LENGTH}
               aria-label={m.linkCard.tagInputLabel}
               placeholder={m.linkCard.tagPlaceholder}
@@ -191,7 +197,11 @@ export function LinkCardFooter({
               aria-label={m.linkCard.addTag}
               className="grid tap-target relative h-7 w-7 shrink-0 place-items-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden />
+              {pending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              ) : (
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+              )}
             </button>
             <button
               type="button"

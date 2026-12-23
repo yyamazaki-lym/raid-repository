@@ -237,8 +237,13 @@ export function isCategoryTabId(v: unknown): v is CategoryTabId {
 /**
  * 背景画像の焦点 (%) を 0-100 の整数に丸める (2026-09-03)。
  * NULL / 不正値は 50 (中央) — 既存行と「未設定」を同じ見た目に落とす。
+ *
+ * ⚠ `Number(null)` と `Number("")` は 0 なので、先に「未設定」として外す。
+ * 2026-12-23 までこれが無く、位置を決めていないコンテンツが左上 (0%・0%) に
+ * なり、編集を保存するたびに 0・0 が入っていた。
  */
 export function clampPercent(v: unknown, fallback = 50): number {
+  if (v == null || v === "") return fallback;
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(0, Math.min(100, Math.round(n)));
