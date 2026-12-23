@@ -786,8 +786,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
     "${step.table} 削除":
       "delete {0}",
     // 2026-12-08 監査 RD-5 (schedule-snapshot.ts)。
-    "候補日の掃除":
-      "clean up candidate dates",
+    "無くなった日程の片付け":
+      "clean up removed dates",
     "手入力ログの確認":
       "check the manually added logs",
     "既存の過去日程の確認":

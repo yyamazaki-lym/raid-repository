@@ -34,6 +34,7 @@ import {
   type ScheduleSession,
 } from "./parse";
 import { getScheduleSourceUrl } from "./source-url";
+import { isMissingSchedulePage } from "./source-title";
 import {
   fetchExcludedPastSessions,
   fetchMemberNameAliases,
@@ -46,6 +47,7 @@ import { fetchWithSafeRedirect, readBodyWithLimit } from "@/lib/server/page-titl
 import { createRedisSwr, type SwrFetched } from "@/lib/server/redis-swr";
 import { hashArg, nextSwrDeps } from "@/lib/server/redis-swr-next";
 import { SWR_NAMESPACE } from "@/lib/server/redis-swr-store";
+import { scheduleSheetKey } from "@/lib/server/schedule-sheet-key";
 
 export type {
   ScheduleSession,
@@ -234,6 +236,36 @@ export async function fetchScheduleRaw(): Promise<ScheduleFetchResult> {
   }
 }
 
+/**
+ * シートを 1 枚、保存済みの HTML を使わずにその場で取って読む (2026-12-23)。
+ *
+ * `fetchScheduleRaw` は描画のためのもので、古くなった HTML も先に返す (最長 24 時間)。
+ * スナップショットと催促は 1 日に 1 回ほどしか走らず、その前に誰も開いていなければ
+ * 昼の表を「今の表」として使っていた — 出欠を古いまま保存し、回答済みの人に
+ * メンションを飛ばしうる (取り消せない)。こちらは取れなければ失敗を返す。
+ *
+ * 無効な `key` でも HTTP 200 のエラーページが返る (`source-title.ts`) ので、それも
+ * 失敗にする。凡例は使わないので edit ページは読まない。
+ */
+export async function fetchScheduleSheetFresh(url: string): Promise<ScheduleFetchResult> {
+  const r = await loadScheduleHtml(url);
+  if (!r.ok || isMissingSchedulePage(r.value)) {
+    return { ok: false, reason: "fetch-failed" };
+  }
+  try {
+    return { ok: true, data: attachUsersToSessions(parseSchedule(r.value, null)) };
+  } catch (err) {
+    console.warn("[schedule] parse error:", err);
+    return { ok: false, reason: "parse-failed" };
+  }
+}
+
+/** 表示中のシートを、保存済みの HTML を使わずに読む (`fetchScheduleSheetFresh`)。 */
+export async function fetchScheduleFresh(): Promise<ScheduleFetchResult> {
+  const url = await getScheduleSourceUrl();
+  return url ? fetchScheduleSheetFresh(url) : { ok: false, reason: "no-url" };
+}
+
 export async function fetchSchedule(): Promise<ScheduleFetchResult> {
   const result = await fetchScheduleRaw();
   if (!result.ok) return result;
@@ -241,7 +273,11 @@ export async function fetchSchedule(): Promise<ScheduleFetchResult> {
   // mechanism. Stored sessions appear at the bottom of the list (sorted
   // into past); snapshotted ones carry their original attendance.
   try {
-    const merged = await mergeStoredPastSessions(result.data);
+    const url = await getScheduleSourceUrl();
+    const merged = await mergeStoredPastSessions(
+      result.data,
+      url ? scheduleSheetKey(url) : null,
+    );
     return { ok: true, data: merged };
   } catch (err) {
     // 2026-10-05: Next.js の合図は投げ直す (mergeStoredPastSessions の catch を参照)。
@@ -274,9 +310,14 @@ export async function fetchSchedule(): Promise<ScheduleFetchResult> {
  * (22:00 → 21:30) と、スナップショット / Discord 取り込みの古い時刻の行が
  * 残り、同じ日が 2 行並んでいた (本番の 10/02・10/04)。まとめた rawDate は
  * `rawDateAliases` で返し、Logs・メモの付け先を残した行に寄せる。
+ *
+ * 2026-12-23: 別のシートから保存した行 (`sheet_key` が表示中のシートと違う) は、
+ * 表示中のシートの行の証拠にしない。シートを切り替えて使うとき、前のシートで
+ * 開催した日が、今のシートの同じ日時の (候補のままの) 出欠で出ないようにする。
  */
 async function mergeStoredPastSessions(
   parsed: ParsedSchedule,
+  sheetKey: string | null,
 ): Promise<ParsedSchedule> {
   let stored: Awaited<ReturnType<typeof fetchStoredPastSessions>>;
   let excluded: Awaited<ReturnType<typeof fetchExcludedPastSessions>>;
@@ -338,6 +379,7 @@ async function mergeStoredPastSessions(
       hasAttendances: s.attendances !== null && Object.keys(s.attendances).length > 0,
       createdAt: s.createdAt,
       source: s.source,
+      fromOtherSheet: s.sheetKey !== null && sheetKey !== null && s.sheetKey !== sheetKey,
     })),
     excluded: excluded.map((e) =>
       toCandidate({ ...e, startMs: new Date(e.parsedDate).getTime() }),

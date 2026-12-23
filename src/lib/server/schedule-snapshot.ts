@@ -1,12 +1,98 @@
 import "server-only";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { readAppSettingStrict } from "@/lib/supabase/app-settings";
 import { dbError } from "@/lib/server/db-error";
-import { fetchScheduleRaw } from "@/lib/schedule/next-session";
+import { fetchScheduleSheetFresh } from "@/lib/schedule/next-session";
+import type { ParsedSchedule } from "@/lib/schedule/parse";
+import { parseRegisteredSchedules } from "@/lib/schedule/registered-schedules";
+import { SCHEDULE_URL_KEY, SCHEDULE_URLS_KEY } from "@/lib/schedule/settings-keys";
+import { jstTodayStartMs } from "@/lib/schedule/jst-cutoff";
+import {
+  planScheduleSnapshot,
+  type SnapshotSheet,
+  type SnapshotStoredRow,
+} from "@/lib/schedule/snapshot-plan";
+import { scheduleSheetKey } from "./schedule-sheet-key";
+import { pmap } from "./youtube-duration";
+
+/** 同時に読むシートの数 (相手は 1 つのサイトなので控えめに)。 */
+const SHEET_CONCURRENCY = 3;
+/** `.in()` に渡す日時の数 (日本語を含む長い文字列なので、URL が伸びすぎない数)。 */
+const DATE_CHUNK = 50;
+/** 読めなかったときの待ち (ms)。2 回目・3 回目の前に置く。 */
+const RETRY_WAIT_MS = 2_000;
+
+export type ScheduleSnapshotRun = {
+  ok: boolean;
+  reason?: string;
+  /** Sessions found in character-sheets (DECISION 行のみカウント). */
+  scanned: number;
+  /** Of `scanned`, how many were inserted (new). */
+  inserted: number;
+  /** Of `scanned`, how many were updated (existing rawDate, refreshed attendances). */
+  updated: number;
+  /**
+   * 片付けた `source='snapshot'` の行の数。候補に戻された日と、日をずらす・消すで
+   * シートから無くなったこれからの日 (`snapshot-plan.ts`)。
+   */
+  cleanedCandidates: number;
+  /** 読めなかったシートの数 (表示中のシートが読めなければ `ok: false`)。 */
+  failedSheets: number;
+};
+
+const ZERO = { scanned: 0, inserted: 0, updated: 0, cleanedCandidates: 0, failedSheets: 0 };
+
+type SheetRead = { url: string; key: string; displayed: boolean };
 
 /**
- * Snapshot the current character-sheets schedule into
- * `schedule_past_sessions`, including attendance data. Idempotent
- * via UPSERT on rawDate.
+ * 保存の対象にするシート。表示中の 1 枚と、登録してあるほかのシート。
+ *
+ * 2026-12-23: 以前は表示中の 1 枚だけだった。切り替えて使うと、裏に回ったシートの
+ * 日程変更と出欠が保存されなかった。**読み取りの失敗と「登録が無い」を分ける** —
+ * 失敗を「登録が無い」と読むと、ほかのシートの行を片付けてしまう。
+ */
+async function readSheetsToSnapshot(): Promise<
+  { ok: true; sheets: SheetRead[] } | { ok: false; reason: string }
+> {
+  const [active, list] = await Promise.all([
+    readAppSettingStrict(SCHEDULE_URL_KEY),
+    readAppSettingStrict(SCHEDULE_URLS_KEY),
+  ]);
+  if (!active.ok || !list.ok) return { ok: false, reason: "settings-read-failed" };
+  const fromDb = active.value?.trim() ?? "";
+  const displayedUrl = /^https?:\/\//i.test(fromDb)
+    ? fromDb
+    : (process.env.NEXT_PUBLIC_SCHEDULE_URL?.trim() ?? "");
+  if (!displayedUrl) return { ok: false, reason: "no-url" };
+  const sheets = new Map<string, SheetRead>();
+  const displayedKey = scheduleSheetKey(displayedUrl);
+  sheets.set(displayedKey, { url: displayedUrl, key: displayedKey, displayed: true });
+  for (const s of parseRegisteredSchedules(list.value)) {
+    const key = scheduleSheetKey(s.url);
+    if (!sheets.has(key)) sheets.set(key, { url: s.url, key, displayed: false });
+  }
+  return { ok: true, sheets: [...sheets.values()] };
+}
+
+/** シートを 1 枚読む。1 日 1 回の処理なので、一時的な失敗は取り直す。 */
+async function readSheet(url: string, attempts: number): Promise<ParsedSchedule | null> {
+  for (let i = 1; ; i++) {
+    const r = await fetchScheduleSheetFresh(url);
+    if (r.ok) return r.data;
+    if (i >= attempts) return null;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS * i));
+  }
+}
+
+function chunk<T>(list: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Snapshot the character-sheets schedules into `schedule_past_sessions`,
+ * including attendance data. Idempotent via UPSERT on rawDate.
  *
  * Why: character-sheets ages out old dates. Without an explicit
  * snapshot, attendance for those sessions is lost forever once they
@@ -21,221 +107,191 @@ import { fetchScheduleRaw } from "@/lib/schedule/next-session";
  *     identifier and survive user re-keying.
  *   - `user_names` jsonb: ["Alice","Bob",...] in document order so
  *     the column ordering can be reconstructed.
+ *   - `sheet_key`: どのシートの行か (2026-12-23)。
+ *
+ * 2026-12-23: シートはキャッシュを通さず、その場で取りに行く。以前は TOP の描画と
+ * 同じ保存済みの HTML を使っていて、最長 24 時間前の表を「今の表」として保存し、
+ * 相手が落ちていても成功と記録していた。
+ *
+ * `attempts` は 1 枚あたりの取得の回数 (既定は 1 日 1 回の cron 向けの 3 回。画面の
+ * ボタンからは 1 回)。
  */
-export async function runScheduleSnapshot(): Promise<{
-  ok: boolean;
-  reason?: string;
-  /** Sessions found in character-sheets (DECISION 行のみカウント). */
-  scanned: number;
-  /** Of `scanned`, how many were inserted (new). */
-  inserted: number;
-  /** Of `scanned`, how many were updated (existing rawDate, refreshed attendances). */
-  updated: number;
-  /**
-   * char-sheets で CANDIDATE に戻された / 元から CANDIDATE だった
-   * rawDate に該当する `source='snapshot'` row を削除した件数。
-   * 過去のバグで蓄積された CANDIDATE 由来 row を次回 snapshot 実行時
-   * に自動掃除する。`source='discord'` / `'manual'` の row は対象外。
-   */
-  cleanedCandidates: number;
-}> {
-  const result = await fetchScheduleRaw();
-  if (!result.ok) {
-    return {
-      ok: false,
-      reason: result.reason,
-      scanned: 0,
-      inserted: 0,
-      updated: 0,
-      cleanedCandidates: 0,
-    };
-  }
+export async function runScheduleSnapshot(
+  opts: { attempts?: number; nowMs?: number } = {},
+): Promise<ScheduleSnapshotRun> {
+  const target = await readSheetsToSnapshot();
+  if (!target.ok) return { ok: false, reason: target.reason, ...ZERO };
 
-  const { users, sessions } = result.data;
+  const read = await pmap(target.sheets, SHEET_CONCURRENCY, async (s) => ({
+    ...s,
+    data: await readSheet(s.url, opts.attempts ?? 3),
+  }));
+  const readable = read.filter(
+    (s): s is typeof s & { data: ParsedSchedule } => s.data !== null,
+  );
+  const failedSheets = read.length - readable.length;
+  // 表示中のシートが読めなければ失敗にする (裏のシートだけで片付けると、印の無い
+  // これからの行の持ち主が分からない)。
+  if (!readable.some((s) => s.displayed)) {
+    return { ok: false, reason: "fetch-failed", ...ZERO, failedSheets };
+  }
 
   // CANDIDATE 行は「実際に開催されたわけではない候補日」なので
   // snapshot しない。これがないと CANDIDATE 由来の rawDate が DB に
   // 入り、merge 時に raw_date 照合だけで verified set に入って
   // DECISION 強制で過去日として表示されてしまう (= 「確定日以外の
   // 日付も過去日程として記録に残る」バグの真因)。
-  const decisionSessions = sessions.filter((s) => s.status === "DECISION");
-  const candidateRawDates = sessions
-    .filter((s) => s.status !== "DECISION")
-    .map((s) => s.rawDate);
-
-  if (decisionSessions.length === 0 && candidateRawDates.length === 0) {
-    return {
-      ok: true,
-      scanned: 0,
-      inserted: 0,
-      updated: 0,
-      cleanedCandidates: 0,
-    };
-  }
+  const sheets: SnapshotSheet[] = readable.map((s) => ({
+    key: s.key,
+    displayed: s.displayed,
+    decisions: s.data.sessions.filter((x) => x.status === "DECISION").map((x) => x.rawDate),
+    candidates: s.data.sessions.filter((x) => x.status !== "DECISION").map((x) => x.rawDate),
+  }));
 
   const supabase = createSupabaseServiceRoleClient();
+  const todayStartMs = jstTodayStartMs(opts.nowMs ?? Date.now());
 
-  // 既存 snapshot 由来 row のうち、char-sheets で現在 CANDIDATE な
-  // rawDate に一致するものを delete。新規混入を止める DECISION フィルタ
-  // と組み合わせ、過去のバグで蓄積された CANDIDATE 由来 row を次回
-  // snapshot 実行時に自動掃除する。`source='discord'` / `'manual'` は
-  // authoritative / admin 操作なので touch しない。
-  let cleanedCandidates = 0;
-  if (candidateRawDates.length > 0) {
-    // 手動紐づけした FFLogs ログ (schedule_past_session_logs.source='manual')
-    // を持つ raw_date は掃除対象から除外する。schedule_past_session_logs.raw_date
-    // は親 schedule_past_sessions への ON DELETE CASCADE 参照なので、親 snapshot
-    // 行を消すと同じ raw_date の手入力ログまで巻き添え削除されてしまう
-    // (再入力でしか復旧できないサイレントなデータ喪失)。親を残せば cascade は
-    // 起きないため、手動ログのある日付は snapshot 行を残す方を優先する。
-    //
-    // RD-5 (2026-12-08 監査): この SELECT の失敗を素通しすると protectedDates が
-    // 空になり、守るはずの手入力ログまで DELETE の cascade で消える (戻せない)。
-    // 読めなかったら掃除も保存もせずに失敗で返す (次の実行で取り直す)。
+  // 保存済みの行: 今日から先は全部 (シートから消えた行を見つけるため)、過ぎた日は
+  // シートにある日時の分だけ。
+  //
+  // RD-5 (2026-12-08 監査): この SELECT の失敗を素通しすると、手で作った行
+  // (source='manual') を 'snapshot' で上書きし、別のシートの行も書き換える。
+  // 読めなければ保存も片付けもしない。
+  const sheetDates = [...new Set(sheets.flatMap((s) => [...s.decisions, ...s.candidates]))];
+  const COLUMNS = "raw_date, parsed_date, source, sheet_key, excluded_at";
+  const existingReads = await Promise.all([
+    supabase
+      .from("schedule_past_sessions")
+      .select(COLUMNS)
+      .gte("parsed_date", new Date(todayStartMs).toISOString()),
+    ...chunk(sheetDates, DATE_CHUNK).map((dates) =>
+      supabase.from("schedule_past_sessions").select(COLUMNS).in("raw_date", dates),
+    ),
+  ]);
+  const existingErr = existingReads.find((r) => r.error)?.error;
+  if (existingErr) {
+    return {
+      ok: false,
+      reason: dbError("既存の過去日程の確認", existingErr),
+      ...ZERO,
+      failedSheets,
+    };
+  }
+  const stored = new Map<string, SnapshotStoredRow>();
+  for (const r of existingReads.flatMap((x) => x.data ?? [])) {
+    stored.set(r.raw_date as string, {
+      rawDate: r.raw_date as string,
+      startMs: Date.parse(r.parsed_date as string),
+      source: (r.source as string | null) ?? null,
+      sheetKey: (r.sheet_key as string | null) ?? null,
+      excluded: r.excluded_at !== null,
+    });
+  }
+
+  const plan = planScheduleSnapshot({
+    sheets,
+    knownKeys: new Set(target.sheets.map((s) => s.key)),
+    stored: [...stored.values()],
+    todayStartMs,
+  });
+
+  // 片付ける行のうち、手動紐づけした FFLogs ログ (schedule_past_session_logs の
+  // source='manual') を持つ日は残す。子の表は ON DELETE CASCADE なので、親を消すと
+  // 手入力のログまで巻き添えになる (再入力でしか復旧できない)。
+  //
+  // RD-5 (2026-12-08 監査): この SELECT の失敗を素通しすると守る日が空になる。
+  // 読めなかったら片付けも保存もせずに失敗で返す (次の実行で取り直す)。
+  const protectedDates = new Set<string>();
+  for (const dates of chunk(plan.deletes, DATE_CHUNK)) {
     const { data: manualLogRows, error: manualLogErr } = await supabase
       .from("schedule_past_session_logs")
       .select("raw_date")
-      .in("raw_date", candidateRawDates)
+      .in("raw_date", dates)
       .eq("source", "manual");
     if (manualLogErr) {
       return {
         ok: false,
         reason: dbError("手入力ログの確認", manualLogErr),
-        scanned: 0,
-        inserted: 0,
-        updated: 0,
-        cleanedCandidates: 0,
+        ...ZERO,
+        failedSheets,
       };
     }
-    const protectedDates = new Set(
-      (manualLogRows ?? []).map((r) => r.raw_date as string),
-    );
-    const deletableDates = candidateRawDates.filter(
-      (d) => !protectedDates.has(d),
-    );
-    if (deletableDates.length > 0) {
-      const { count, error: cleanupErr } = await supabase
-        .from("schedule_past_sessions")
-        .delete({ count: "exact" })
-        .in("raw_date", deletableDates)
-        .eq("source", "snapshot");
-      if (cleanupErr) {
-        return {
-          ok: false,
-          reason: dbError("候補日の掃除", cleanupErr),
-          scanned: 0,
-          inserted: 0,
-          updated: 0,
-          cleanedCandidates: 0,
-        };
-      }
-      cleanedCandidates = count ?? 0;
-    }
+    for (const r of manualLogRows ?? []) protectedDates.add(r.raw_date as string);
   }
-
-  if (decisionSessions.length === 0) {
-    // 候補日のみ存在 (DECISION 0 件) のケース。cleanup だけ実施して終了。
-    return {
-      ok: true,
-      scanned: 0,
-      inserted: 0,
-      updated: 0,
-      cleanedCandidates,
-    };
-  }
-
-  const userNames = users.map((u) => u.name);
 
   // Build name-keyed attendance maps for each session.
-  type Row = {
-    raw_date: string;
-    parsed_date: string;
-    start_time: string;
-    end_time: string;
-    day_of_week: string;
-    source: "snapshot" | "manual";
-    attendances: Record<string, string>;
-    user_names: string[];
-  };
-  const rows: Row[] = decisionSessions.map((s) => {
+  const sessionOf = new Map(
+    readable.map((s) => [
+      s.key,
+      { users: s.data.users, byDate: new Map(s.data.sessions.map((x) => [x.rawDate, x])) },
+    ]),
+  );
+  const rows = plan.writes.flatMap((w) => {
+    const sheet = sessionOf.get(w.sheetKey);
+    const s = sheet?.byDate.get(w.rawDate);
+    if (!sheet || !s) return [];
     const byName: Record<string, string> = {};
-    for (const u of users) {
+    for (const u of sheet.users) {
       const sym = s.attendances[u.userId];
       if (sym) byName[u.name] = sym;
     }
-    return {
-      raw_date: s.rawDate,
-      parsed_date: s.date.toISOString(),
-      start_time: s.startTime,
-      end_time: s.endTime,
-      day_of_week: s.dayOfWeek,
-      source: "snapshot",
-      attendances: byName,
-      user_names: userNames,
-    };
+    return [
+      {
+        raw_date: s.rawDate,
+        parsed_date: s.date.toISOString(),
+        start_time: s.startTime,
+        end_time: s.endTime,
+        day_of_week: s.dayOfWeek,
+        source: w.source,
+        attendances: byName,
+        user_names: sheet.users.map((u) => u.name),
+        sheet_key: w.sheetKey,
+      },
+    ];
   });
-
-  // Detect existing rows so we can report inserted vs updated.
-  const rawDates = rows.map((r) => r.raw_date);
-  // RD-5 (2026-12-08 監査): この SELECT の失敗を素通しすると manualParentDates が
-  // 空になり、admin が手で作った行 (source='manual') を 'snapshot' で上書きして
-  // しまう (以後の候補日の掃除の巻き添え対象に落ちる)。読めなければ保存しない。
-  const { data: existing, error: existingErr } = await supabase
-    .from("schedule_past_sessions")
-    .select("raw_date, source")
-    .in("raw_date", rawDates);
-  if (existingErr) {
-    return {
-      ok: false,
-      reason: dbError("既存の過去日程の確認", existingErr),
-      scanned: rows.length,
-      inserted: 0,
-      updated: 0,
-      cleanedCandidates,
-    };
-  }
-  const existingSet = new Set(
-    (existing ?? []).map((r) => r.raw_date as string),
-  );
-  // admin が手動作成した行 (source='manual') は、DECISION 再スナップショット時も
-  // 'manual' を維持する。ここで 'snapshot' に上書きすると、後で同じ日付が
-  // CANDIDATE 化した際に snapshot 限定の掃除 (上記) の巻き添え対象へ落ちてしまう。
-  const manualParentDates = new Set(
-    (existing ?? [])
-      .filter((r) => (r.source as string) === "manual")
-      .map((r) => r.raw_date as string),
-  );
 
   // UPSERT all rows. For Discord-only rows (source='discord') we
   // overwrite source to 'snapshot' since we now have richer data —
   // but we don't touch the date columns that match anyway. Existing
-  // 'manual' rows keep their source (see above).
-  const rowsToUpsert = rows.map((r) =>
-    manualParentDates.has(r.raw_date)
-      ? { ...r, source: "manual" as const }
-      : r,
-  );
-  const { error } = await supabase
-    .from("schedule_past_sessions")
-    .upsert(rowsToUpsert, { onConflict: "raw_date" });
-  if (error) {
-    return {
-      ok: false,
-      reason: dbError("スナップショット保存", error),
-      scanned: rows.length,
-      inserted: 0,
-      updated: 0,
-      cleanedCandidates,
-    };
+  // 'manual' rows keep their source (`snapshot-plan.ts`).
+  if (rows.length > 0) {
+    const { error } = await supabase
+      .from("schedule_past_sessions")
+      .upsert(rows, { onConflict: "raw_date" });
+    if (error) {
+      return {
+        ok: false,
+        reason: dbError("スナップショット保存", error),
+        ...ZERO,
+        scanned: rows.length,
+        failedSheets,
+      };
+    }
+  }
+  const inserted = plan.writes.filter((w) => w.isNew).length;
+  const saved = { scanned: rows.length, inserted, updated: rows.length - inserted };
+
+  // 片付けは保存の後 (時刻や日をずらした予定の、新しい行を先に残す)。`source` を
+  // もう一度絞るのは、読んでから消すまでに手で作り直した行を消さないため。
+  let cleanedCandidates = 0;
+  const deletable = plan.deletes.filter((d) => !protectedDates.has(d));
+  for (const dates of chunk(deletable, DATE_CHUNK)) {
+    const { count, error: cleanupErr } = await supabase
+      .from("schedule_past_sessions")
+      .delete({ count: "exact" })
+      .in("raw_date", dates)
+      .eq("source", "snapshot");
+    if (cleanupErr) {
+      return {
+        ok: false,
+        reason: dbError("無くなった日程の片付け", cleanupErr),
+        ...saved,
+        cleanedCandidates,
+        failedSheets,
+      };
+    }
+    cleanedCandidates += count ?? 0;
   }
 
-  const inserted = rows.length - existingSet.size;
-  const updated = existingSet.size;
-  return {
-    ok: true,
-    scanned: rows.length,
-    inserted,
-    updated,
-    cleanedCandidates,
-  };
+  return { ok: true, ...saved, cleanedCandidates, failedSheets };
 }

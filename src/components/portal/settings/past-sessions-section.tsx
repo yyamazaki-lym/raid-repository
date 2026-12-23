@@ -515,6 +515,11 @@ export function PastSessionsSection({ open }: { open: boolean }) {
                   </>
                 )}
               </p>
+              {(snapshotResult.failedSheets ?? 0) > 0 && (
+                <p className="text-amber-200/90">
+                  {m.pastSessions.snapshotFailedSheets(snapshotResult.failedSheets ?? 0)}
+                </p>
+              )}
               <p className="text-muted-foreground text-[12px]">
                 {m.pastSessions.snapshotNote}
               </p>

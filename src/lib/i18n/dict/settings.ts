@@ -78,7 +78,7 @@ export const ja = {
     nameNotFound: "名前を取得できませんでした（手で入力できます）",
     removeConfirmTitle: "登録を削除しますか？",
     removeConfirmDescription: (name: string) =>
-      `「${name}」を一覧から外します。元のスケジュールページ自体は消えません。`,
+      `「${name}」を一覧から外します。元のスケジュールページ自体と、これまでに保存した過去の日程は消えません。`,
     removeConfirmButton: "削除する",
     toastAdded: "スケジュールを追加しました",
     toastRemoved: "登録を削除しました",
@@ -208,9 +208,11 @@ export const ja = {
     unknownReason: "原因不明",
     snapshotTarget: (n: number) => `対象 ${n} 件 / 新規`,
     snapshotUpdated: "/ 更新",
-    snapshotCleanup: "/ 候補日 cleanup",
+    snapshotCleanup: "/ 無くなった日の片付け",
+    snapshotFailedSheets: (n: number) =>
+      `登録してあるシートのうち ${n} 枚を読めませんでした。その分は次の自動の保存 (毎日 21:50) でもう一度読みます。`,
     snapshotNote:
-      "character-sheets の DECISION (確定) 行のみを出席情報込みで保存します。CANDIDATE 行は対象外、過去 snapshot に混入していた CANDIDATE 行は自動 cleanup されます。",
+      "登録してあるシートの確定の日を、出欠ごと保存します (候補の日は保存しません)。保存した後で候補に戻した日と、日をずらす・消すでシートから無くなったこれからの日は、保存した分も片付けます。",
     excludedCountBefore: "除外中:",
     excludedCountAfter: "件",
     restoreAria: (rawDate: string) => `${rawDate} の除外を解除`,
@@ -248,7 +250,7 @@ export const ja = {
       `${scanned} 件保存（新規 ${inserted} / 更新 ${updated}）`,
     toastSnapshotNone: "保存対象のセッションなし",
     toastSnapshotCleanup: (base: string, n: number) =>
-      `${base} / 候補日 cleanup ${n}`,
+      `${base} / 無くなった日の片付け ${n}`,
   },
   // ---- native-members-section.tsx ----
   nativeMembers: {
@@ -1187,7 +1189,7 @@ export const en: SettingsMessages = {
     nameNotFound: "Could not read the name (you can type one)",
     removeConfirmTitle: "Remove this registration?",
     removeConfirmDescription: (name) =>
-      `Removes "${name}" from the list. The schedule page itself is not deleted.`,
+      `Removes "${name}" from the list. The schedule page itself and the past dates already saved are not deleted.`,
     removeConfirmButton: "Remove",
     toastAdded: "Schedule added",
     toastRemoved: "Registration removed",
@@ -1295,9 +1297,11 @@ export const en: SettingsMessages = {
     unknownReason: "unknown reason",
     snapshotTarget: (n) => `${n} scanned / new`,
     snapshotUpdated: "/ updated",
-    snapshotCleanup: "/ candidate cleanup",
+    snapshotCleanup: "/ removed dates cleaned up",
+    snapshotFailedSheets: (n) =>
+      `${n} registered ${plural(n, "sheet")} could not be read. They are read again at the next automatic save (daily at 21:50 JST).`,
     snapshotNote:
-      "Saves only DECISION (confirmed) rows from character-sheets, including attendance. CANDIDATE rows are skipped, and CANDIDATE rows that slipped into earlier snapshots are cleaned up automatically.",
+      "Saves the confirmed dates of every registered sheet, including attendance (candidate dates are not saved). Dates that were set back to candidate, and upcoming dates that were moved or deleted on the sheet, are removed from the saved history as well.",
     excludedCountBefore: "Excluded:",
     excludedCountAfter: "",
     restoreAria: (rawDate) => `Restore ${rawDate}`,

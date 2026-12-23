@@ -1117,6 +1117,19 @@ ALTER TABLE public.schedule_past_sessions
 ALTER TABLE public.schedule_past_sessions
   ADD COLUMN IF NOT EXISTS excluded_at timestamptz;
 
+-- 2026-12-23: どのシートから保存した行か (同期式)。
+--
+-- 設定では複数のシートを登録して切り替えられるが、主キーの raw_date は日時の文字列
+-- だけなので、切り替えた先に同じ日時の行があると、前のシートで開催した日の出欠を
+-- 消したり上書きしたりし得た。スナップショットはこの印を見て、自分のシートの行だけを
+-- 片付ける (`src/lib/schedule/snapshot-plan.ts`)。
+--
+-- 値は URL の `key` のハッシュの先頭 16 文字 (`key` はシートを編集できる鍵なので、
+-- そのままは入れない)。NULL は、この列ができる前の行と、Discord の取り込み・手で
+-- 作った行。過ぎた日の NULL の行は片付けの対象にしない。
+ALTER TABLE public.schedule_past_sessions
+  ADD COLUMN IF NOT EXISTS sheet_key text;
+
 -- ---- 5d. schedule_past_session_logs (multi-URL per date) ------------
 -- TODO #64 (2.1, 2026-05-02 part5): replaces the legacy
 -- `schedule_past_sessions.logs_url` (single text) + `logs_url_source`

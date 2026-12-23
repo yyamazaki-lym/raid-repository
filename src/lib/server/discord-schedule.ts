@@ -278,26 +278,35 @@ export async function fetchStoredPastSessions(opts?: {
      */
     source: string | null;
     createdAt: string | null;
+    /** どのシートから保存した行か (2026-12-23)。列ができる前の行は null。 */
+    sheetKey: string | null;
   }>
 > {
   const supabase = await createClient();
-  let query = supabase
-    .from("schedule_past_sessions")
-    .select(
-      "raw_date, parsed_date, start_time, end_time, day_of_week, attendances, user_names, source, created_at",
-    )
-    // 2.9 (2026-08-24): admin が「実施しなかった日」として過去ログから除外した
-    // 行は読み飛ばす。除外は行削除ではなく `excluded_at` マーカーなので、
-    // FFLogs URL / 出席スナップショットは温存され、解除で元に戻る。
-    // char-sheets 由来の同日行も verified 判定から落ちて past から消える
-    // (`mergeStoredPastSessions` は stored を実開催の証拠として扱う)。
-    .is("excluded_at", null)
-    .order("parsed_date", { ascending: false });
-  if (opts?.sinceIso) {
-    query = query.gte("parsed_date", opts.sinceIso);
-  }
-  const { data, error } = await query;
-  if (error || !data) return [];
+  const BASE_COLUMNS =
+    "raw_date, parsed_date, start_time, end_time, day_of_week, attendances, user_names, source, created_at";
+  const read = (columns: string) => {
+    let query = supabase
+      .from("schedule_past_sessions")
+      .select(columns)
+      // 2.9 (2026-08-24): admin が「実施しなかった日」として過去ログから除外した
+      // 行は読み飛ばす。除外は行削除ではなく `excluded_at` マーカーなので、
+      // FFLogs URL / 出席スナップショットは温存され、解除で元に戻る。
+      // char-sheets 由来の同日行も verified 判定から落ちて past から消える
+      // (`mergeStoredPastSessions` は stored を実開催の証拠として扱う)。
+      .is("excluded_at", null)
+      .order("parsed_date", { ascending: false });
+    if (opts?.sinceIso) {
+      query = query.gte("parsed_date", opts.sinceIso);
+    }
+    return query;
+  };
+  let res = await read(`${BASE_COLUMNS}, sheet_key`);
+  // schema.sql の適用がアプリの配信より後になる間 (数分) と、適用していない fork では
+  // 列がまだ無い (42703)。過去の日程が丸ごと消えないよう、列なしで読み直す。
+  if (res.error?.code === "42703") res = await read(BASE_COLUMNS);
+  if (res.error || !res.data) return [];
+  const data = res.data as unknown as Array<Record<string, unknown>>;
   return data.map((r) => ({
     rawDate: r.raw_date as string,
     parsedDate: r.parsed_date as string,
@@ -308,6 +317,7 @@ export async function fetchStoredPastSessions(opts?: {
     userNames: (r.user_names as string[] | null) ?? null,
     source: (r.source as string | null) ?? null,
     createdAt: (r.created_at as string | null) ?? null,
+    sheetKey: (r.sheet_key as string | null | undefined) ?? null,
   }));
 }
 
