@@ -28,7 +28,7 @@ import {
 } from "@/lib/server/analysis-memo-actions";
 import type { AnalysisMemoDetail, AnalysisMemoMeta } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
-import { FindingEvidence, FindingHeader, MemoBody } from "./analysis-memo-parts";
+import { FINDING_FRAME, FindingEvidence, FindingHeader, MemoBody } from "./analysis-memo-parts";
 
 type ActionResult = { ok: true } | { ok: false; reason: string };
 
@@ -123,8 +123,8 @@ export function AnalysisMemoReview({
         {detail.findings.map((f, i) => {
           const item = items[i]!;
           return (
-            <li key={i} className={cn("flex flex-col gap-1.5", !item.adopt && "opacity-60")}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <li key={i} className={cn("flex flex-col gap-1.5", FINDING_FRAME[f.type], !item.adopt && "opacity-60")}>
+              <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
                 <label className="inline-flex items-center gap-1.5 text-[12px]">
                   <input
                     type="checkbox"

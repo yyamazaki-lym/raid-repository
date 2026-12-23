@@ -10,7 +10,7 @@
  *   2. 上限は 1 か所 (`ANALYSIS_MEMO_LIMITS`)。DB の歯止めはそれより大きい
  *   3. 承認の直しは、文と採否だけ。根拠・数・種類は画面から変えられない
  *   4. 名前の警告・期間・同じ期間の数字
- *   5. 画面: AI の文を文字としてだけ出す・下書きは管理者にだけ渡す
+ *   5. 画面: AI の文を文字としてだけ出す・下書きは管理者にだけ渡す・色を付ける所の切り分け
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -37,7 +37,7 @@ try {
   execFileSync(
     process.execPath,
     [
-      "node_modules/typescript/bin/tsc", "src/lib/analysis-memo.ts",
+      "node_modules/typescript/bin/tsc", "src/lib/analysis-memo.ts", "src/lib/analysis-memo-text.ts",
       "--outDir", outDir, "--rootDir", "src/lib",
       "--target", "es2022", "--module", "commonjs", "--moduleResolution", "node10",
       "--strict",
@@ -241,6 +241,15 @@ try {
     check("HTML として出さない・画像を出さない", /dangerouslySetInnerHTML|<img|<Image|iframe/.test(ui), false);
     const hrefs = [...ui.matchAll(/href=\{([^}]*)\}/g)].map((x) => x[1]);
     check("押せるリンクは、根拠の pull から組み立てる FFLogs だけ", hrefs, ["buildFflogsReportUrl(e.reportCode, e.fightId)"]);
+    const { splitAnalysisText } = (await import(pathToFileURL(join(outDir, "analysis-memo-text.js")).href)).default;
+    const marks = (s) => splitAnalysisText(s).filter((p) => p.phase || p.percent).map((p) => p.text);
+    check(
+      "色を付けるのは、フェーズと割合だけ (英数字に続く P4 や、ほかの数字は拾わない)",
+      [marks("P4→P5 の突破率は30%、残HP 12.5 % と７０％"), marks("MP4・HP5・P4x・P0・#12・10回中3回・3 pull"), marks("P12の後、P1-P2")],
+      [["P4", "P5", "30%", "12.5 %"], [], ["P12", "P1", "P2"]],
+    );
+    const samples = ["", "P4", "P4→P5", "a\n<b>P4</b> 30% https://example.com/P4?x=1%20\n", "🧭 P5 100%"];
+    check("  └ 切り分けた文を並べると、元の文に戻る", samples.map((s) => splitAnalysisText(s).map((p) => p.text).join("") === s), samples.map(() => true));
     const page = read("src/app/(portal)/category/[slug]/logs/page.tsx");
     const guard = page.indexOf("await requireDiscordRoles(category.requiredRoleIds);");
     const load = page.indexOf("fetchAnalysisMemoOverview(category.id, canEdit)");

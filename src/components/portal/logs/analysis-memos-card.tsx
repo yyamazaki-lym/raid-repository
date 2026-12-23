@@ -36,7 +36,14 @@ import type {
   AnalysisMemoPage,
 } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
-import { FindingEvidence, FindingHeader, MemoBody, TEXT_BUTTON } from "./analysis-memo-parts";
+import {
+  AnalysisText,
+  FINDING_FRAME,
+  FindingEvidence,
+  FindingHeader,
+  MemoBody,
+  TEXT_BUTTON,
+} from "./analysis-memo-parts";
 import { AnalysisMemoReview, DeleteMemoButton, WithdrawMemoForm } from "./analysis-memo-review";
 
 /** 種別ごとに最初に見せる数。 */
@@ -116,7 +123,8 @@ export function AnalysisMemosCard({
             </span>
             {!open && latest && (
               <span className="truncate text-[12px] text-foreground/80">
-                {t.latest} <span className="font-mono text-[11px] tabular-nums">{periodLabel(latest)}</span> {latest.title}
+                {t.latest} <span className="font-mono text-[11px] tabular-nums">{periodLabel(latest)}</span>{" "}
+                <AnalysisText text={latest.title} />
               </span>
             )}
           </span>
@@ -322,12 +330,12 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
             )}
           </span>
           <span className="text-[13px] leading-snug font-medium break-words text-foreground/90">
-            {memo.erased ? t.erasedTitle : memo.title}
+            {memo.erased ? t.erasedTitle : <AnalysisText text={memo.title} />}
           </span>
           {/* 開いた後は下に全文が出るので、畳んでいる間だけ出す。 */}
           {!open && !memo.erased && (
             <span className="line-clamp-2 text-[12px] leading-relaxed break-words text-muted-foreground">
-              {memo.summary}
+              <AnalysisText text={memo.summary} />
             </span>
           )}
         </span>
@@ -341,11 +349,17 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
           </div>
         ) : detail ? (
           <div className="flex flex-col gap-3">
-            <MemoStats detail={detail} />
+            {/* 承認の前は、数字を見比べるので先に全部出す。公開した後は中身が主。 */}
             {isDraft ? (
-              <AnalysisMemoReview memo={memo} detail={detail} />
+              <>
+                <MemoStats detail={detail} expanded />
+                <AnalysisMemoReview memo={memo} detail={detail} />
+              </>
             ) : (
-              <MemoContent memo={memo} detail={detail} />
+              <>
+                <MemoContent memo={memo} detail={detail} />
+                <MemoStats detail={detail} />
+              </>
             )}
             <p className="text-[11px] leading-relaxed text-muted-foreground/80">
               {t.source(memo.generator, jstDateTimeString(new Date(memo.dataAsOf)))}
@@ -378,21 +392,33 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
   );
 }
 
-/** 同じ期間の、ポータルの側で数えた数字。 */
-function MemoStats({ detail }: { detail: AnalysisMemoDetail }) {
+/** 同じ期間の、ポータルの側で数えた数字。フェーズごとの到達は、ふだん畳んでおく。 */
+function MemoStats({ detail, expanded = false }: { detail: AnalysisMemoDetail; expanded?: boolean }) {
   const t = useMessages().logsAnalysis;
+  const [open, setOpen] = useState(expanded);
   const { stats, pullsAtPost } = detail;
+  const reach = stats?.phaseReach.filter((p) => p.phase > 1) ?? [];
   return (
-    <div className="flex flex-col gap-1 rounded-sm bg-secondary/25 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-      <p className="tabular-nums">
-        {t.statsTitle}:{" "}
-        {stats
-          ? [
-              t.statsLine(stats.days, stats.pulls, stats.kills),
-              ...stats.phaseReach.filter((p) => p.phase > 1).map((p) => t.statsPhase(p.phase, p.pulls)),
-            ].join(" · ")
-          : t.statsUnavailable}
-      </p>
+    <div className="flex flex-col gap-1 text-[11px] leading-relaxed text-muted-foreground/80">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <p className="tabular-nums">
+          {t.statsTitle}: {stats ? t.statsLine(stats.days, stats.pulls, stats.kills) : t.statsUnavailable}
+        </p>
+        {reach.length > 0 && (
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={TEXT_BUTTON}>
+            {open ? t.statsPhasesHide : t.statsPhasesShow}
+          </button>
+        )}
+      </div>
+      {open && reach.length > 0 && (
+        <p className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+          {reach.map((p) => (
+            <span key={p.phase}>
+              <AnalysisText text={t.statsPhase(p.phase, p.pulls)} />
+            </span>
+          ))}
+        </p>
+      )}
       {stats && pullsAtPost !== null && stats.pulls !== pullsAtPost && (
         <p className="text-amber-200/90">{t.pullsChanged(pullsAtPost, stats.pulls)}</p>
       )}
@@ -404,13 +430,15 @@ function MemoContent({ memo, detail }: { memo: AnalysisMemoMeta; detail: Analysi
   const t = useMessages().logsAnalysis;
   return (
     <>
-      <p className="text-[12px] leading-relaxed break-words whitespace-pre-line text-foreground/85">{memo.summary}</p>
+      <p className="text-[12px] leading-relaxed break-words whitespace-pre-line text-foreground/85">
+        <AnalysisText text={memo.summary} />
+      </p>
       {detail.findings.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">{t.noFindings}</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col gap-3">
           {detail.findings.map((f, i) => (
-            <li key={i} className="flex flex-col gap-1">
+            <li key={i} className={cn("flex min-w-0 flex-col gap-1", FINDING_FRAME[f.type])}>
               <FindingHeader finding={f} />
               <FindingText text={f.text} />
               <FindingEvidence finding={f} />
@@ -440,7 +468,7 @@ function FindingText({ text }: { text: string }) {
           long && !open && "line-clamp-5",
         )}
       >
-        {text}
+        <AnalysisText text={text} />
       </p>
       {long && (
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={TEXT_BUTTON}>

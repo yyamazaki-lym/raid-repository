@@ -673,7 +673,10 @@ export const ja = {
     relationNew: "今回から",
     relationContinuing: "前回から継続",
     relationResolved: "前回から解消",
-    countLine: (hit: number, of: number, pct: number): string => `${of} 回中 ${hit} 回 (${pct}%)`,
+    countOf: (hit: number, of: number): string => `${of} 回中 ${hit} 回`,
+    /** 前回との割合の差 (ポイント)。0 は変わらない。 */
+    countDelta: (points: number): string =>
+      points === 0 ? "前回と同じ" : `${points > 0 ? "+" : "−"}${Math.abs(points)} ポイント`,
     previousCount: (hit: number, of: number, pct: number): string =>
       `前回 ${of} 回中 ${hit} 回 (${pct}%)`,
     evidence: "根拠の pull",
@@ -688,6 +691,8 @@ export const ja = {
     statsLine: (days: number, pulls: number, kills: number): string =>
       `${days} 日 / ${pulls} pull / 討伐 ${kills}`,
     statsPhase: (phase: number, pulls: number): string => `P${phase} 到達 ${pulls}`,
+    statsPhasesShow: "フェーズごとの到達を表示",
+    statsPhasesHide: "フェーズごとの到達を隠す",
     statsUnavailable: "集計を読み込めませんでした",
     pullsChanged: (then: number, now: number): string =>
       `このメモが届いた後に、同じ期間のログが変わっています (届いたとき ${then} pull → 今 ${now} pull)`,
@@ -1353,7 +1358,11 @@ export const en: LogsMessages = {
     relationNew: "New",
     relationContinuing: "Continuing",
     relationResolved: "Resolved",
-    countLine: (hit, of, pct) => `${hit} of ${of} (${pct}%)`,
+    countOf: (hit, of) => `${hit} of ${of}`,
+    countDelta: (points) =>
+      points === 0
+        ? "same as before"
+        : `${points > 0 ? "+" : "−"}${Math.abs(points)} ${plural(Math.abs(points), "point", "points")}`,
     previousCount: (hit, of, pct) => `previously ${hit} of ${of} (${pct}%)`,
     evidence: "Evidence pulls",
     evidenceLinkTitle: (code, fight) => `Open in FFLogs (${code}, fight ${fight})`,
@@ -1366,6 +1375,8 @@ export const en: LogsMessages = {
     statsLine: (days, pulls, kills) =>
       `${days} ${plural(days, "day", "days")} / ${pulls} ${plural(pulls, "pull", "pulls")} / ${kills} ${plural(kills, "clear", "clears")}`,
     statsPhase: (phase, pulls) => `P${phase} reached ${pulls}`,
+    statsPhasesShow: "Show pulls per phase",
+    statsPhasesHide: "Hide pulls per phase",
     statsUnavailable: "Could not load the figures",
     pullsChanged: (then, now) =>
       `Logs for this period changed after the memo arrived (${then} ${plural(then, "pull", "pulls")} then, ${now} now)`,
