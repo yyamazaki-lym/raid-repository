@@ -146,12 +146,14 @@ try {
   console.log("予算の根拠");
   check("締切は 220 秒", budget.DISCORD_IMPORT_BUDGET_MS, 220_000);
   check("1 チャンネル新規 URL 上限 50", budget.DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL, 50);
+  check("1 チャンネルで中を見る上限 150", budget.DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL, 150);
   check("共有の同時数 8", budget.DISCORD_IMPORT_ENRICH_CONCURRENCY, 8);
   {
     // 締切直前に始まった処理の最長: ページ 15s + 429 待ち + 再送 15s、
-    // または enrichment 1 件 ~32s。どちらでも 300s から 30s 以上残る。
+    // または enrichment 1 件 (題名 16s の後に動画の情報 32s。2026-12-23 から、題名で
+    // 決まるときは順に読む)。どちらでも 300s から 30s 以上残る。
     const page = 15_000 + rl.DISCORD_RETRY_MAX_WAIT_MS + 15_000;
-    const enrich = 32_000;
+    const enrich = 16_000 + 32_000;
     const worst = budget.DISCORD_IMPORT_BUDGET_MS + Math.max(page, enrich);
     check("締切直後の最長処理を足しても 270s 以内", worst <= 270_000, true);
   }
@@ -215,8 +217,14 @@ try {
   check("メッセージ取得に締切を渡す", /deadlineAt: ctx\.deadlineAt,/.test(loop), true);
   check("取り込みに素の fetch( が残っていない", /[^.\w]fetch\(/.test(imp), false);
   check("バケット残り 0 で次ページ前に待つ", /preemptiveWaitMs\(\s*res\.headers\.get\("x-ratelimit-remaining"\)/.test(loop), true);
-  check("新規 URL に上限を掛ける", /takeNewest\(\s*fresh,\s*DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL,?\s*\)/.test(imp), true);
-  check("enrichment は上限後の kept だけ", /await pmap\(kept, FETCH_CONCURRENCY,/.test(imp), true);
+  // 2026-12-23: 50 件ずつの束で古い方へ続ける形 (動きは check-import-sync-login.mjs)。
+  check(
+    "新規 URL を束に分け、取り込む数と見る数に上限を掛ける",
+    /planImportBatches\(fresh, \{\s*batch: DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL,\s*max: DISCORD_IMPORT_MAX_EXAMINED_PER_CHANNEL,/.test(imp) &&
+      /if \(acceptedCount >= DISCORD_IMPORT_MAX_NEW_URLS_PER_CHANNEL\) \{\s*deferred \+= batch\.length;\s*continue;/.test(imp),
+    true,
+  );
+  check("enrichment は束ごと", /await pmap\(batch, FETCH_CONCURRENCY, enrich\)/.test(imp), true);
   check("enrichment は共有 limiter を通す", /ctx\.limit\(async \(\) => \{\s*if \(isPastDeadline\(ctx\.deadlineAt, Date\.now\(\)\)\) return null;/.test(imp), true);
   check("fresh 全件の pmap が残っていない", /pmap\(fresh,/.test(imp), false);
   check("limiter は実行全体で 1 つ (runDiscordImport で作る)", (imp.match(/createLimiter\(/g) ?? []).length, 1);

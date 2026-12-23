@@ -129,7 +129,10 @@ export async function GET(req: NextRequest) {
   // 2026-10-05 (C-4): 週のまとめ。取り込みが最後まで済んだ回だけ送る
   // (月曜の夜の練習が欠けたまとめを送らない)。送ってよい日は火〜木なので、
   // 火曜に同期が途中で終わっても水・木の同期で送り直せる。
-  const syncComplete = fights.ok && !fights.truncated && !result.truncated;
+  // 2026-12-23: 保存できなかったレポートがある回も「最後まで済んだ」とみなさない。
+  const saveFailed = fights.ok ? fights.saveFailed : 0;
+  const syncComplete =
+    fights.ok && !fights.truncated && !result.truncated && saveFailed === 0;
   const weeklySummary = syncComplete
     ? await runWeeklyLogsSummary({
         now: new Date(),
@@ -151,14 +154,15 @@ export async function GET(req: NextRequest) {
       ? fights.reason === "deadline-exhausted"
         ? "partial"
         : "error"
-      : result.truncated || fights.truncated
+      : result.truncated || fights.truncated || saveFailed > 0
         ? "partial"
         : "ok",
     !fights.ok
       ? `fights: ${fights.reason}`
-      : result.truncated || fights.truncated
-        ? "truncated"
-        : null,
+      : [
+          ...(result.truncated || fights.truncated ? ["truncated"] : []),
+          ...(saveFailed > 0 ? [`${saveFailed} report(s) not saved`] : []),
+        ].join("; ") || null,
   );
 
   return NextResponse.json({
@@ -183,6 +187,7 @@ export async function GET(req: NextRequest) {
           reportsFetched: fights.reportsFetched,
           fightsUpserted: fights.fightsUpserted,
           failed: fights.failed,
+          saveFailed,
           truncated: fights.truncated,
           // C-7 (2026-10-01): レート制限での打ち切りとポイント残量。
           rateLimited: fights.rateLimited ?? false,

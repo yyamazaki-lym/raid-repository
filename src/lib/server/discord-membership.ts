@@ -158,6 +158,33 @@ export async function updateUserAppMetadata(
 }
 
 /**
+ * DB にある `app_metadata` を読む (2026-12-23)。同時に来た別のリクエストが確かめ
+ * 直した結果を、待って受け取るのに使う (`membership-revalidation.ts`)。
+ * 読めなければ null。
+ */
+export async function readUserAppMetadata(
+  userId: string,
+): Promise<Record<string, unknown> | null> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceKey) return null;
+  try {
+    const res = await fetch(`${supabaseUrl}/auth/v1/admin/users/${userId}`, {
+      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      app_metadata?: Record<string, unknown> | null;
+    };
+    return data.app_metadata ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * ギルドから外れていると分かったときに、RLS が見る印 (`discord_guild_member` /
  * `is_admin`) を false に書き戻す (2026-10-07 セキュリティ精査 H-2)。
  *

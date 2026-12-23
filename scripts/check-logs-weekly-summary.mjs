@@ -322,7 +322,7 @@ check("プレビューは印も投稿も触らない", preview.length > 0 && !/c
 check("ログ合計のためにログの開始を読む (読まないと最初の pull から数えて短くなる)", /const FIGHT_COLUMNS =\s*"[^"]*\breport_start_ms\b[^"]*";/.test(server) && /reportStartMs: numberOrNull\(r\.report_start_ms\),/.test(server), true);
 check("層 / フェーズの決め方は練習ログの画面と同じ", /buildFloorMap\(fights, resolveFloorCount\(model, category\.name\), "ja"\)/.test(server) && /filterToFloorCluster\(fights, floors\)/.test(server), true);
 const route = read("src/app/api/cron/fflogs-sync/route.ts");
-check("cron: 取り込みが最後まで済んだ回だけ", /const syncComplete = fights\.ok && !fights\.truncated && !result\.truncated;\s*const weeklySummary = syncComplete\s*\?\s*await runWeeklyLogsSummary/.test(route), true);
+check("cron: 取り込みが最後まで済んだ回だけ", /const syncComplete =\s*fights\.ok && !fights\.truncated && !result\.truncated && saveFailed === 0;\s*const weeklySummary = syncComplete\s*\?\s*await runWeeklyLogsSummary/.test(route), true);
 check("cron: maxDuration の手前で新しい処理を止める", /routeStartMs \+ FFLOGS_SYNC_ROUTE_MAX_DURATION_SEC \* 1000 - WEEKLY_SUMMARY_TAIL_MS/.test(route), true);
 const notify = read("src/lib/server/logs-notify.ts");
 check("同期ごとの通知は週のまとめの ON/OFF を見ない", /LOGS_EVENT_KINDS\.map\(logsNotifyKey\)/.test(notify) && !/LOGS_NOTIFY_KINDS/.test(notify), true);

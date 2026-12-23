@@ -1,5 +1,8 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import {
+  createClient,
+  createSupabaseServiceRoleClient,
+} from "@/lib/supabase/server";
 import { dbError } from "@/lib/server/db-error";
 import { fetchAppSetting } from "@/lib/supabase/app-settings";
 import type { FflogsOauthErrorCode } from "@/lib/fflogs-oauth-error";
@@ -223,8 +226,14 @@ export async function exchangeCodeForTokens(
       expiresAt,
     };
     const persisted = await persistTokens(tokens);
-    if (!persisted.ok) {
-      return { ok: false, code: "persist_failed", reason: persisted.reason };
+    if (!persisted.ok || !persisted.expiresSaved) {
+      return {
+        ok: false,
+        code: "persist_failed",
+        reason: persisted.ok
+          ? "FFLogs の連携の期限を保存できませんでした"
+          : persisted.reason,
+      };
     }
     // Best-effort: fetch the connected user's name for the UI badge.
     await fetchAndPersistUserName(tokens.accessToken);
@@ -382,10 +391,15 @@ export async function disconnectFflogsOAuth(): Promise<{
  * 保存が成立しなければ caller にエラーを返す (fail-closed)。fork が
  * `SECRET_ENCRYPTION_KEY` / `SUPABASE_SERVICE_ROLE_KEY` を設定し忘れた
  * まま OAuth を完走しても平文で token が漏れない。
+ *
+ * 2026-12-23: 期限も service role で書く。以前は cookie の client で書いていて、
+ * 夜の自動処理 (ログインしていない) では RLS に断られ、結果も見ていなかった。
+ * 期限が古いままなので、取り直した token があっても毎回 FFLogs へ取り直しに
+ * 行っていた。書けなかったときは `expiresSaved: false` (取り直した token は使える)。
  */
 async function persistTokens(
   tokens: OAuthTokens,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<{ ok: true; expiresSaved: boolean } | { ok: false; reason: string }> {
   const accessRes = await setSecretValue(KEY_ACCESS, tokens.accessToken);
   if (!accessRes.ok) {
     return {
@@ -405,17 +419,23 @@ async function persistTokens(
         refreshRes.reason,
     };
   }
-  const supabase = await createClient();
-  await supabase.from("app_settings").upsert(
+  const supabase = createSupabaseServiceRoleClient();
+  const { error: expiresErr } = await supabase.from("app_settings").upsert(
     [{ key: KEY_EXPIRES, value: tokens.expiresAt }],
     { onConflict: "key" },
   );
+  if (expiresErr) {
+    console.error("[fflogs-oauth] 期限を保存できない:", expiresErr.message);
+  }
   // 旧 plaintext 行が残っていれば idempotent に掃く (1 回限りの自動移行)。
-  await supabase
+  const { error: sweepErr } = await supabase
     .from("app_settings")
     .delete()
     .in("key", [KEY_ACCESS, KEY_REFRESH]);
-  return { ok: true };
+  if (sweepErr) {
+    console.warn("[fflogs-oauth] 旧い行を消せない:", sweepErr.message);
+  }
+  return { ok: true, expiresSaved: !expiresErr };
 }
 
 /**

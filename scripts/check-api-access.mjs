@@ -59,6 +59,7 @@ const STUBS = {
   "src/lib/server/discord-membership.ts": [
     "export async function fetchGuildMember(id) { return globalThis.__api.member(id); }",
     'export async function updateUserAppMetadata() { throw new Error("使わない"); }',
+    'export async function readUserAppMetadata() { throw new Error("使わない"); }',
     'export async function markGuildMembershipRevoked() { throw new Error("使わない"); }',
     "",
   ].join("\n"),
