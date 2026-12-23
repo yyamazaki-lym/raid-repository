@@ -1,9 +1,10 @@
 /**
  * 分析メモ (外部の AI が作った練習の分析) の形と、入力の確かめ (2026-12-23)。
  *
- * 外部連携 (`POST /api/v1/analysis-memos`) が下書きを送り、管理者が練習ログの
- * 画面で承認したものだけをメンバーに見せる。書き込みは
- * `server/analysis-memos.ts`、画面の操作は `server/analysis-memo-actions.ts`。
+ * 外部連携 (`POST /api/v1/analysis-memos`) が送ったものを下書きで受け、設定に
+ * よって、確かめを通ったものを自動で公開するか、管理者の承認を待つ。書き込みは
+ * `server/analysis-memos.ts`、自動の公開は `server/analysis-memo-auto-publish.ts`、
+ * 画面の操作は `server/analysis-memo-actions.ts`。
  *
  * ## 本文を自由な文章にしない理由
  *
@@ -77,6 +78,30 @@ export function isAnalysisMemoStatus(v: unknown): v is AnalysisMemoStatus {
 
 /** 公開していない理由。却下 / 承認の取り下げ / 新しい版に置き換わった。 */
 export type AnalysisMemoArchivedReason = "rejected" | "withdrawn" | "replaced";
+
+// ---- 公開の決め方 -----------------------------------------------------------
+
+/** `app_settings` のキー。値は `auto` / `manual`。 */
+export const ANALYSIS_MEMO_APPROVAL_KEY = "analysis_memos_approval";
+export const ANALYSIS_MEMO_APPROVALS = ["auto", "manual"] as const;
+/** 届いたら自動で公開する / 管理者が承認してから公開する。 */
+export type AnalysisMemoApproval = (typeof ANALYSIS_MEMO_APPROVALS)[number];
+
+export function isAnalysisMemoApproval(v: unknown): v is AnalysisMemoApproval {
+  return typeof v === "string" && (ANALYSIS_MEMO_APPROVALS as readonly string[]).includes(v);
+}
+
+/** 未設定は自動。知らない値は、見せない側 (承認を待つ) に倒す。 */
+export function parseAnalysisMemoApproval(raw: string | null): AnalysisMemoApproval {
+  const v = (raw ?? "").trim();
+  return v === "" || v === "auto" ? "auto" : "manual";
+}
+
+/**
+ * 自動で公開したメモの `reviewed_by_id`。人の Discord ID と重ならない固定の値。
+ * null にしないのは、承認した人を名簿から消したとき (ID を外す) と見分けるため。
+ */
+export const AUTO_PUBLISH_REVIEWER = "auto";
 
 // ---- 上限 -------------------------------------------------------------------
 

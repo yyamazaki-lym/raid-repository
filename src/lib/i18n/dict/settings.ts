@@ -1069,7 +1069,7 @@ export const ja = {
   externalIntegrations: {
     title: "外部連携",
     description:
-      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモの追加・分析メモの下書きなど) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。キーは、作った人が Discord サーバーの管理者でいる間だけ使え、その人が画面で見られるコンテンツだけを返します。",
+      "外部サービス (AI エージェントや自作ツールなど) がポータルのデータを読み取るための API キーを発行・管理します。既定は読み取り専用で、書き込み (メモの追加・分析メモの送信など) は明示的に選んだキーだけができます。連携先ごとに 1 つ発行し、不要になったら失効させてください。キーは、作った人が Discord サーバーの管理者でいる間だけ使え、その人が画面で見られるコンテンツだけを返します。",
     badgeCount: (n: number): string => `${n} 件有効`,
     badgeEmpty: "キーなし",
     loadFailed: "読み込めませんでした。「読み直す」で取り直してください。",
@@ -1099,6 +1099,15 @@ export const ja = {
     toastRevoked: "キーを失効しました",
     toastRevokeFailed: (reason: string): string => `失効できませんでした: ${reason}`,
     revokeNotConfirmed: "失効したことを確かめられませんでした",
+    approvalTitle: "AI の分析の公開",
+    approvalLabel: (mode: "auto" | "manual"): string =>
+      mode === "auto" ? "届いたら自動で公開する" : "管理者が承認してから公開する",
+    approvalHint: (mode: "auto" | "manual"): string =>
+      mode === "auto"
+        ? "メンバーの名前が入っているもの、前に却下か取り下げをした日・週のもの、公開中の文を管理者が直しているものは、公開せずに承認待ちに残します。"
+        : "練習ログの画面で承認するまで、メンバーには見えません。",
+    approvalNote: "切り替えても、もう承認待ちになっている分は、そのままでは公開されません。",
+    approvalSaved: "分析の公開の決め方を変えました",
     issueTitle: "新しいキーを発行",
     labelField: "連携先の名前",
     labelPlaceholder: "例: Muse / 自作ダッシュボード",
@@ -1115,11 +1124,11 @@ export const ja = {
     scopeWriteVideos: "動画タグ書き込み (write:videos)",
     scopeWriteVideosWarning:
       "注意: これは書き込み権限です。このキーを持つ連携先は、動画集積のタグを付け外しできます。信頼できる連携先にだけ付けてください。",
-    scopeWriteAnalysis: "分析メモの下書き (write:analysis)",
+    scopeWriteAnalysis: "分析メモを送る (write:analysis)",
     scopeWriteAnalysisWarning:
-      "注意: これは書き込み権限です。このキーを持つ連携先は、練習ログに分析メモの下書きを送れます。メンバーに見えるのは、管理者が画面で承認したものだけです。承認済みメモを読ませるには read:docs も付けてください。",
+      "注意: これは書き込み権限です。このキーを持つ連携先は、練習ログに分析メモを送れます。届いたらすぐメンバーに見せるか、管理者の承認を待つかは、上の「AI の分析の公開」で決めます。公開中のメモを読ませるには read:docs も付けてください。",
     scopeWriteAnalysisTaken:
-      "分析メモを書けるキーが、もう 1 本あります。2 つの AI に配ると、片方の承認済みメモをもう片方が置き換えることがあります。作り直すときは、古いキーを失効させ、連携先の名前を同じにしてください (前の下書きを続けて更新できます)。",
+      "分析メモを書けるキーが、もう 1 本あります。2 つの AI に配ると、片方の公開中のメモをもう片方が置き換えることがあります。作り直すときは、古いキーを失効させ、連携先の名前を同じにしてください (前の下書きを続けて更新できます)。",
     expiryField: "有効期限 (任意)",
     expiryHint: "空欄なら期限なし。指定した日の終わりまで有効です。",
     issue: "発行する",
@@ -1135,7 +1144,7 @@ export const ja = {
     dismissIssued: "コピーしたので閉じる",
     howToTitle: "連携方法",
     howToRest:
-      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos / analysis-memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加、write:videos を付けたキーは POST / DELETE /api/v1/videos/tags で動画タグを付け外し、write:analysis を付けたキーは POST /api/v1/analysis-memos で分析メモの下書きを送れます。",
+      "REST: GET /api/v1/* に Authorization: Bearer <キー> を付けて呼びます (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos / analysis-memos)。write:memo を付けたキーは POST /api/v1/memos で日付メモを追加、write:videos を付けたキーは POST / DELETE /api/v1/videos/tags で動画タグを付け外し、write:analysis を付けたキーは POST /api/v1/analysis-memos で分析メモを送れます。",
     howToMcp:
       "MCP: /api/mcp (Streamable HTTP) に同じ Bearer キーで接続します。使えるツールはキーの範囲で決まります。",
     howToDocs:
@@ -2099,7 +2108,7 @@ export const en: SettingsMessages = {
   externalIntegrations: {
     title: "External integrations",
     description:
-      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos, drafting analysis memos, and so on) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed. A key works only while the person who issued it is an admin of the Discord server, and it only returns content that person can see on screen.",
+      "Issue and manage API keys that let external services (AI agents, your own tools, and so on) read portal data. Keys are read-only by default; writing (adding memos, sending analysis memos, and so on) is only possible for keys where you explicitly enable it. Issue one key per service and revoke it when it is no longer needed. A key works only while the person who issued it is an admin of the Discord server, and it only returns content that person can see on screen.",
     badgeCount: (n) => `${n} active`,
     badgeEmpty: "No keys",
     loadFailed: "Could not load. Press Reload to try again.",
@@ -2129,6 +2138,15 @@ export const en: SettingsMessages = {
     toastRevoked: "Key revoked",
     toastRevokeFailed: (reason) => `Could not revoke: ${reason}`,
     revokeNotConfirmed: "could not confirm that the key was revoked",
+    approvalTitle: "Publishing AI analysis",
+    approvalLabel: (mode) =>
+      mode === "auto" ? "Publish automatically on arrival" : "Publish after an admin approves",
+    approvalHint: (mode) =>
+      mode === "auto"
+        ? "Memos that contain member names, memos for a day or week whose memo was rejected or withdrawn before, and memos that would replace text an admin edited are not published and wait for approval."
+        : "Members see nothing until an admin approves the memo on the practice log screen.",
+    approvalNote: "Switching does not publish memos that are already waiting for approval.",
+    approvalSaved: "Changed how AI analysis is published",
     issueTitle: "Issue a new key",
     labelField: "Service name",
     labelPlaceholder: "e.g. Muse / my dashboard",
@@ -2145,11 +2163,11 @@ export const en: SettingsMessages = {
     scopeWriteVideos: "Write video tags (write:videos)",
     scopeWriteVideosWarning:
       "Warning: this is a write permission. A service holding this key can add and remove tags on videos in the collection. Only grant it to services you trust.",
-    scopeWriteAnalysis: "Draft analysis memos (write:analysis)",
+    scopeWriteAnalysis: "Send analysis memos (write:analysis)",
     scopeWriteAnalysisWarning:
-      "Warning: this is a write permission. A service holding this key can send draft analysis memos to the practice log. Members only see memos an admin has approved on screen. Add read:docs as well if the service should read approved memos.",
+      "Warning: this is a write permission. A service holding this key can send analysis memos to the practice log. “Publishing AI analysis” above decides whether members see them on arrival or after an admin approves them. Add read:docs as well if the service should read published memos.",
     scopeWriteAnalysisTaken:
-      "Another active key can already write analysis memos. If two AIs share this permission, one can replace the other's approved memo. When reissuing, revoke the old key and keep the same service name (so existing drafts can still be updated).",
+      "Another active key can already write analysis memos. If two AIs share this permission, one can replace the other's published memo. When reissuing, revoke the old key and keep the same service name (so existing drafts can still be updated).",
     expiryField: "Expiry date (optional)",
     expiryHint: "Leave empty for no expiry. The key stays valid through the end of the chosen day.",
     issue: "Issue key",
@@ -2165,7 +2183,7 @@ export const en: SettingsMessages = {
     dismissIssued: "Copied, close",
     howToTitle: "How to connect",
     howToRest:
-      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos / analysis-memos). Keys with write:memo can add date memos via POST /api/v1/memos, keys with write:videos can add and remove video tags via POST / DELETE /api/v1/videos/tags, and keys with write:analysis can send draft analysis memos via POST /api/v1/analysis-memos.",
+      "REST: call GET /api/v1/* with Authorization: Bearer <key> (categories / practice-sessions / progress-summary / schedule / mitigation / loot / videos / docs / memos / analysis-memos). Keys with write:memo can add date memos via POST /api/v1/memos, keys with write:videos can add and remove video tags via POST / DELETE /api/v1/videos/tags, and keys with write:analysis can send analysis memos via POST /api/v1/analysis-memos.",
     howToMcp:
       "MCP: connect to /api/mcp (Streamable HTTP) with the same Bearer key. Available tools depend on the key's scopes.",
     howToDocs:

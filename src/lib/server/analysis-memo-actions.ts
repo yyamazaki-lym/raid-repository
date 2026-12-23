@@ -1,8 +1,16 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { ANALYSIS_MEMO_LIMITS, applyAnalysisMemoReview } from "@/lib/analysis-memo";
+import {
+  ANALYSIS_MEMO_APPROVAL_KEY,
+  ANALYSIS_MEMO_LIMITS,
+  applyAnalysisMemoReview,
+  isAnalysisMemoApproval,
+  parseAnalysisMemoApproval,
+  type AnalysisMemoApproval,
+} from "@/lib/analysis-memo";
 import { ReadApiInputError } from "@/lib/read-api-input";
+import { readAppSettingStrict } from "@/lib/supabase/app-settings";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { userIsAdmin } from "./admin-roles";
 import {
@@ -164,6 +172,29 @@ export async function deleteAnalysisMemoAction(id: string): Promise<WriteResult>
   if (error) return { ok: false, reason: dbError("分析メモの削除", error) };
   if ((data ?? []).length === 0) return { ok: false, reason: NOT_FOUND };
   revalidateQuietly();
+  return { ok: true };
+}
+
+/** 届いた分析を自動で公開するか、承認を待つか (設定 → 外部連携)。 */
+export async function fetchAnalysisMemoApprovalAction(): Promise<
+  { ok: true; mode: AnalysisMemoApproval } | { ok: false; reason: string }
+> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: NOT_ADMIN };
+  const setting = await readAppSettingStrict(ANALYSIS_MEMO_APPROVAL_KEY);
+  // 読めないのを「自動」と見せない。
+  if (!setting.ok) return { ok: false, reason: "分析の公開の設定を読み込めませんでした" };
+  return { ok: true, mode: parseAnalysisMemoApproval(setting.value) };
+}
+
+export async function setAnalysisMemoApprovalAction(mode: AnalysisMemoApproval): Promise<WriteResult> {
+  const auth = await assertAdminResult();
+  if (!auth.ok) return { ok: false, reason: NOT_ADMIN };
+  if (!isAnalysisMemoApproval(mode)) return { ok: false, reason: "分析の公開の決め方が不正です" };
+  const { error } = await createSupabaseServiceRoleClient()
+    .from("app_settings")
+    .upsert({ key: ANALYSIS_MEMO_APPROVAL_KEY, value: mode }, { onConflict: "key" });
+  if (error) return { ok: false, reason: dbError("分析の公開の設定の保存", error) };
   return { ok: true };
 }
 

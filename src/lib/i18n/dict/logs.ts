@@ -650,7 +650,11 @@ export const ja = {
   // 2026-12-23: 外部の AI が作った分析メモ (`analysis-memos-card.tsx`)。
   logsAnalysis: {
     title: "AI の分析",
-    hint: "外部の AI が練習ログから作った分析です。管理者が確かめて承認したものだけが出ます。",
+    hint: "外部の AI が練習ログから作った分析です。「自動で公開」の印があるものは、人の確認を通っていません。",
+    latest: "最新",
+    close: "AI の分析を閉じる",
+    autoPublished: "自動で公開",
+    waiting: (n: number): string => `承認待ち ${n} 件`,
     groupWeekly: "週次",
     groupDaily: "日次",
     count: (n: number): string => `${n} 件`,
@@ -689,7 +693,8 @@ export const ja = {
       `このメモが届いた後に、同じ期間のログが変わっています (届いたとき ${then} pull → 今 ${now} pull)`,
     // 管理者
     draftsTitle: "承認待ちの下書き",
-    draftsHint: "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。",
+    draftsHint:
+      "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。自動で公開する設定でも、メンバーの名前が入っているもの、前に却下か取り下げをした日・週のもの、公開中の文を管理者が直しているものは、ここに残ります。",
     archivedTitle: "公開していないメモ",
     archivedHint: "却下・取り下げ・新しい版に置き換わったもの。新しい方から 30 件まで、管理者にだけ見えます。",
     reasonRejected: "却下",
@@ -1318,7 +1323,11 @@ export const en: LogsMessages = {
   },
   logsAnalysis: {
     title: "AI analysis",
-    hint: "Analysis an external AI made from the practice logs. Only memos an admin has checked and approved appear here.",
+    hint: "Analysis an external AI made from the practice logs. Memos marked “Auto-published” have not been checked by a person.",
+    latest: "Latest",
+    close: "Close AI analysis",
+    autoPublished: "Auto-published",
+    waiting: (n) => `${n} waiting for approval`,
     groupWeekly: "Weekly",
     groupDaily: "Daily",
     count: (n) => `${n} ${plural(n, "memo", "memos")}`,
@@ -1353,7 +1362,8 @@ export const en: LogsMessages = {
     pullsChanged: (then, now) =>
       `Logs for this period changed after the memo arrived (${then} ${plural(then, "pull", "pulls")} then, ${now} now)`,
     draftsTitle: "Drafts waiting for approval",
-    draftsHint: "Only admins see these. Choose which findings to keep, edit the text, then approve.",
+    draftsHint:
+      "Only admins see these. Choose which findings to keep, edit the text, then approve. Even with automatic publishing, memos that contain member names, memos for a day or week whose memo was rejected or withdrawn before, and memos that would replace text an admin edited stay here.",
     archivedTitle: "Unpublished memos",
     archivedHint: "Rejected, withdrawn or replaced by a newer version. The latest 30 at most, visible to admins only.",
     reasonRejected: "Rejected",

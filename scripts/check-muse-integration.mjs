@@ -3,7 +3,7 @@
 //   例外は memos (POST: write:memo 認可 + GET: read:docs)、
 //   analysis-memos (POST: write:analysis 認可 + GET: read:docs)、
 //   videos/tags (POST / DELETE: write:videos 認可) のみ
-// - 分析メモの承認は外部連携に無いこと (AI が自分の下書きを公開できない)
+// - 分析メモの公開を、外部連携の側から選べないこと (決めるのはポータルの設定と確かめ)
 // - videos / docs はそれぞれ read:videos / read:docs スコープで守られること
 // - MCP ツールに書き込み系の名前が無いこと
 // - API キー表の SQL がハッシュ保存 + 権限剥奪になっていること
@@ -39,9 +39,21 @@ for (const entry of readdirSync(v1Dir, { withFileTypes: true })) {
     check("analysis-memos: GET は read:docs", src.includes('readApiRoute("read:docs"'));
     const store = readFileSync(join(root, "src/lib/server/analysis-memos.ts"), "utf8");
     check(
-      "analysis-memos: 外部連携から呼ぶ側に、承認・更新・削除が無い",
+      "analysis-memos: 外部連携から呼ぶ側に、承認・更新・削除を直に書いていない",
       !/rpc\("approve_analysis_memo"|\.from\([^)]*\)\s*\.(insert|update|upsert|delete)\(/.test(src + store) &&
         !/from "[^"]*analysis-memo-actions"/.test(src + store),
+    );
+    // 公開は 1 か所だけ。設定を読めたときに限り、承認の関数を呼ぶ前に確かめを終える。
+    // 動かした結果は check-api-access.mjs。
+    const auto = readFileSync(join(root, "src/lib/server/analysis-memo-auto-publish.ts"), "utf8");
+    const at = (text) => auto.indexOf(text);
+    check(
+      "analysis-memos: 自動の公開は、設定 → 名前 → 前の却下の順に確かめてから",
+      at("await readAppSettingStrict(ANALYSIS_MEMO_APPROVAL_KEY)") > 0 &&
+        at("if (!setting.ok) return hold(") > at("await readAppSettingStrict(") &&
+        at("input.names === null || input.names.length > 0") > at("if (!setting.ok) return hold(") &&
+        at('rpc("approve_analysis_memo"') > at('archived_reason === "rejected"') &&
+        !/\.(insert|update|upsert|delete)\(/.test(auto),
     );
     continue;
   }

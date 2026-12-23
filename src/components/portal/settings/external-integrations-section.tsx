@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/portal/confirm-dialog";
 import { useMessages } from "@/lib/i18n/client";
+import { AnalysisMemoApprovalSetting } from "./analysis-memo-approval";
 import { CollapsibleSection, SectionBadge } from "./collapsible-section";
 
 /**
@@ -395,6 +396,8 @@ export function ExternalIntegrationsSection({
           </div>
         </details>
       ) : null}
+
+      <AnalysisMemoApprovalSetting open={open} />
 
       <div className="flex flex-col gap-2 rounded-md border border-border/40 bg-secondary/10 px-3 py-2">
         <p className="text-[12px] font-medium text-foreground/90">{t.issueTitle}</p>

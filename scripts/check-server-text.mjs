@@ -404,6 +404,7 @@ try {
     // 入れるもの (依存を増やさないため) は、表示するときに sr(...) で訳す。
     const RENDER_TRANSLATED = {
       "src/components/portal/logs/pull-detail-panel.tsx": /\{sr\(state\.reason\)\}/,
+      "src/components/portal/settings/analysis-memo-approval.tsx": /\{sr\(failed\)\}/,
       "src/components/portal/settings/logs-notify-section.tsx": /loadFailed\(sr\(loadError\)\)/,
       "src/components/portal/settings/report-discovery.tsx": /loadFailed\(sr\(loadError\)\)/,
     };

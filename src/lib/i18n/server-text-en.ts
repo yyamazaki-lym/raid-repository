@@ -10,6 +10,10 @@ import type { ServerTextDictRaw } from "./server-text";
  */
 export const SERVER_TEXT_EN: ServerTextDictRaw = {
   exact: {
+    "分析の公開の設定を読み込めませんでした":
+      "Could not load the setting for publishing AI analysis",
+    "分析の公開の決め方が不正です":
+      "The publishing setting is invalid",
     "分析メモが見つかりません。画面を読み直してください":
       "The analysis memo was not found. Reload the page",
     "確認している間に、下書きが更新されたか、承認・却下されました。画面を読み直してください":
@@ -799,6 +803,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Description is too long (max {0} characters)",
   },
   labels: {
+    "分析の公開の設定の保存":
+      "save the setting for publishing AI analysis",
     "分析メモの読み取り":
       "load the analysis memo",
     "分析メモの承認":

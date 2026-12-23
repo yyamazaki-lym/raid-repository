@@ -1,7 +1,7 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { ReadApiInputError, parsePageParams } from "@/lib/read-api-input";
-import { listAnalysisMemos, saveAnalysisMemoDraft } from "@/lib/server/analysis-memos";
+import { listAnalysisMemos, receiveAnalysisMemo } from "@/lib/server/analysis-memos";
 import { apiError, authorizeApiKey } from "@/lib/server/api-keys";
 import { readApiRoute } from "@/lib/server/read-api-route";
 
@@ -9,14 +9,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/v1/analysis-memos — 練習の分析の**下書き**を 1 件送る (write:analysis)。
+ * POST /api/v1/analysis-memos — 練習の分析を 1 件送る (write:analysis)。
  *
  * 送る形と上限は `src/lib/analysis-memo.ts`。同じ対象 (コンテンツ・種別・日) の
  * 自分の下書きがあれば上書き、同じ内容の再送は何も書かずに今あるものを返す
  * (却下したものは再送で戻らない)。
  *
- * **ここで承認はできない。** メンバーに見えるのは、管理者が画面で承認したもの
- * だけ。承認の口を API に足さないこと (AI が自分の下書きを公開できてしまう)。
+ * **公開するかどうかを、送る側は選べない。** 決めるのはポータルの設定 (自動 /
+ * 管理者の承認) と、受けたときの確かめで、結果は応答の `status` (`approved` =
+ * 公開した / `draft` = 承認待ち) で返す。公開の口や引数を API に足さないこと。
  * MCP には書き込みツールを出さない (REST のみ、write:memo と同方針)。
  */
 export async function POST(req: NextRequest) {
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
     return apiError(400, "bad_request", "JSON body required");
   }
   try {
-    const saved = await saveAnalysisMemoDraft(payload, auth.principal);
+    const saved = await receiveAnalysisMemo(payload, auth.principal);
     if (!saved.ok) return apiError(409, saved.code, saved.message);
     const { id, status, result, warnings } = saved;
     return NextResponse.json(
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
 /**
  * GET /api/v1/analysis-memos?category=&kind=&status=&q=&limit=&offset= (read:docs)
  *
- * 既定は承認済み (管理者が直した後の中身)。`status=draft` / `archived` は
+ * 既定は公開中のもの (管理者が直した後の中身)。`status=draft` / `archived` は
  * `write:analysis` も持つキーに、自分が送った分だけを返す。
  */
 export const GET = readApiRoute("read:docs", async (req: NextRequest, principal) => {

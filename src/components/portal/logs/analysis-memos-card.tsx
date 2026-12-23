@@ -1,10 +1,12 @@
 /**
  * 練習ログ: 外部の AI が作った分析メモ (2026-12-23)。
  *
- * メンバーには**管理者が承認したものだけ**を出す。管理者には、承認待ちの下書きと
- * 公開していないメモも出す (操作は `analysis-memo-review.tsx`)。何も無ければ
+ * メンバーには**公開したものだけ** (自動の公開か、管理者の承認) を出す。自動で
+ * 公開したものには印を付ける。管理者には、承認待ちの下書きと公開していないメモも出す (操作は `analysis-memo-review.tsx`)。何も無ければ
  * 描かない。`logs-view.tsx` の外の独立したカードで、`page.tsx` から出す。
  *
+ * - ふだんは 1 行に畳む (この下の統計が主。長い分析で押し下げない)。畳んでいる間は
+ *   件数・承認待ちの数・いちばん新しい題名だけを出す
  * - 承認済みは週次と日次に分け、対象の日の新しい順。初めは 30 件ずつ配り、残りは
  *   「もっと読む」で開く
  * - 一覧は題名と要約まで。項目・長文・同じ期間の数字は開いたときに読む
@@ -14,7 +16,7 @@
  */
 "use client";
 
-import { useId, useState, useTransition } from "react";
+import { useId, useRef, useState, useTransition } from "react";
 import { Bot, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useMessages } from "@/lib/i18n/client";
@@ -55,6 +57,9 @@ export function AnalysisMemosCard({
 }) {
   const m = useMessages();
   const t = m.logsAnalysis;
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLElement>(null);
+  const contentId = useId();
   if (!overview.ok) {
     // メンバーには出さない (分析メモを使っていない固定にも出てしまう)。
     return isAdmin ? (
@@ -65,35 +70,80 @@ export function AnalysisMemosCard({
   }
   const { approved, drafts, archived } = overview;
   if (approved.weekly.total + approved.daily.total + drafts.length + archived.length === 0) return null;
+  const groups = (["weekly", "daily"] as const).map((group) => ({
+    group,
+    title: group === "weekly" ? t.groupWeekly : t.groupDaily,
+    page: approved[group],
+  }));
+  const latest = latestMemo(groups.flatMap((g) => g.page.memos.slice(0, 1)));
+  const closeFromBottom = () => {
+    setOpen(false);
+    // 長い中身が消えるので、見出しが見える所へ戻す。
+    requestAnimationFrame(() => rootRef.current?.scrollIntoView({ block: "nearest" }));
+  };
   return (
-    <section className="flex flex-col gap-3 rounded-md border border-border/40 bg-secondary/15 px-3 py-2.5">
-      <div className="flex flex-col gap-0.5">
-        <h3 className={cn(HEADING, "inline-flex items-center gap-1.5 text-muted-foreground")}>
-          <Bot className="h-3 w-3 shrink-0 text-violet-300/80" aria-hidden />
-          {t.title}
-        </h3>
-        <p className="text-[11px] leading-relaxed text-muted-foreground/80">{t.hint}</p>
-      </div>
-      {drafts.length > 0 && (
-        <div className="flex flex-col gap-1.5 rounded-md border border-amber-400/35 bg-amber-400/5 px-2.5 py-2">
-          <h4 className={cn(HEADING, "text-amber-200/90")}>
-            {t.draftsTitle} <span className="tracking-normal normal-case">{t.count(drafts.length)}</span>
-          </h4>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">{t.draftsHint}</p>
-          <MemoList memos={drafts} isAdmin={isAdmin} />
+    <section ref={rootRef} className="scroll-mt-24 rounded-md border border-border/40 bg-secondary/15">
+      <h3>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-controls={contentId}
+          className="flex w-full items-start gap-2 rounded-md px-3 py-2 text-left transition-colors hover:bg-secondary/30"
+        >
+          <ChevronDown
+            className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", !open && "-rotate-90")}
+            aria-hidden
+          />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+              <span className={cn(HEADING, "inline-flex items-center gap-1.5")}>
+                <Bot className="h-3 w-3 shrink-0 text-violet-300/80" aria-hidden />
+                {t.title}
+              </span>
+              {groups.map(({ group, title, page }) =>
+                page.total > 0 ? (
+                  <span key={group}>
+                    {title} {t.count(page.total)}
+                  </span>
+                ) : null,
+              )}
+              {drafts.length > 0 && (
+                <span className="rounded-sm border border-amber-400/35 bg-amber-400/5 px-1 text-amber-200/90">
+                  {t.waiting(drafts.length)}
+                </span>
+              )}
+            </span>
+            {!open && latest && (
+              <span className="truncate text-[12px] text-foreground/80">
+                {t.latest} <span className="font-mono text-[11px] tabular-nums">{periodLabel(latest)}</span> {latest.title}
+              </span>
+            )}
+          </span>
+        </button>
+      </h3>
+      {/* 畳んでも消さずに隠すだけにする (開いて読んだ中身と、直しかけの文を捨てない)。 */}
+      <div id={contentId} hidden={!open}>
+        <div className="flex flex-col gap-3 px-3 pb-2.5">
+          <p className="text-[11px] leading-relaxed text-muted-foreground/80">{t.hint}</p>
+          {drafts.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-md border border-amber-400/35 bg-amber-400/5 px-2.5 py-2">
+              <h4 className={cn(HEADING, "text-amber-200/90")}>
+                {t.draftsTitle} <span className="tracking-normal normal-case">{t.count(drafts.length)}</span>
+              </h4>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">{t.draftsHint}</p>
+              <MemoList memos={drafts} isAdmin={isAdmin} />
+            </div>
+          )}
+          {groups.map(({ group, title, page }) => (
+            <MemoGroup key={group} categoryId={categoryId} group={group} title={title} page={page} isAdmin={isAdmin} />
+          ))}
+          {archived.length > 0 && <ArchivedMemos memos={archived} />}
+          <button type="button" onClick={closeFromBottom} className={TEXT_BUTTON}>
+            {t.close}
+          </button>
         </div>
-      )}
-      {(["weekly", "daily"] as const).map((group) => (
-        <MemoGroup
-          key={group}
-          categoryId={categoryId}
-          group={group}
-          title={group === "weekly" ? t.groupWeekly : t.groupDaily}
-          page={approved[group]}
-          isAdmin={isAdmin}
-        />
-      ))}
-      {archived.length > 0 && <ArchivedMemos memos={archived} />}
+      </div>
     </section>
   );
 }
@@ -198,6 +248,12 @@ function ArchivedMemos({ memos }: { memos: AnalysisMemoMeta[] }) {
   );
 }
 
+/** 期間の終わりがいちばん新しいメモ。同じ日なら先に渡した方 (週次)。 */
+function latestMemo(memos: AnalysisMemoMeta[]): AnalysisMemoMeta | null {
+  const endOf = (memo: AnalysisMemoMeta) => memo.period?.to ?? memo.subject;
+  return memos.reduce<AnalysisMemoMeta | null>((a, b) => (a && endOf(a) >= endOf(b) ? a : b), null);
+}
+
 /** 対象の期間 (日次は 1 日、週次は火〜月)。 */
 function periodLabel(memo: AnalysisMemoMeta): string {
   const p = memo.period;
@@ -257,6 +313,11 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
             {(isDraft || reason) && (
               <span className="rounded-sm border border-border/50 px-1 text-[11px] text-muted-foreground">
                 {reason ?? (memo.kind === "weekly" ? t.groupWeekly : t.groupDaily)}
+              </span>
+            )}
+            {memo.autoPublished && (
+              <span className="rounded-sm border border-border/50 px-1 text-[11px] text-muted-foreground">
+                {t.autoPublished}
               </span>
             )}
           </span>
