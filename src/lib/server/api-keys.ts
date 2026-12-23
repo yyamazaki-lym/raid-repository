@@ -3,6 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { apiKeyOwnerStopped, checkApiKeyOwner } from "./api-key-owner";
 
 /**
  * 外部連携 (REST API + MCP) の API キー認証。
@@ -13,6 +14,7 @@ import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
  * - スコープは読み取り 6 種 + 書き込み 2 種 (`write:memo` / `write:videos`)。
  *   書き込みは既定発行に含めず、明示指定したキーだけが持つ。
  * - 失効 (`revoked_at`) と期限 (`expires_at`) のどちらかで即時無効。
+ * - 作った人が管理者でなくなったら断る (2026-12-23、`api-key-owner.ts`)。
  * - 認証通過後もキー単位で rate limit を掛ける (proxy の IP 単位と二重)。
  */
 
@@ -41,6 +43,8 @@ const KEY_RATE_WINDOW_MS = 60_000;
 export type ApiKeyPrincipal = {
   keyId: string;
   ownerDiscordId: string;
+  /** キーを作った人の Discord のロール。ロール限定のコンテンツの絞り込みに使う。 */
+  ownerRoles: string[];
   /** 連携先の名前 (発行時の label)。書き込み時の author_name 等に使う。 */
   label: string;
   scopes: string[];
@@ -71,7 +75,8 @@ export function apiError(status: number, code: string, message: string) {
 
 /**
  * Bearer API キーを検証し、要求スコープを持つ principal を返す。
- * 失敗時はそのまま返せる NextResponse を返す (401 / 403 / 429)。
+ * 失敗時はそのまま返せる NextResponse を返す (401 / 403 / 429、確かめられない
+ * ときは 503)。
  * 読み取り・書き込み共通。レート制限はキー単位で共有する。
  */
 export async function authorizeApiKey(
@@ -87,10 +92,17 @@ export async function authorizeApiKey(
   const supabase = createSupabaseServiceRoleClient();
   const { data, error } = await supabase
     .from("api_keys")
-    .select("id, owner_discord_id, label, key_hash, scopes, expires_at, revoked_at")
+    .select(
+      "id, owner_discord_id, label, key_hash, scopes, expires_at, revoked_at, owner_roles, owner_verified_at",
+    )
     .eq("key_hash", hashApiKey(token))
     .maybeSingle();
-  if (error || !data) {
+  if (error) {
+    // 読めないときに「無効なキー」と答えると、連携先がキーを捨てかねない。
+    console.error("[api-keys] キーを読めない:", error.message);
+    return { ok: false, response: apiError(503, "unavailable", "could not verify the API key; try again later") };
+  }
+  if (!data) {
     return { ok: false, response: apiError(401, "unauthorized", "invalid API key") };
   }
   // ハッシュ一致で引いているが、比較自体も定数時間で行う (多層防御)。
@@ -119,6 +131,15 @@ export async function authorizeApiKey(
       ),
     };
   }
+  const owner = await checkApiKeyOwner({
+    id: data.id as string,
+    owner_discord_id: data.owner_discord_id as string,
+    owner_roles: (data.owner_roles as string[] | null) ?? null,
+    owner_verified_at: (data.owner_verified_at as string | null) ?? null,
+  });
+  if (!owner.ok) {
+    return { ok: false, response: apiError(owner.status, owner.code, owner.message) };
+  }
   // last_used_at は best-effort。失敗しても応答は止めない。
   void supabase
     .from("api_keys")
@@ -130,6 +151,7 @@ export async function authorizeApiKey(
     principal: {
       keyId: data.id as string,
       ownerDiscordId: data.owner_discord_id as string,
+      ownerRoles: owner.roles,
       label: (data.label as string | null) ?? "",
       scopes,
     },
@@ -170,6 +192,11 @@ export async function issueApiKey(input: {
   return { id: data.id as string, plain, prefix, scopes };
 }
 
+/**
+ * 失効させる。返り値は、呼んだ後にそのキーが失効しているか (もう失効していた
+ * キーも true)。false = そのキーが無い。DB の失敗は投げる — 2026-12-23 までは
+ * 失敗も false で返り、画面は確かめずに「失効しました」と出していた。
+ */
 export async function revokeApiKey(id: string): Promise<boolean> {
   const supabase = createSupabaseServiceRoleClient();
   const { data, error } = await supabase
@@ -178,16 +205,34 @@ export async function revokeApiKey(id: string): Promise<boolean> {
     .eq("id", id)
     .is("revoked_at", null)
     .select("id");
-  return !error && (data?.length ?? 0) > 0;
+  if (error) throw new Error(`revokeApiKey failed: ${error.message}`);
+  if ((data?.length ?? 0) > 0) return true;
+  const { data: existing, error: readError } = await supabase
+    .from("api_keys")
+    .select("revoked_at")
+    .eq("id", id)
+    .maybeSingle();
+  if (readError) throw new Error(`revokeApiKey failed: ${readError.message}`);
+  return Boolean(existing?.revoked_at);
 }
 
+/** 一覧 (平文・ハッシュ・作った人のロールは含めない)。 */
 export async function listApiKeys() {
   const supabase = createSupabaseServiceRoleClient();
   const { data, error } = await supabase
     .from("api_keys")
-    .select("id, owner_discord_id, label, key_prefix, scopes, created_at, last_used_at, expires_at, revoked_at")
+    .select(
+      "id, owner_discord_id, owner_name, owner_roles, owner_verified_at, label, key_prefix, scopes, created_at, last_used_at, expires_at, revoked_at",
+    )
     .order("created_at", { ascending: false })
     .limit(200);
   if (error) throw new Error(`listApiKeys failed: ${error.message}`);
-  return data ?? [];
+  return (data ?? []).map(({ owner_roles, owner_verified_at, ...key }) => ({
+    ...key,
+    /** 最後の確かめで、作った人が管理者でなかった (= 今は断っている)。 */
+    owner_stopped: apiKeyOwnerStopped({
+      owner_roles: owner_roles as string[] | null,
+      owner_verified_at: owner_verified_at as string | null,
+    }),
+  }));
 }

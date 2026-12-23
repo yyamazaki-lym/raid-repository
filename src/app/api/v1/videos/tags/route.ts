@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, authorizeApiKey } from "@/lib/server/api-keys";
+import { loadContentScope } from "@/lib/server/api-content-scope";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import {
   LINK_TAG_MAX_LENGTH,
@@ -28,7 +29,8 @@ export const dynamic = "force-dynamic";
  *   { videoId?: string, url?: string, tags: string[] }
  *   { items: [{ videoId?: string, url?: string, tags: string[] }] }
  * videoId は category_links.id (UUID)、url は category_links.url の
- * 完全一致で引く (複数一致は曖昧としてエラー)。
+ * 完全一致で引く (複数一致は曖昧としてエラー)。キーを作った人が画面で見られない
+ * コンテンツ (ロール限定) の動画は、無いものとして扱う (2026-12-23)。
  *
  * 上限: 1 回 20 動画まで、1 動画あたりタグ 10 個まで (指定分)。
  * 検証は書き込み前に全件行い、1 件でも不正 (タグ名・動画不在・
@@ -116,13 +118,22 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
   const supabase = createSupabaseServiceRoleClient();
 
   // 対象動画の解決。1 件でも引けなければ全体を失敗させる (何も書かない)。
+  let hidden: Set<string>;
+  try {
+    hidden = new Set((await loadContentScope(auth.principal.ownerRoles)).hiddenIds);
+  } catch (err) {
+    return apiError(500, "internal", err instanceof Error ? err.message : "internal error");
+  }
   const resolved: ResolvedItem[] = [];
   for (const item of parsed.items) {
-    let query = supabase.from("category_links").select("id, url");
+    let query = supabase.from("category_links").select("id, url, category_id");
     query = item.videoId ? query.eq("id", item.videoId) : query.eq("url", item.url as string);
-    const { data, error } = await query.limit(2);
+    // 見られないコンテンツの分を除いてから、1 本に決まるかを見る。
+    const { data, error } = await query.limit(100);
     if (error) return apiError(500, "internal", error.message);
-    const rows = (data ?? []) as Array<{ id: string; url: string }>;
+    const rows = ((data ?? []) as Array<{ id: string; url: string; category_id: string }>).filter(
+      (r) => !hidden.has(r.category_id),
+    );
     if (rows.length === 0) {
       return apiError(
         400,

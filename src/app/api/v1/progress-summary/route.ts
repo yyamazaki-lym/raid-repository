@@ -7,6 +7,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** GET /api/v1/progress-summary?category=<slug> — カテゴリ別攻略進捗。 */
-export const GET = readApiRoute("read:practice", async (req: NextRequest) =>
-  getProgressSummary(req.nextUrl.searchParams.get("category")),
+export const GET = readApiRoute("read:practice", async (req: NextRequest, principal) =>
+  getProgressSummary(req.nextUrl.searchParams.get("category"), principal.ownerRoles),
 );

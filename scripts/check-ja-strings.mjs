@@ -67,7 +67,7 @@ const BASELINE = [
   ["src/lib/schedule/source-title.ts", 7, "A", "character-sheets のエラーページ / サービス名の文言。スケジュール名として採用しない値との突き合わせ"],
   ["src/components/portal/native-schedule/candidate-date-dialog.tsx", 8, "A", "sync 互換の rawDate 書式 'yyyy/MM/dd(曜) HH:MM~HH:MM' を組む"],
   ["src/lib/link-tags.ts", 7, "A", "DB に保存するタグ label の候補 (既存タグと一致させる必要がある)"],
-  ["src/app/api/v1/memos/route.ts", 1, "A", "外部連携メモの author_name 既定値 '外部連携' (DB に保存される表示名。キーの label が無いときの固定値)"],
+  ["src/app/api/v1/memos/route.ts", 3, "A", "外部連携メモの author_name 既定値 '外部連携' (DB に保存される表示名。キーの label が無いときの固定値) と、運用者向けの記録 2 件"],
 
   // ── B. 日本語側が正で、表示用の英語は別に持つ ───────────────────────
   ["src/lib/schedule/attendance-ui.ts", 22, "B", "記号キーは character-sheets 側の値。ラベルは ATT_LABEL_DICT_EN と getAttendanceLabel(locale) で切替"],

@@ -7,6 +7,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** GET /api/v1/mitigation?category=<slug> — 軽減表。 */
-export const GET = readApiRoute("read:mitigation", async (req: NextRequest) =>
-  getMitigationSheet(req.nextUrl.searchParams.get("category")),
+export const GET = readApiRoute("read:mitigation", async (req: NextRequest, principal) =>
+  getMitigationSheet(req.nextUrl.searchParams.get("category"), principal.ownerRoles),
 );

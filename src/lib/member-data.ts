@@ -8,7 +8,7 @@
  * 既定は残す。削除ダイアログで件数を見せ、管理者が選んだときだけ消す。
  *
  * - `delete`: その人だけの記録 (既読・週制限チェック・オンボーディング・
- *   出席の実績・自分用の注釈) → 行ごと消す
+ *   出席の実績・自分用の注釈・その人が作った外部連携のキー) → 行ごと消す
  * - `detach`: 固定で共有している記録 (チームの注釈・日付メモ) → 行は残し、
  *   書いた人の ID だけ外す (NULL)。日付メモは author_name が残るので
  *   誰が書いたかは読める。NULL の日付メモは「編集は admin だけ / 削除は
@@ -25,6 +25,7 @@ export type MemberDataTarget = {
     | "onboarding"
     | "attendanceActuals"
     | "selfNotes"
+    | "apiKeys"
     | "teamNotesAuthor"
     | "memoAuthor";
   table: string;
@@ -41,6 +42,9 @@ export const MEMBER_DATA_TARGETS: readonly MemberDataTarget[] = [
   { id: "attendanceActuals", table: "fflogs_attendance_actuals", column: "discord_user_id", action: "delete" },
   // 自分用の注釈は scope='self' の行だけが discord_user_id を持つ。
   { id: "selfNotes", table: "fflogs_pull_notes", column: "discord_user_id", action: "delete", filter: { column: "scope", value: "self" } },
+  // 外部連携のキー (2026-12-23)。キーはその人の ID でメモを書くので、残すと
+  // 消した後にまた ID つきの行が増える。
+  { id: "apiKeys", table: "api_keys", column: "owner_discord_id", action: "delete" },
   { id: "teamNotesAuthor", table: "fflogs_pull_notes", column: "created_by_id", action: "detach", filter: { column: "scope", value: "team" } },
   { id: "memoAuthor", table: "schedule_session_memos", column: "author_user_id", action: "detach" },
 ];

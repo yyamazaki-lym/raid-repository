@@ -884,6 +884,11 @@ CREATE TRIGGER set_updated_at_schedule_session_memos
 -- 書き換えた場合もトリガーが走るよう、下の列の一覧に `created_at` を足した)。
 -- データの取り込み (service role) は書き出した作成日時をそのまま戻せるよう
 -- 対象外のまま。
+--
+-- 2026-12-23: **外部連携からの追加 (`add_schedule_memo_from_api`) にも、1 人あたりの
+-- 総数・合計文字数の上限を掛ける。** 外部連携は service role で書くので、上の
+-- 「ブラウザからの書き込み」に当たらず、総数の上限だけ効いていなかった。取り込みと
+-- 見分けるため、下の関数が取引の間だけ印 (`app.memo_from_api`) を立てる。
 CREATE OR REPLACE FUNCTION public.schedule_session_memos_enforce_limit()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -895,6 +900,8 @@ DECLARE
   total_chars bigint;
   -- ブラウザから直接書いたとき。関数 (DEFINER) の中と取り込み (service role) は別のロール。
   from_client boolean := current_user = 'authenticated';
+  -- 外部連携の API から足したとき (`add_schedule_memo_from_api` が立てる印)。
+  from_api boolean := coalesce(current_setting('app.memo_from_api', true), '') = 'on';
 BEGIN
   -- RB-2: 作成日時はブラウザに決めさせない (取り込みは対象外)。
   IF from_client THEN
@@ -936,7 +943,7 @@ BEGIN
         USING ERRCODE = 'check_violation', DETAIL = 'limit=10';
     END IF;
   END IF;
-  IF from_client THEN
+  IF from_client OR from_api THEN
     PERFORM pg_advisory_xact_lock(
       hashtextextended('schedule_session_memos:' || NEW.author_user_id, 0)
     );
@@ -961,6 +968,44 @@ CREATE TRIGGER schedule_session_memos_limit
   BEFORE INSERT OR UPDATE OF raw_date, author_user_id, body, created_at
   ON public.schedule_session_memos
   FOR EACH ROW EXECUTE FUNCTION public.schedule_session_memos_enforce_limit();
+
+-- 2026-12-23: 外部連携 (`POST /api/v1/memos`) の書き込み口。メモを 1 件足すだけの
+-- 関数で、上のトリガーに「外部連携から」と伝える印を、この取引の間だけ立てる
+-- (直接 INSERT すると取り込みと見分けられず、総数の上限が掛からない)。
+-- 呼べるのは service role (`src/app/api/v1/memos/route.ts`) だけ。
+CREATE OR REPLACE FUNCTION public.add_schedule_memo_from_api(
+  p_raw_date       text,
+  p_body           text,
+  p_author_name    text,
+  p_author_user_id text
+)
+RETURNS public.schedule_session_memos
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  created public.schedule_session_memos;
+BEGIN
+  -- 数える相手が決まらない追加は受けない (NULL だと誰の上限にも数えられない)。
+  IF p_author_user_id IS NULL OR p_author_user_id = '' THEN
+    RAISE EXCEPTION 'memo_author_required'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  PERFORM set_config('app.memo_from_api', 'on', true);
+  INSERT INTO public.schedule_session_memos (raw_date, body, author_name, author_user_id)
+  VALUES (p_raw_date, p_body, p_author_name, p_author_user_id)
+  RETURNING * INTO created;
+  PERFORM set_config('app.memo_from_api', '', true);
+  RETURN created;
+END
+$fn$;
+
+REVOKE EXECUTE ON FUNCTION
+  public.add_schedule_memo_from_api(text, text, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION
+  public.add_schedule_memo_from_api(text, text, text, text)
+  TO service_role;
 
 -- ---- 5d-pre. category_macros (in-game text macros per category) ------
 -- FF14 chat-window macros (`/p ...` / `/say ...` style payloads) that
@@ -4534,6 +4579,19 @@ CREATE TABLE IF NOT EXISTS public.api_keys (
 );
 CREATE INDEX IF NOT EXISTS api_keys_owner_idx
   ON public.api_keys(owner_discord_id, created_at DESC);
+
+-- 2026-12-23: キーを作った人の確かめの結果 (`src/lib/server/api-key-owner.ts`)。
+-- キーは、作った人が Discord サーバーのメンバーで管理者のロールを持つ間だけ使える。
+-- 確かめるのはキーが使われたときで、結果をここに持つ:
+-- - `owner_roles`: 最後に確かめたときのロール (サーバーを抜けていれば空の配列)。
+--   ロール限定のコンテンツを外部連携に返すかの判定にも使う
+-- - `owner_verified_at`: 最後に Discord から答えが返った時刻。NULL = まだ確かめて
+--   いない (次に使われたときに確かめる)
+-- - `owner_name`: 一覧に出す名前 (サーバーでの表示名)
+ALTER TABLE public.api_keys
+  ADD COLUMN IF NOT EXISTS owner_roles       text[],
+  ADD COLUMN IF NOT EXISTS owner_verified_at timestamptz,
+  ADD COLUMN IF NOT EXISTS owner_name        text;
 
 ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
 

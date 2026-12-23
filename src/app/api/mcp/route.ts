@@ -6,19 +6,19 @@ import {
   type ApiKeyPrincipal,
   type ReadScope,
 } from "@/lib/server/api-keys";
+import { ReadApiInputError, dateArg, stringArg } from "@/lib/read-api-input";
 import {
   getLootHistory,
   getMitigationSheet,
   getProgressSummary,
-  getSchedule,
   listCategories,
   listMemos,
   listPracticeSessions,
   listPulls,
   listVideos,
   searchDocs,
-  validDate,
 } from "@/lib/server/read-api";
+import { getSchedule } from "@/lib/server/read-api-schedule";
 
 /**
  * Muse 連携 MCP サーバー (Streamable HTTP の最小実装)。
@@ -40,7 +40,6 @@ type ToolDef = {
   run: (args: Record<string, unknown>, principal: ApiKeyPrincipal) => Promise<unknown>;
 };
 
-const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const num = (v: unknown, fallback: number): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback;
 
@@ -50,7 +49,7 @@ const TOOLS: ToolDef[] = [
     description: "コンテンツ (カテゴリ) 一覧を返す",
     scope: "read:practice",
     inputSchema: { type: "object", properties: {} },
-    run: async () => listCategories(),
+    run: async (_args, principal) => listCategories(principal.ownerRoles),
   },
   {
     name: "list_practice_sessions",
@@ -66,11 +65,12 @@ const TOOLS: ToolDef[] = [
         offset: { type: "number" },
       },
     },
-    run: async (args) =>
+    run: async (args, principal) =>
       listPracticeSessions({
-        from: validDate(str(args.from)),
-        to: validDate(str(args.to)),
-        categorySlug: str(args.category),
+        from: dateArg(args, "from"),
+        to: dateArg(args, "to"),
+        categorySlug: stringArg(args, "category"),
+        viewerRoles: principal.ownerRoles,
         page: {
           limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
           offset: Math.max(0, Math.floor(num(args.offset, 0))),
@@ -85,7 +85,8 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: { category: { type: "string", description: "カテゴリ slug (省略で全件)" } },
     },
-    run: async (args) => getProgressSummary(str(args.category)),
+    run: async (args, principal) =>
+      getProgressSummary(stringArg(args, "category"), principal.ownerRoles),
   },
   {
     name: "list_pulls",
@@ -105,10 +106,11 @@ const TOOLS: ToolDef[] = [
     },
     run: async (args, principal) =>
       listPulls({
-        categorySlug: str(args.category),
-        date: validDate(str(args.date)),
-        from: validDate(str(args.from)),
-        to: validDate(str(args.to)),
+        categorySlug: stringArg(args, "category"),
+        date: dateArg(args, "date"),
+        from: dateArg(args, "from"),
+        to: dateArg(args, "to"),
+        viewerRoles: principal.ownerRoles,
         page: {
           limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
           offset: Math.max(0, Math.floor(num(args.offset, 0))),
@@ -120,17 +122,18 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "get_schedule",
-    description: "今後のスケジュールと出席状況",
+    description:
+      "これからの予定と出席 (sessions) と、過去の開催日と出欠 (pastSessions。同期式のときだけ)。境目は日本時間の今日 0:00",
     scope: "read:schedule",
     inputSchema: {
       type: "object",
       properties: {
-        from: { type: "string", description: "開始日 YYYY-MM-DD" },
+        from: { type: "string", description: "開始日 YYYY-MM-DD (既定は日本時間の今日)" },
         days: { type: "number", description: "何日先まで (既定30)" },
       },
     },
     run: async (args) =>
-      getSchedule({ from: validDate(str(args.from)), days: num(args.days, 30) }),
+      getSchedule({ from: dateArg(args, "from"), days: num(args.days, 30) }),
   },
   {
     name: "get_mitigation_sheet",
@@ -140,7 +143,8 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: { category: { type: "string", description: "カテゴリ slug" } },
     },
-    run: async (args) => getMitigationSheet(str(args.category)),
+    run: async (args, principal) =>
+      getMitigationSheet(stringArg(args, "category"), principal.ownerRoles),
   },
   {
     name: "get_loot_history",
@@ -155,10 +159,11 @@ const TOOLS: ToolDef[] = [
         offset: { type: "number" },
       },
     },
-    run: async (args) =>
+    run: async (args, principal) =>
       getLootHistory({
-        categorySlug: str(args.category),
-        status: str(args.status),
+        categorySlug: stringArg(args, "category"),
+        status: stringArg(args, "status"),
+        viewerRoles: principal.ownerRoles,
         page: {
           limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
           offset: Math.max(0, Math.floor(num(args.offset, 0))),
@@ -184,12 +189,13 @@ const TOOLS: ToolDef[] = [
     },
     run: async (args, principal) =>
       listVideos({
-        categorySlug: str(args.category),
-        kind: str(args.kind),
-        tag: str(args.tag),
+        categorySlug: stringArg(args, "category"),
+        kind: stringArg(args, "kind"),
+        tag: stringArg(args, "tag"),
         favorite: typeof args.favorite === "boolean" ? args.favorite : null,
-        q: str(args.q),
+        q: stringArg(args, "q"),
         ownerDiscordId: principal.ownerDiscordId,
+        viewerRoles: principal.ownerRoles,
         page: {
           limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
           offset: Math.max(0, Math.floor(num(args.offset, 0))),
@@ -210,14 +216,20 @@ const TOOLS: ToolDef[] = [
         offset: { type: "number" },
       },
     },
-    run: async (args) => {
+    run: async (args, principal) => {
+      const q = stringArg(args, "q");
       const page = {
         limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
         offset: Math.max(0, Math.floor(num(args.offset, 0))),
       };
       const [docs, memos] = await Promise.all([
-        searchDocs({ categorySlug: str(args.category), q: str(args.q), page }),
-        listMemos({ q: str(args.q), page: { limit: 20, offset: 0 } }),
+        searchDocs({
+          categorySlug: stringArg(args, "category"),
+          q,
+          page,
+          viewerRoles: principal.ownerRoles,
+        }),
+        listMemos({ q, page: { limit: 20, offset: 0 } }),
       ]);
       return { ...docs, memos: memos.memos, memosTotal: memos.total };
     },
@@ -279,7 +291,7 @@ export async function POST(req: NextRequest) {
     });
   }
   if (method === "tools/call") {
-    const name = str(params?.name);
+    const name = typeof params?.name === "string" && params.name ? params.name : null;
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) return rpcError(id, -32602, `unknown tool: ${name ?? ""}`);
     const auth = await authorizeReadApi(req, tool.scope);
@@ -296,6 +308,8 @@ export async function POST(req: NextRequest) {
         isError: false,
       });
     } catch (err) {
+      // 引数の誤り (日付の形など)。絞り込みを外した結果を返さない。
+      if (err instanceof ReadApiInputError) return rpcError(id, -32602, err.message);
       return rpcResult(id, {
         content: [
           { type: "text", text: err instanceof Error ? err.message : "internal error" },

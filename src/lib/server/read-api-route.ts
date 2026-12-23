@@ -1,5 +1,6 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
+import { ReadApiInputError } from "@/lib/read-api-input";
 import {
   apiError,
   authorizeReadApi,
@@ -22,6 +23,7 @@ export function readApiRoute<T>(
         { headers: { "Cache-Control": "no-store" } },
       );
     } catch (err) {
+      if (err instanceof ReadApiInputError) return apiError(400, "bad_request", err.message);
       return apiError(500, "internal", err instanceof Error ? err.message : "internal error");
     }
   };
