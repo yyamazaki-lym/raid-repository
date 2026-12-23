@@ -216,8 +216,9 @@ MCP に書き込みツールは出さない。
 
   自動のときも、次のものは公開せず、承認待ちの下書きに残す（応答の `status` が
   `draft`、`warnings` に `needs_approval`）:
-  文にメンバーの名前に当たる語がある・確かめられない / 同じ `subject` のメモを管理者が
-  前に却下か取り下げている / 公開中のメモを管理者が直している / 設定を読めない。
+  文か `generator` にメンバーの名前に当たる語がある・確かめられない（名簿が空のときも）/
+  同じ `subject` のメモを管理者が前に却下・取り下げ・削除している / 公開中のメモを管理者が
+  直している / 設定を読めない。
 
   ```json
   {
@@ -272,7 +273,7 @@ MCP に書き込みツールは出さない。
   `reviewedAt` は `null`。`q` は題名・要約・項目・長文の部分一致。
   `status=draft` / `archived` は `write:analysis` も持つキーに、**自分が送った分
   だけ**を返す（`archived` には `archivedReason` = `rejected` / `withdrawn` /
-  `replaced` と、却下の理由 `reviewNote` が付く）。Discord ID は返さない
+  `replaced` と、却下の理由 `reviewNote` が付く。管理者が中身を消したものは題名と要約が `-`）。Discord ID は返さない
 - `POST` / `DELETE /api/v1/videos/tags` の body は単体
   `{ "videoId": "<category_links.id>", "tags": ["P4", "pov:ピクト"] }`
   （`videoId` の代わりに `url` の完全一致でも可）と、一括

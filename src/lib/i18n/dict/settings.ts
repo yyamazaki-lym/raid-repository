@@ -1104,7 +1104,7 @@ export const ja = {
       mode === "auto" ? "届いたら自動で公開する" : "管理者が承認してから公開する",
     approvalHint: (mode: "auto" | "manual"): string =>
       mode === "auto"
-        ? "メンバーの名前が入っているもの、前に却下か取り下げをした日・週のもの、公開中の文を管理者が直しているものは、公開せずに承認待ちに残します。"
+        ? "メンバーの名前が入っているもの、前に却下・取り下げ・削除をした日や週のもの、公開中の文を管理者が直しているものは、公開せずに承認待ちに残します。メンバーの名簿が空のときは、名前を確かめられないので、全部が承認待ちになります。"
         : "練習ログの画面で承認するまで、メンバーには見えません。",
     approvalNote: "切り替えても、もう承認待ちになっている分は、そのままでは公開されません。",
     approvalSaved: "分析の公開の決め方を変えました",
@@ -2143,7 +2143,7 @@ export const en: SettingsMessages = {
       mode === "auto" ? "Publish automatically on arrival" : "Publish after an admin approves",
     approvalHint: (mode) =>
       mode === "auto"
-        ? "Memos that contain member names, memos for a day or week whose memo was rejected or withdrawn before, and memos that would replace text an admin edited are not published and wait for approval."
+        ? "Memos that contain member names, memos for a day or week whose memo was rejected, withdrawn or deleted before, and memos that would replace text an admin edited are not published and wait for approval. If the member list is empty, names cannot be checked, so every memo waits."
         : "Members see nothing until an admin approves the memo on the practice log screen.",
     approvalNote: "Switching does not publish memos that are already waiting for approval.",
     approvalSaved: "Changed how AI analysis is published",

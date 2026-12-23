@@ -948,6 +948,8 @@ try {
     };
     check("自動でも、下書きのまま残して理由を返すもの", Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v.seen])), Object.fromEntries(Object.keys(held).map((k) => [k, OPEN_DRAFT])));
     check("  └ 名前がある・名前を確かめられない", [(await publish(real, { ...INPUT, summary: "旧たろうの位置" })).seen, (await publish(real, INPUT, { fail: (q) => q.table === "native_schedule_members" })).seen], [[201, "draft", ["member_name", "needs_approval"], false], [201, "draft", ["member_name_unchecked", "needs_approval"], false]]);
+    const NO_ROSTER = { tables: { native_schedule_members: [{ display_name: "位", fflogs_character_name: null, schedule_aliases: null }] } };
+    check("  └ 名簿に探せる名前が無い・出力元の名前に入っている", [(await publish(real, INPUT, NO_ROSTER)).seen, (await publish(real, { ...INPUT, generator: "たろうの Muse" })).seen], [[201, "draft", ["member_name_unchecked", "needs_approval"], false], [201, "draft", ["member_name", "needs_approval"], false]]);
     const late = [];
     for (const got of [{ data: null, error: { message: "relation secret_table" } }, { data: "changed", error: null }]) {
       const x = await publish(real, INPUT, { rpc: rpcOf(got) });
@@ -1082,8 +1084,23 @@ try {
     check("  └ 見た内容と違えば書かず、失敗を返す", [moved.r.ok, moved.row(MEMO.draft).status], [false, "draft"]);
     const withdraw = await act(real, "withdrawAnalysisMemoAction", { id: MEMO.approved, note: "" });
     check("取り下げは承認済みだけ", [withdraw.r.ok, withdraw.row(MEMO.approved).archived_reason, (await act(real, "withdrawAnalysisMemoAction", { id: MEMO.draft, note: "" })).r.ok], [true, "withdrawn", false]);
-    const removed = await act(real, "deleteAnalysisMemoAction", MEMO.approved);
-    check("完全な削除は、その 1 件だけ", [removed.r.ok, removed.row(MEMO.approved) ?? null, removed.row(MEMO.draft)?.id], [true, null, MEMO.draft]);
+    const gone = (r) => [r.status, r.archived_reason, r.title, r.summary, r.findings, r.body, r.generator, r.review_note, r.subject_key, r.content_hash === HASH];
+    const erase = {};
+    for (const [name, id] of [["承認済み", MEMO.approved], ["下書き", MEMO.draft], ["却下済み", MEMO.rejected]]) {
+      const x = await act(real, "deleteAnalysisMemoAction", id);
+      erase[name] = [x.r.ok, gone(x.row(id)), x.writes.length];
+    }
+    check("完全な削除は、文を全部消し、対象の日と断ったことだけを残す", erase, {
+      承認済み: [true, ["archived", "withdrawn", "-", "-", [], null, "-", null, "2026-12-15", true], 1],
+      下書き: [true, ["archived", "rejected", "-", "-", [], null, "-", null, "2026-12-22", true], 1],
+      却下済み: [true, ["archived", "rejected", "-", "-", [], null, "-", null, "2026-12-08", true], 1],
+    });
+    const whole = [];
+    for (const over of [{ archived_reason: "replaced" }, { archived_reason: "withdrawn", title: "-", summary: "-", findings: [] }]) {
+      const { db } = stage(memoTables({ analysis_memos: [memoRow(MEMO.approved, { status: "archived", ...over }), memoRow(MEMO.draft)] }));
+      whole.push([(await real.memoActions.deleteAnalysisMemoAction(MEMO.approved)).ok, db.tables.analysis_memos.map((r) => r.id)]);
+    }
+    check("  └ 置き換わった旧版と、中身を消した行は、行ごと消える (ほかの行は残る)", whole, [[true, [MEMO.draft]], [true, [MEMO.draft]]]);
     const denied = [];
     for (const [name, input] of [
       ["rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, note: "" }],

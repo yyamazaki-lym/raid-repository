@@ -18,8 +18,8 @@ import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
  * 自動のときも、次のものは公開せず、承認待ちの下書きのまま残す:
  *
  * - 文にメンバーの名前に当たる語がある・確かめられなかった
- * - 同じ対象のメモを、管理者が前に却下か取り下げている (断ったものを、少し書き
- *   換えた送り直しで戻さない)
+ * - 同じ対象のメモを、管理者が前に却下・取り下げ・削除している (断ったものを、少し
+ *   書き換えた送り直しで戻さない。削除も対象の日の行を残すので、ここで分かる)
  * - 公開中のメモを管理者が直している (置き換えると、直した文が消える)
  * - 設定や前のメモを読めない (分からないときは、見せない側に倒す)
  *
@@ -53,7 +53,7 @@ export async function autoPublishAnalysisMemo(input: {
     if (pastError) throw new Error(pastError.message);
     const rows = (past ?? []) as { status: string; archived_reason: string | null; edited: boolean }[];
     if (rows.some((r) => r.archived_reason === "rejected" || r.archived_reason === "withdrawn")) {
-      return hold("an earlier memo for this subject was rejected or withdrawn");
+      return hold("an earlier memo for this subject was rejected, withdrawn or deleted");
     }
     if (rows.some((r) => r.status === "approved" && r.edited)) {
       return hold("an admin edited the published memo for this subject");

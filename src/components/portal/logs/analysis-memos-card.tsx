@@ -288,7 +288,7 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
       }
     });
   const toggle = () => {
-    if (!open && !detail && !loading) load();
+    if (!open && !detail && !loading && !memo.erased) load();
     setOpen(!open);
   };
 
@@ -321,9 +321,11 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
               </span>
             )}
           </span>
-          <span className="text-[13px] leading-snug font-medium break-words text-foreground/90">{memo.title}</span>
+          <span className="text-[13px] leading-snug font-medium break-words text-foreground/90">
+            {memo.erased ? t.erasedTitle : memo.title}
+          </span>
           {/* 開いた後は下に全文が出るので、畳んでいる間だけ出す。 */}
-          {!open && (
+          {!open && !memo.erased && (
             <span className="line-clamp-2 text-[12px] leading-relaxed break-words text-muted-foreground">
               {memo.summary}
             </span>
@@ -332,7 +334,12 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
       </button>
       {/* 開いた後は隠すだけにする (直しかけの文を、畳んだだけで捨てない)。 */}
       <div id={panelId} hidden={!open} className="border-t border-border/30 px-2.5 py-2.5">
-        {detail ? (
+        {memo.erased ? (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-[12px] leading-relaxed text-muted-foreground">{t.erasedHint}</p>
+            <DeleteMemoButton memo={memo} />
+          </div>
+        ) : detail ? (
           <div className="flex flex-col gap-3">
             <MemoStats detail={detail} />
             {isDraft ? (
@@ -347,7 +354,7 @@ function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }
             {isAdmin && !isDraft && (
               <div className="flex flex-wrap items-start gap-2 border-t border-border/30 pt-2">
                 {memo.status === "approved" && <WithdrawMemoForm id={memo.id} />}
-                <DeleteMemoButton id={memo.id} />
+                <DeleteMemoButton memo={memo} />
               </div>
             )}
           </div>

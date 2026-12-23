@@ -8,6 +8,8 @@ import {
   analysisMemoText,
   isAnalysisMemoKind,
   isAnalysisMemoStatus,
+  isCheckableName,
+  isErasedMemo,
   memberNamesIn,
   parseAnalysisMemoInput,
   readStoredFindings,
@@ -106,8 +108,11 @@ async function periodStats(
   return sumAnalysisMemoStats(sessions);
 }
 
-/** 文の中の、メンバーの名前に当たる語。読めなければ投げる。 */
-async function memberNamesFound(content: AnalysisMemoContent): Promise<string[]> {
+/**
+ * 文の中の、メンバーの名前に当たる語。名簿を読めなければ投げ、名簿に探せる名前が
+ * 1 つも無ければ null (「名前は無かった」と区別する)。
+ */
+async function memberNamesFound(content: AnalysisMemoContent, extra = ""): Promise<string[] | null> {
   const { data, error } = await createSupabaseServiceRoleClient()
     .from("native_schedule_members")
     .select("display_name, fflogs_character_name, schedule_aliases");
@@ -117,7 +122,7 @@ async function memberNamesFound(content: AnalysisMemoContent): Promise<string[]>
       (v): v is string => typeof v === "string",
     ),
   );
-  return memberNamesIn(content, names);
+  return names.some(isCheckableName) ? memberNamesIn(content, names, extra) : null;
 }
 
 export type AnalysisMemoWarning = { code: string; message: string };
@@ -163,7 +168,7 @@ export async function receiveAnalysisMemo(
         return null;
       },
     ),
-    memberNamesFound(input).catch((err) => {
+    memberNamesFound(input, input.generator).catch((err) => {
       console.warn("[analysis-memos] 名前を確かめられない:", err);
       return null;
     }),
@@ -364,6 +369,8 @@ export type AnalysisMemoMeta = {
   edited: boolean;
   /** 人の確かめを通らずに、自動で公開したか。 */
   autoPublished: boolean;
+  /** 管理者が中身を消した (対象の日だけが残っている)。 */
+  erased: boolean;
   updatedAt: string;
   /** 公開していないメモだけ (管理者にしか渡さない)。 */
   archivedReason: AnalysisMemoArchivedReason | null;
@@ -406,6 +413,7 @@ function toMeta(r: Row): AnalysisMemoMeta {
     dataAsOf: r.data_as_of as string,
     edited: r.edited === true,
     autoPublished: isAutoPublished(r),
+    erased: isErasedMemo(r as { status: unknown; title: unknown; summary: unknown }),
     updatedAt: r.updated_at as string,
     archivedReason: (r.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
     reviewNote: (r.review_note as string | null) ?? null,
@@ -509,6 +517,7 @@ export type AnalysisMemoDetail = {
 export type StoredAnalysisMemo = {
   id: string;
   status: AnalysisMemoStatus;
+  archivedReason: AnalysisMemoArchivedReason | null;
   contentHash: string;
   content: AnalysisMemoContent;
 };
@@ -520,7 +529,7 @@ export type StoredAnalysisMemo = {
 async function readVisibleMemo(id: string, viewer: { roles: readonly string[]; isAdmin: boolean }) {
   const { data, error } = await createSupabaseServiceRoleClient()
     .from(TABLE)
-    .select("id, category_id, kind, subject_key, status, title, summary, findings, body, content_hash, pulls_at_post")
+    .select("id, category_id, kind, subject_key, status, archived_reason, title, summary, findings, body, content_hash, pulls_at_post")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -540,6 +549,7 @@ export async function readStoredAnalysisMemo(
   return {
     id,
     status: got.row.status as AnalysisMemoStatus,
+    archivedReason: (got.row.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
     contentHash: got.row.content_hash as string,
     content: contentOf(got.row),
   };
@@ -565,7 +575,7 @@ export async function readAnalysisMemoDetail(
       : null,
     forReview
       ? memberNamesFound(content).then(
-          (names) => names.slice(0, NAME_WARNING_MAX),
+          (names) => names?.slice(0, NAME_WARNING_MAX) ?? null,
           (err) => {
             console.warn("[analysis-memos] 名前を確かめられない:", err);
             return null;

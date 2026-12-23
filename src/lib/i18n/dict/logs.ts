@@ -694,7 +694,7 @@ export const ja = {
     // 管理者
     draftsTitle: "承認待ちの下書き",
     draftsHint:
-      "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。自動で公開する設定でも、メンバーの名前が入っているもの、前に却下か取り下げをした日・週のもの、公開中の文を管理者が直しているものは、ここに残ります。",
+      "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。自動で公開する設定でも、メンバーの名前が入っているもの、前に却下・取り下げ・削除をした日や週のもの、公開中の文を管理者が直しているものは、ここに残ります。",
     archivedTitle: "公開していないメモ",
     archivedHint: "却下・取り下げ・新しい版に置き換わったもの。新しい方から 30 件まで、管理者にだけ見えます。",
     reasonRejected: "却下",
@@ -725,7 +725,13 @@ export const ja = {
     delete: "完全に消す",
     deleteConfirmTitle: "この分析メモを完全に消しますか？",
     deleteConfirm:
-      "記録ごと消えて、元に戻せません。同じ内容がもう一度届くと、新しい下書きとして入ります。公開をやめるだけなら、却下か取り下げを使ってください。",
+      "文は全部消えて、元に戻せません。同じ日・週の分析がまた届いたときに自動で公開しないように、対象の日と消したことだけを「公開していないメモ」に残します。公開をやめるだけなら、却下か取り下げを使ってください。",
+    deleteReplacedConfirm: "新しい版に置き換わった旧版を、記録ごと消します。元に戻せません。",
+    deleteErasedConfirm:
+      "残っていた記録も消します。元に戻せません。この日・週の分析がまた届くと、自動で公開する設定では、承認なしで公開されるようになります。",
+    erasedTitle: "中身を消した分析",
+    erasedHint:
+      "文は残っていません。この日・週の分析がまた届いても自動で公開しないように、消したことだけを残しています。",
     toastDeleted: "分析メモを消しました",
     actionFailed: (reason: string): string => `操作できませんでした: ${reason}`,
   },
@@ -1363,7 +1369,7 @@ export const en: LogsMessages = {
       `Logs for this period changed after the memo arrived (${then} ${plural(then, "pull", "pulls")} then, ${now} now)`,
     draftsTitle: "Drafts waiting for approval",
     draftsHint:
-      "Only admins see these. Choose which findings to keep, edit the text, then approve. Even with automatic publishing, memos that contain member names, memos for a day or week whose memo was rejected or withdrawn before, and memos that would replace text an admin edited stay here.",
+      "Only admins see these. Choose which findings to keep, edit the text, then approve. Even with automatic publishing, memos that contain member names, memos for a day or week whose memo was rejected, withdrawn or deleted before, and memos that would replace text an admin edited stay here.",
     archivedTitle: "Unpublished memos",
     archivedHint: "Rejected, withdrawn or replaced by a newer version. The latest 30 at most, visible to admins only.",
     reasonRejected: "Rejected",
@@ -1394,7 +1400,13 @@ export const en: LogsMessages = {
     delete: "Delete permanently",
     deleteConfirmTitle: "Delete this analysis memo permanently?",
     deleteConfirm:
-      "The record is removed and cannot be restored. If the same content arrives again, it becomes a new draft. To only stop publishing it, reject or withdraw it instead.",
+      "All of its text is removed and cannot be restored. Only the day or week and the fact that it was deleted stay under “Unpublished memos”, so that a new memo for the same period is not published automatically. To only stop publishing it, reject or withdraw it instead.",
+    deleteReplacedConfirm: "This removes the record of an older version that was replaced. It cannot be restored.",
+    deleteErasedConfirm:
+      "This removes the remaining record too. It cannot be restored. If a new memo for this day or week arrives, automatic publishing will publish it without approval.",
+    erasedTitle: "Deleted analysis",
+    erasedHint:
+      "No text is left. Only the fact that it was deleted is kept, so that a new memo for this day or week is not published automatically.",
     toastDeleted: "Deleted the analysis memo",
     actionFailed: (reason) => `Could not complete the action: ${reason}`,
   },

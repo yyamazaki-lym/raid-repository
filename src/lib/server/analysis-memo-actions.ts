@@ -4,8 +4,10 @@ import { revalidatePath } from "next/cache";
 import {
   ANALYSIS_MEMO_APPROVAL_KEY,
   ANALYSIS_MEMO_LIMITS,
+  ERASED_TEXT,
   applyAnalysisMemoReview,
   isAnalysisMemoApproval,
+  isErasedMemo,
   parseAnalysisMemoApproval,
   type AnalysisMemoApproval,
 } from "@/lib/analysis-memo";
@@ -160,15 +162,38 @@ export async function withdrawAnalysisMemoAction(input: {
   return archive(got, "approved", "withdrawn", input.note, got.memo.contentHash);
 }
 
-/** 完全に消す (名前が混ざっていたときなど)。元に戻せない。 */
+/**
+ * 完全に消す (名前が混ざっていたときなど)。元に戻せない。
+ *
+ * 文は全部消すが、**対象の日と「消した」ことは行として残す**。行ごと消すと、同じ
+ * 日・週の送り直しが自動で公開される。新しい版に置き換わった旧版 (断ったのでは
+ * ない) と、もう中身を消した行は、行ごと消す。
+ */
 export async function deleteAnalysisMemoAction(id: string): Promise<WriteResult> {
   const got = await loadForAdmin(id);
   if (!got.ok) return got;
-  const { data, error } = await createSupabaseServiceRoleClient()
-    .from("analysis_memos")
-    .delete()
-    .eq("id", got.memo.id)
-    .select("id");
+  const { memo, user } = got;
+  const table = createSupabaseServiceRoleClient().from("analysis_memos");
+  const erased = isErasedMemo({ status: memo.status, ...memo.content });
+  const { data, error } =
+    erased || memo.archivedReason === "replaced"
+      ? await table.delete().eq("id", memo.id).select("id")
+      : await table
+          .update({
+            status: "archived",
+            archived_reason: memo.archivedReason ?? (memo.status === "draft" ? "rejected" : "withdrawn"),
+            title: ERASED_TEXT,
+            summary: ERASED_TEXT,
+            findings: [],
+            body: null,
+            generator: ERASED_TEXT,
+            review_note: null,
+            edited: false,
+            reviewed_by_id: user.discordId,
+            reviewed_at: new Date().toISOString(),
+          })
+          .eq("id", memo.id)
+          .select("id");
   if (error) return { ok: false, reason: dbError("分析メモの削除", error) };
   if ((data ?? []).length === 0) return { ok: false, reason: NOT_FOUND };
   revalidateQuietly();

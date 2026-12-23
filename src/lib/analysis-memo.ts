@@ -103,6 +103,16 @@ export function parseAnalysisMemoApproval(raw: string | null): AnalysisMemoAppro
  */
 export const AUTO_PUBLISH_REVIEWER = "auto";
 
+/**
+ * 管理者が完全に消したメモの、題名と要約の値。中身は残さず、対象の日と「消した」ことだけを
+ * archived の行として残す (行ごと消すと、同じ対象の送り直しが自動で公開される)。
+ */
+export const ERASED_TEXT = "-";
+
+export function isErasedMemo(row: { status: unknown; title: unknown; summary: unknown }): boolean {
+  return row.status === "archived" && row.title === ERASED_TEXT && row.summary === ERASED_TEXT;
+}
+
 // ---- 上限 -------------------------------------------------------------------
 
 /**
@@ -410,16 +420,26 @@ export function analysisMemoText(content: AnalysisMemoContent): string {
 /**
  * 文に含まれるメンバーの名前。分析はジョブ名までで、プレイヤー名を書かない決まり
  * だが、機械では確かめ切れない (呼び名・一部だけの名前)。承認する人への注意に使う。
- * 1 文字の名前は、ふつうの文にも当たるので見ない。
+ * 1 文字の名前は、ふつうの文にも当たるので見ない (`isCheckableName`)。
+ * 全角と半角・大文字と小文字・見えない文字の違いはそろえてから比べる。
+ * `extra` は、中身のほかにメンバーに見せる文 (出力元の名前)。
  */
-export function memberNamesIn(content: AnalysisMemoContent, names: readonly string[]): string[] {
-  const haystack = analysisMemoText(content).toLowerCase();
+export function memberNamesIn(content: AnalysisMemoContent, names: readonly string[], extra = ""): string[] {
+  const haystack = foldForNames(`${analysisMemoText(content)}\n${extra}`);
   const out = new Set<string>();
-  for (const raw of names) {
-    const name = raw.trim();
-    if (name.length >= 2 && haystack.includes(name.toLowerCase())) out.add(name);
+  for (const name of names) {
+    if (isCheckableName(name) && haystack.includes(foldForNames(name))) out.add(name.trim());
   }
   return [...out];
+}
+
+function foldForNames(s: string): string {
+  return s.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase().trim();
+}
+
+/** 文の中から探せる名前か (2 文字以上)。 */
+export function isCheckableName(name: string): boolean {
+  return foldForNames(name).length >= 2;
 }
 
 // ---- 同じ期間の数字 ---------------------------------------------------------
