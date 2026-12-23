@@ -91,9 +91,11 @@ MCP に書き込みツールは出さない。
     （`from` / `to` か `category` で絞って読む）
   - 同じ日に 2 つのコンテンツの行があるときは、その日の最後の pull が
     新しい方を先に返す
-  - `progress-summary` の `recentDeaths` は直近 10 回分を新しい 1000 本から
-    読む。pull 数・討伐数に足す日ごとの行は新しい 200 日ぶんまで
-    （どちらも変えていない）
+  - `progress-summary` の pull 数・討伐数は全部の練習日を足し、
+    `recentDeaths` は直近 10 回分の pull を全部読む（2026-12-23 から。
+    前は新しい 200 日ぶんまで・新しい 1000 本まで）
+  - `bestFightPercentage` は 0〜100 に直した値（2026-12-23 から。`pulls` の
+    `fightPercentage` と同じ。前は DB の値のままで、100 倍の値が混ざりえた）
 - `pulls` は `fflogs_fights` の 1 行を 1 本の pull として、新しい順に返す
   （2026-12-22 追加。スコープは既存の `read:practice` なので、
   発行済みのキーでそのまま読める）。`date` で 1 日、`from` / `to` で

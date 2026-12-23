@@ -24,6 +24,8 @@
  *      (2026-12-22。前は新しい 1000 本だけを数え、古い日が落ちていた)。
  *      1 ページだけ読む写しでは古い日が落ち、並びを練習日だけにした写しでは
  *      ページの境目の日の中身が欠けることも、同じ検査の中で見る
+ *  10. 進捗サマリーが、200 日を超える練習日・1000 本を超える直近 10 回・100 倍で
+ *      入っている残り HP でも、欠けた数字や逆の順位を返さない (2026-12-23)
  *
  * 偽の DB は PostgREST と同じく、絞り・並べ・`range()` の範囲を **1 回 1000 行
  * まで** 返す。**選んだ列に関係なく行の全部の列を返す** (列の選び方に頼らず、
@@ -444,9 +446,22 @@ try {
   ].join("");
   check("対照 6 を作る行が、1 か所だけある", source.split(SESSION_TIEBREAK_LINES).length - 1, 1);
   const dateOrderOnly = build(join(outDir, "dateorder"), (s) => s.replace(SESSION_TIEBREAK_LINES, ""));
+  // 対照 7: 進捗サマリーに足す日を 200 日で切る写し (2026-12-23 より前)。
+  const ALL_DAYS_LINE = "page: { limit: Infinity, offset: 0 },";
+  check("対照 7 を作る行が、1 か所だけある", source.split(ALL_DAYS_LINE).length - 1, 1);
+  const days200 = build(join(outDir, "days200"), (s) => s.replace(ALL_DAYS_LINE, "page: { limit: 200, offset: 0 },"));
+  // 対照 8: 残り HP を 0〜100 に直さずに比べる写し (2026-12-23 より前)。
+  const PERCENT_LINE = "const percentage = normalizePercentage(numberOrNull(row.fight_percentage));";
+  check("対照 8 を作る行が、1 か所だけある", source.split(PERCENT_LINE).length - 1, 1);
+  const rawPct = build(join(outDir, "rawpct"), (s) =>
+    s.replace(PERCENT_LINE, "const percentage = numberOrNull(row.fight_percentage);"),
+  );
 
   const { listPulls, listPracticeSessions, getProgressSummary } = await import(pathToFileURL(real.entry).href);
-  const { listPracticeSessions: listPracticeSessionsOnePage } = await import(pathToFileURL(onePage.entry).href);
+  const { listPracticeSessions: listPracticeSessionsOnePage, getProgressSummary: getProgressSummaryOnePage } =
+    await import(pathToFileURL(onePage.entry).href);
+  const { getProgressSummary: getProgressSummary200Days } = await import(pathToFileURL(days200.entry).href);
+  const { getProgressSummary: getProgressSummaryRawPct } = await import(pathToFileURL(rawPct.entry).href);
   const { listPracticeSessions: listPracticeSessionsDateOrder } = await import(
     pathToFileURL(dateOrderOnly.entry).href
   );
@@ -1373,6 +1388,99 @@ try {
         [1000, 1199],
       ],
     ],
+  );
+
+  // --- 10. 進捗サマリーの残りの 3 つ (2026-12-23) ---
+  console.log("\n10. 進捗サマリー: 200 日を超える・直近 10 回が 1000 本を超える・100 倍の残り HP");
+  const dayStr = (d) => new Date(Date.UTC(2026, 10, 30) - d * DAY).toISOString().slice(0, 10);
+  const m9Db = (fights) => makeDb({ categories: CATEGORIES, fflogs_fights: fights, fflogs_pull_notes: [] });
+  const m9Fight = (d, n, extra = {}) =>
+    fight(C, d * 1000 + n + 1, 0, 0, {
+      category_id: "c-m9",
+      session_date: dayStr(d),
+      encounter_id: 101,
+      start_ms: LONG_T0 - d * DAY + n * 300 * 1000,
+      end_ms: LONG_T0 - d * DAY + n * 300 * 1000 + 240 * 1000,
+      ...extra,
+    });
+
+  // (1) 210 日 × 2 本。いちばん古い日 (200 日より前) にだけ討伐がある。
+  const manyDays = () =>
+    m9Db(Array.from({ length: 420 }, (_, i) => m9Fight(Math.floor(i / 2), i % 2, { kill: i === 419 })));
+  const totals = (r) => [r.result[0].sessionCount, r.result[0].pulls, r.result[0].kills, r.result[0].recentSessions.length];
+  check("練習日が 210 日でも、pull 数・討伐数は全部の日を足す", totals(await run(manyDays(), "m9s", getProgressSummary)), [
+    210, 420, 1, 10,
+  ]);
+  check(
+    "対照 7: 200 日で切る写しでは、20 本と討伐が落ちる (練習日数は 210 のまま)",
+    totals(await run(manyDays(), "m9s", getProgressSummary200Days)),
+    [210, 400, 0, 10],
+  );
+
+  // (2) 12 日 × 150 本。直近 10 回 = 1500 本で、どの pull にも死亡が 1 件ある。
+  const busyDays = () =>
+    m9Db(
+      Array.from({ length: 1800 }, (_, i) =>
+        m9Fight(Math.floor(i / 150), i % 150, { death_events: [{ t: 1000, job: "Bard", ability: "X" }] }),
+      ),
+    );
+  const deathsOf = (r) => {
+    const d = r.result[0].recentDeaths;
+    return [d.sessionCount, d.from, d.to, d.pulls, d.totalDeaths, d.byJob];
+  };
+  const isDeathRead = (q) => q.table === "fflogs_fights" && q.columns.includes("death_events");
+  const r10busy = await run(busyDays(), "m9s", getProgressSummary);
+  check("直近 10 回が 1500 本でも、死亡の集計は 10 回ぶんを全部数える", deathsOf(r10busy), [
+    10, dayStr(9), dayStr(0), 1500, 1500, [{ job: "Bard", count: 1500 }],
+  ]);
+  check(
+    "死亡の読み取りは、直近 10 回の範囲だけを 2 ページで読む (並びも日ごとの集計と同じ)",
+    r10busy.requests.filter(isDeathRead).map((q) => [q.range, q.filters, q.orders]),
+    [
+      [0, 999],
+      [1000, 1499],
+    ].map((range) => [
+      range,
+      [BASE_FILTER, ["gte", "session_date", dayStr(9)], ["lte", "session_date", dayStr(0)], M9_FILTER],
+      SESSION_ORDER,
+    ]),
+  );
+  check(
+    "対照 5: 1 ページだけ読む写しでは、死亡の集計が 1000 本で切れる",
+    (await run(busyDays(), "m9s", getProgressSummaryOnePage)).result[0].recentDeaths.pulls,
+    1000,
+  );
+  const failDeaths = busyDays();
+  failDeaths.state.fail = (q) => isDeathRead(q) && q.range[0] >= 1000;
+  check(
+    "死亡の 2 ページ目だけ読めなかったときも、失敗で返す",
+    await rejectsWith(failDeaths, getProgressSummary, "m9s"),
+    "boom (偽の DB の失敗)",
+  );
+  const r10none = await run(m9Db([]), "m9s", getProgressSummary);
+  check(
+    "練習日が無ければ、死亡は読みに行かずに空で返す",
+    [r10none.result[0].recentDeaths, r10none.requests.filter(isDeathRead).length],
+    [{ sessionCount: 0, from: null, to: null, pulls: 0, totalDeaths: 0, byJob: [], byAbility: [] }, 0],
+  );
+
+  // (3) 34.21% が 100 倍の 3421 で入っている行と、60%・文字列の "55.5" の行。
+  const mixedPct = () =>
+    m9Db([
+      m9Fight(0, 0, { fight_percentage: 3421 }),
+      m9Fight(0, 1, { fight_percentage: 60 }),
+      m9Fight(0, 2, { fight_percentage: "55.5" }),
+      m9Fight(1, 0, { fight_percentage: 5000 }),
+    ]);
+  const pctOf = (r) => [r.result[0].bestFightPercentage, r.result[0].recentSessions.map((s) => s.bestFightPercentage)];
+  check("100 倍の値が混ざっていても、最高到達は 0〜100 に直してから比べる", pctOf(await run(mixedPct(), "m9s", getProgressSummary)), [
+    34.21,
+    [34.21, 50],
+  ]);
+  check(
+    "対照 8: 直さずに比べる写しでは、34.21% を見落とし、100 倍の値がそのまま出る",
+    pctOf(await run(mixedPct(), "m9s", getProgressSummaryRawPct)),
+    [55.5, [55.5, 5000]],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

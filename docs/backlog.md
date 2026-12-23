@@ -705,14 +705,11 @@ main を自動 push する (`claude/*` ブランチでは止めた、#490)。
   本番の絶竜詩は 1047 pull で当たっていた)
 - **検査**: `check-api-pulls.mjs` の節 9 (偽の DB に 1200 本・2 万本)
 
-#### 同じ関数に残っている小さいもの — 直していない
+#### 同じ関数に残っていた小さいもの — 2026-12-23 に直した
 
-- `progress-summary` は、pull 数・討伐数に足す日ごとの行が 200 行まで (練習日が 200 日を超えると
-  少なく出る。練習日数 `sessionCount` は全部を数える)
-- `progress-summary` の `recentDeaths` は、新しい 1000 本から直近 10 回分を読む (直近 10 回が
-  合わせて 1000 本を超えると、古い方の回が欠ける)
-- 集計の `bestFightPercentage` は DB の値のまま (`pulls` の `fightPercentage` は 0〜100 に直して
-  いる。100 倍の値で入っている行があると食い違う)
+`progress-summary` の pull 数・討伐数が 200 日ぶんまで / `recentDeaths` が新しい 1000 本まで /
+`bestFightPercentage` が DB の値のまま、の 3 つ。本文は `docs/release-notes/v2.19-2026-12-23.md`、
+検査は `check-api-pulls.mjs` の節 10。**本番の数字は見ていない**。
 
 ### 見送ったもの (直さないと決めた)
 
