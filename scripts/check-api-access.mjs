@@ -91,6 +91,7 @@ const ENTRIES = {
   memos: "src/app/api/v1/memos/route.ts",
   analysis: "src/app/api/v1/analysis-memos/route.ts",
   memoActions: "src/lib/server/analysis-memo-actions.ts",
+  memoStore: "src/lib/server/analysis-memos.ts",
 };
 
 /** 口から import をたどって JS を出し、読み込む。`patches` は { パス: 書き換える関数 }。 */
@@ -218,6 +219,7 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
         update: (p) => ((q.op = "update"), (q.payload = p), api),
         delete: () => ((q.op = "delete"), api),
         eq: (c, v) => where((r) => r[c] === v),
+        neq: (c, v) => where((r) => r[c] != null && r[c] !== v),
         match: (o) => where((r) => Object.entries(o).every(([c, v]) => r[c] === v)),
         is: (c, v) => where((r) => (r[c] ?? null) === v),
         not: (c, op, v) => {
@@ -941,6 +943,48 @@ try {
     check("総数を超えた offset は、空のページと総数", ids(await listAt(real, "?offset=50")), [[], 1]);
   }
   const NOT_ADMIN = { admin: () => ({ ok: false, reason: "not_admin" }), viewer: { userId: "u", discordId: ME, roles: [] } };
+  // 過去の分をまとめて送った形: 週次 65 件を古い順に承認し (新しい週ほど先に届いた)、日次 40 件を足す。
+  const OPEN = "55555555-5555-4555-8555-555555555551";
+  const CLOSED = "55555555-5555-4555-8555-555555555552";
+  const dayOf = (first, i, step) => new Date(Date.parse(first) + i * step * 24 * HOUR).toISOString().slice(0, 10);
+  const WEEKS = Array.from({ length: 65 }, (_, i) => dayOf("2025-09-23", i, 7));
+  const DAYS = Array.from({ length: 40 }, (_, i) => dayOf("2026-11-01", i, 1));
+  const backfill = () => ({
+    ...contentTables(),
+    categories: [category(OPEN, { slug: "open" }), category(CLOSED, { slug: "hidden", required_role_ids: [SECRET_ROLE] })],
+    analysis_memos: [
+      ...WEEKS.map((d, i) => memoRow(`w${i}`, { category_id: OPEN, subject_key: d, created_at: ago((i + 1) * HOUR) })),
+      ...DAYS.map((d, i) => memoRow(`d${i}`, { category_id: OPEN, kind: "session-review", subject_key: d, created_at: ago((i + 1) * HOUR) })),
+      memoRow("draft", { category_id: OPEN, status: "draft", subject_key: "2026-12-22" }),
+      memoRow("secret", { category_id: CLOSED }),
+    ],
+  });
+  const older = async (mods, input, over = {}) => {
+    const { db } = stage(backfill(), over);
+    return { r: await mods.memoActions.fetchOlderAnalysisMemosAction(input), queries: db.log.length };
+  };
+  {
+    stage(backfill());
+    const first = await real.memoStore.fetchAnalysisMemoOverview(OPEN, false);
+    const newest = (list) => [...list].sort().reverse();
+    const subjects = (page) => page.memos.map((x) => x.subject);
+    check("一覧は週次と日次を別々に、対象の日の新しい順で 30 件ずつ (総数つき)", [subjects(first.approved.weekly), first.approved.weekly.total, subjects(first.approved.daily), first.approved.daily.total], [newest(WEEKS).slice(0, 30), 65, newest(DAYS).slice(0, 30), 40]);
+    check("  └ メンバーには下書きを渡さない", first.drafts, []);
+    const all = subjects(first.approved.weekly);
+    for (const offset of [30, 60]) all.push(...subjects((await older(real, { categoryId: OPEN, group: "weekly", offset }, NOT_ADMIN)).r));
+    check("「もっと読む」でつなぐと、いちばん古い週まで抜けも重なりも無い", all, newest(WEEKS));
+    check("  └ 総数を超えた位置は、空と総数", (await older(real, { categoryId: OPEN, group: "daily", offset: 90 })).r, { ok: true, memos: [], total: 40 });
+    const refused = {};
+    for (const [name, input, over] of [
+      ["ロール限定のコンテンツ", { categoryId: CLOSED, group: "weekly", offset: 0 }, NOT_ADMIN],
+      ["知らない見出し", { categoryId: OPEN, group: "draft", offset: 0 }],
+      ["位置が負", { categoryId: OPEN, group: "weekly", offset: -1 }],
+      ["位置が小数", { categoryId: OPEN, group: "weekly", offset: 1.5 }],
+      ["形が違う", null],
+      ["デモのゲストの回数", { categoryId: OPEN, group: "weekly", offset: 0 }, { ...NOT_ADMIN, guest: () => "待ってください" }],
+    ]) refused[name] = (await older(real, input, over)).r.ok;
+    check("断るもの", refused, Object.fromEntries(Object.keys(refused).map((k) => [k, false])));
+  }
   const act = async (mods, name, input, over = {}) => {
     const { db } = stage(memoTables(), { ...over, db: { rpc: over.rpc ?? (() => ({ data: "ok", error: null })) } });
     const r = await mods.memoActions[name](input);
@@ -1060,6 +1104,15 @@ try {
       [store]: cut("return content ? { row, scope, slug: content.slug } : null;", 'return { row, scope, slug: content?.slug ?? "" };'),
     });
     check("コンテンツの範囲を見ない写しは、ロール限定のメモを見せる", (await act(anyScope, "fetchAnalysisMemoDetailAction", MEMO.hidden, NOT_ADMIN)).r.ok, true);
+    const anyOlder = await build(join(outDir, "any-older"), {
+      [store]: cut("if (!scope.visible.some((c) => c.id === input.categoryId)) return null;", ""),
+    });
+    check("続きでコンテンツの範囲を見ない写しは、ロール限定のメモを返す", (await older(anyOlder, { categoryId: CLOSED, group: "weekly", offset: 0 }, NOT_ADMIN)).r.total, 1);
+    const byArrival = await build(join(outDir, "by-arrival"), {
+      [store]: cut('.eq("status", "approved")\n        .order("subject_key", { ascending: false })', '.eq("status", "approved")'),
+    });
+    stage(backfill());
+    check("対象の日で並べない写しは、届いた順になる", (await byArrival.memoStore.fetchAnalysisMemoOverview(OPEN, false)).approved.weekly.memos[0].subject, WEEKS[0]);
     const noHash = await build(join(outDir, "no-hash"), {
       "src/lib/server/analysis-memo-actions.ts": cut(' || memo.contentHash !== input.contentHash', ""),
     });

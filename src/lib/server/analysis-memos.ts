@@ -49,8 +49,8 @@ const AUTHOR_FALLBACK = "external";
 const AUTHOR_LABEL_MAX = 100;
 /** 名前の警告に並べる数。 */
 const NAME_WARNING_MAX = 10;
-/** 画面に出す承認済みの数 (新しい順)。超えた分は件数だけ知らせる。 */
-const APPROVED_LIMIT = 60;
+/** 承認済みを 1 回に読む数 (見出しごと・新しい対象の順)。残りは「もっと読む」で開く。 */
+const APPROVED_PAGE = 30;
 /** 管理者に出す、公開していないメモの数 (新しい順)。 */
 const ARCHIVED_LIMIT = 30;
 
@@ -339,12 +339,18 @@ export type AnalysisMemoMeta = {
   reviewNote: string | null;
 };
 
+/**
+ * 画面の見出し。`daily` は週次でないもの全部 (知らない種別が残っていても消えない)。
+ * 別々に読むのは、日次が増えたときに週次が押し出されないようにするため。
+ */
+export type AnalysisMemoGroup = "weekly" | "daily";
+/** 承認済みの一覧の一部と総数。 */
+export type AnalysisMemoPage = { memos: AnalysisMemoMeta[]; total: number };
+
 export type AnalysisMemoOverview =
   | {
       ok: true;
-      approved: AnalysisMemoMeta[];
-      /** 承認済みの総数 (`approved` は新しい方から切ってある)。 */
-      approvedTotal: number;
+      approved: Record<AnalysisMemoGroup, AnalysisMemoPage>;
       /** 管理者以外には空で渡す。 */
       drafts: AnalysisMemoMeta[];
       archived: AnalysisMemoMeta[];
@@ -375,6 +381,44 @@ function toMeta(r: Row): AnalysisMemoMeta {
 }
 
 /**
+ * 承認済みを、**対象の日の新しい順**に `offset` から読む (届いた順・承認した順では
+ * ない。過去の分を後から送っても、その日の位置に入る)。
+ */
+async function approvedPage(
+  categoryId: string,
+  group: AnalysisMemoGroup,
+  offset: number,
+): Promise<AnalysisMemoPage> {
+  const supabase = createSupabaseServiceRoleClient();
+  const { rows, total } = await readPage(
+    (from, to) => {
+      const query = supabase
+        .from(TABLE)
+        .select(META_COLUMNS, { count: "exact" })
+        .eq("category_id", categoryId)
+        .eq("status", "approved")
+        .order("subject_key", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to);
+      return group === "weekly" ? query.eq("kind", "weekly") : query.neq("kind", "weekly");
+    },
+    { limit: APPROVED_PAGE, offset },
+  );
+  return { memos: rows.map(toMeta), total };
+}
+
+/** 「もっと読む」の続き。見ている人のロールでは見られないコンテンツなら null。 */
+export async function readOlderAnalysisMemos(
+  input: { categoryId: string; group: AnalysisMemoGroup; offset: number },
+  viewerRoles: readonly string[],
+): Promise<AnalysisMemoPage | null> {
+  const scope = await loadContentScope(viewerRoles);
+  if (!scope.visible.some((c) => c.id === input.categoryId)) return null;
+  return approvedPage(input.categoryId, input.group, input.offset);
+}
+
+/**
  * 練習ログのカードの初期値。**呼ぶ側がコンテンツの閲覧の可否と、管理者かどうかを
  * 確かめてから**渡す (service role で読むので、ここでは絞られない)。
  */
@@ -383,22 +427,23 @@ export async function fetchAnalysisMemoOverview(
   isAdmin: boolean,
 ): Promise<AnalysisMemoOverview> {
   const supabase = createSupabaseServiceRoleClient();
-  const read = (status: AnalysisMemoStatus, limit: number) =>
+  const read = (status: "draft" | "archived", limit: number) =>
     supabase
       .from(TABLE)
-      .select(META_COLUMNS, { count: "exact" })
+      .select(META_COLUMNS)
       .eq("category_id", categoryId)
       .eq("status", status)
       .order(status === "archived" ? "updated_at" : "subject_key", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(limit);
   try {
-    const [approved, drafts, archived] = await Promise.all([
-      read("approved", APPROVED_LIMIT),
+    const [weekly, daily, drafts, archived] = await Promise.all([
+      approvedPage(categoryId, "weekly", 0),
+      approvedPage(categoryId, "daily", 0),
       isAdmin ? read("draft", 200) : null,
       isAdmin ? read("archived", ARCHIVED_LIMIT) : null,
     ]);
-    const error = approved.error ?? drafts?.error ?? archived?.error;
+    const error = drafts?.error ?? archived?.error;
     if (error) {
       console.warn("[analysis-memos] 一覧を読めない:", error.message);
       return { ok: false };
@@ -406,8 +451,7 @@ export async function fetchAnalysisMemoOverview(
     const list = (data: unknown) => ((data ?? []) as Row[]).map(toMeta);
     return {
       ok: true,
-      approved: list(approved.data),
-      approvedTotal: approved.count ?? (approved.data ?? []).length,
+      approved: { weekly, daily },
       drafts: list(drafts?.data),
       archived: list(archived?.data),
     };

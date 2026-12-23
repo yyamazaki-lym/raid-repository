@@ -249,6 +249,11 @@ MCP に書き込みツールは出さない。
     `relation` は `new` / `continuing` / `resolved`（比べる相手は前回の承認済み）。
     `tag` は `teamNotes` と同じ語で、`discard` は不可。合うものが無ければ省く
   - 知らない欄は断る。プレイヤーの名前は書かず、ジョブ名までにする
+  - **技名とコンテンツ名は略さず、元の名前のまま書く**（技名は `pulls` の
+    `deathEvents` の `ability`、コンテンツ名は `categories` の `name`）。機械では
+    確かめていないので、承認する人が見る
+  - 過去の日の分も送れる。画面と一覧は `subject` の新しい順で、送った順・承認した
+    順ではない
   - 応答は `{ "id", "status", "result", "warnings" }`。`result` は `created`（201）/
     `updated`（同じ対象の自分の下書きを上書き、200）/ `unchanged`（同じ内容を
     もう送っている、200。却下したものは再送では戻らない）。`warnings` の

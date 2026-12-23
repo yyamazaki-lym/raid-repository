@@ -7,8 +7,11 @@ import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { userIsAdmin } from "./admin-roles";
 import {
   readAnalysisMemoDetail,
+  readOlderAnalysisMemos,
   readStoredAnalysisMemo,
   type AnalysisMemoDetail,
+  type AnalysisMemoGroup,
+  type AnalysisMemoPage,
   type StoredAnalysisMemo,
 } from "./analysis-memos";
 import { assertAdminResult, requireDiscordMember, type AuthorizedUser } from "./auth";
@@ -47,6 +50,38 @@ export async function fetchAnalysisMemoDetailAction(id: string): Promise<Analysi
   try {
     const detail = await readAnalysisMemoDetail(id, viewerOf(user));
     return detail ? { ok: true, detail } : { ok: false, reason: NOT_FOUND };
+  } catch (e) {
+    return { ok: false, reason: dbError("分析メモの読み取り", e) };
+  }
+}
+
+export type OlderAnalysisMemosResult =
+  | ({ ok: true } & AnalysisMemoPage)
+  | { ok: false; reason: string };
+
+/** 承認済みの一覧の続き (「もっと読む」)。メンバーなら誰でも。 */
+export async function fetchOlderAnalysisMemosAction(input: {
+  categoryId: string;
+  group: AnalysisMemoGroup;
+  offset: number;
+}): Promise<OlderAnalysisMemosResult> {
+  const user = await requireDiscordMember();
+  const { categoryId, group, offset } = input ?? {};
+  if (
+    typeof categoryId !== "string" ||
+    !UUID_RE.test(categoryId) ||
+    (group !== "weekly" && group !== "daily") ||
+    !Number.isInteger(offset) ||
+    offset < 0 ||
+    offset > 100_000
+  ) {
+    return { ok: false, reason: NOT_FOUND };
+  }
+  const limited = await limitDemoGuest(user, "analysis-memos-older", DEMO_GUEST_LIMIT);
+  if (limited) return { ok: false, reason: limited };
+  try {
+    const page = await readOlderAnalysisMemos({ categoryId, group, offset }, user.roles);
+    return page ? { ok: true, ...page } : { ok: false, reason: NOT_FOUND };
   } catch (e) {
     return { ok: false, reason: dbError("分析メモの読み取り", e) };
   }
