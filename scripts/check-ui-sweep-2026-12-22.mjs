@@ -6,7 +6,8 @@
  *      (80svh) があり、上の余白 8svh + ヘッダー + フッターを足すと画面より高く
  *      なって、スマホではフッターの「閉じる」が画面の外に出ていた (360×800 で 42px)。
  *      ダイアログ全体に上限を置き、本文だけが縮む。2026-12-23 に、同じ作りの
- *      コンテンツの編集・マクロの編集・候補日の追加も同じ形にした
+ *      コンテンツの編集・マクロの編集・候補日の追加・リンク (動画)・画像の追加も
+ *      同じ形にした
  *   2. 軽減表・ロット管理の「URL を登録」のフォームは、管理者にだけ出す。以前は
  *      権限を見ずに出していて、一般のメンバーや公開デモのゲストが押すと断られた
  *   3. 404 のページがある (存在しない URL 用とポータルの中用)。文言は辞書から読み、
@@ -14,11 +15,16 @@
  *   4. 出欠の集計の「未回答」の名前の区切りは表示言語に合わせる
  *   5. 文字だけの小さな押し場所 2 つ (パンくずの Contents・「既読にする」) は、
  *      タッチ端末で当たり判定を広げる (`tap-target` と position)
+ *   6. 攻略リンクのタグの追加は、保存できてから欄を閉じる (2026-12-23)。以前は
+ *      送る前に閉じていて、失敗すると打った文字が消えていた
+ *   7. 背景画像の位置は、決めていなければ中央 (2026-12-23)。以前は `Number(null)` が
+ *      0 なので左上になり、編集を保存するたびに 0・0 が DB に入っていた
  *
  * TOP の次回開催日のカード (時刻は 1 回だけ) は check-attendance-reminder.mjs、
  * 英語表示の難易度のバッジは check-content-model.mjs が見る。
  */
 import { existsSync, readFileSync } from "node:fs";
+import ts from "typescript";
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -41,6 +47,8 @@ const TALL_DIALOGS = {
   "コンテンツの編集": "src/components/portal/category-form-dialog.tsx",
   "マクロの編集": "src/app/(portal)/category/[slug]/macros/macros-list.tsx",
   "候補日の追加": "src/components/portal/native-schedule/candidate-date-dialog.tsx",
+  "リンク (動画) の追加": "src/components/portal/link-form-dialog.tsx",
+  "画像の追加": "src/components/portal/image-form-dialog.tsx",
 };
 for (const [name, path] of Object.entries(TALL_DIALOGS)) {
   console.log(`1. ${name}のダイアログは画面より高くならない`);
@@ -54,7 +62,7 @@ for (const [name, path] of Object.entries(TALL_DIALOGS)) {
   check("ヘッダーは縮めない", classOf(src, "DialogHeader").includes("shrink-0"), true);
   check("フッターは縮めない", classOf(src, "DialogFooter").includes("shrink-0"), true);
   // 本文 = overflow-y-auto の div。縮められる (min-h-0) こと・縮みを止めていないこと。
-  const body = /<div className="([^"]*\boverflow-y-auto\b[^"]*)">/.exec(src)?.[1]?.split(/\s+/) ?? [];
+  const body = /<div\s+className="([^"]*\boverflow-y-auto\b[^"]*)"/.exec(src)?.[1]?.split(/\s+/) ?? [];
   check("本文は中を送れて、縮められる (overflow-y-auto + min-h-0)",
     [body.includes("overflow-y-auto"), body.includes("min-h-0")], [true, true]);
   check("本文の縮みを止めていない (shrink-0 / flex-none が無い)",
@@ -115,6 +123,55 @@ console.log("5. 文字だけの小さな押し場所は、タッチ端末で当�
   const at = footer.indexOf("onClick={() => setRead(!readState.read)}");
   const cls = at < 0 ? "" : (/"([^"]*inline-flex[^"]*)"/.exec(footer.slice(at, at + 600))?.[1] ?? "");
   check("「既読にする」: tap-target と relative", ["tap-target", "relative"].every((c) => cls.split(/\s+/).includes(c)), true);
+}
+
+console.log("6. 攻略リンクのタグの追加は、保存できてから欄を閉じる");
+{
+  const footer = read("src/components/portal/link-card-footer.tsx");
+  const from = footer.indexOf("const addTag = (label: string) => {");
+  const add = from < 0 ? "" : footer.slice(from, footer.indexOf("\n  };\n", from));
+  /** 保存の結果を見て、失敗なら抜けた後に、文字を消して欄を閉じているか。 */
+  const closesAfterSave = (body) => {
+    const at = (s) => body.indexOf(s);
+    const order = [
+      at("await safeAction(addCategoryLinkTagAction(linkId, value))"),
+      at("if (!result.ok) {"),
+      at("return;\n      }"),
+      at('setDraft("");'),
+      at("setAdding(false);"),
+    ];
+    return order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]));
+  };
+  check("送る前に閉じない・失敗したら閉じない", closesAfterSave(add), true);
+  const early = add.replace("    startTransition(", '    setDraft("");\n    setAdding(false);\n    startTransition(');
+  check("  └ 対照: 送る前に閉じる写しは落ちる", [early !== add, closesAfterSave(early)], [true, false]);
+  check("保存を待つ間は、もう一度送れない・文字を変えられない",
+    [/if \(!value \|\| pending\) return;/.test(add), /value=\{draft\}\n\s+readOnly=\{pending\}/.test(footer)], [true, true]);
+}
+
+console.log("7. 背景画像の位置は、決めていなければ中央");
+{
+  const load = async (source) => {
+    const js = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText.replace(/^import \{ isProgressModel \} from [^;]+;$/m, "const isProgressModel = () => false;");
+    return import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+  };
+  const source = read("src/lib/supabase/types.ts");
+  const { clampPercent, rowToCategory } = await load(source);
+  check("未設定 (null・undefined・空文字) と読めない値は 50",
+    [null, undefined, "", "abc", NaN].map((v) => clampPercent(v)), [50, 50, 50, 50, 50]);
+  check("0 は 0 のまま (わざと左上にできる)。範囲の外は端に寄せる",
+    [0, "0", 100, -5, 130, 33.4].map((v) => clampPercent(v)), [0, 0, 100, 0, 100, 33]);
+  const at = (mod, x, y) => {
+    const c = mod.rowToCategory({ background_pos_x: x, background_pos_y: y });
+    return [c.backgroundPosX, c.backgroundPosY];
+  };
+  check("DB の行から: 未設定は中央・片方だけ決めた行はもう片方が中央",
+    [at({ rowToCategory }, null, null), at({ rowToCategory }, null, 20), at({ rowToCategory }, 0, 0)],
+    [[50, 50], [50, 20], [0, 0]]);
+  const old = source.replace('  if (v == null || v === "") return fallback;\n', "");
+  check("  └ 対照: 未設定を先に外さない写しは左上になる", [old !== source, at(await load(old), null, null)], [true, [0, 0]]);
 }
 
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);

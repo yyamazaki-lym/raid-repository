@@ -19,6 +19,7 @@ import {
   searchDocs,
 } from "@/lib/server/read-api";
 import { getSchedule } from "@/lib/server/read-api-schedule";
+import { clientErrorText } from "@/lib/server/api-error-text";
 
 /**
  * Muse 連携 MCP サーバー (Streamable HTTP の最小実装)。
@@ -311,9 +312,7 @@ export async function POST(req: NextRequest) {
       // 引数の誤り (日付の形など)。絞り込みを外した結果を返さない。
       if (err instanceof ReadApiInputError) return rpcError(id, -32602, err.message);
       return rpcResult(id, {
-        content: [
-          { type: "text", text: err instanceof Error ? err.message : "internal error" },
-        ],
+        content: [{ type: "text", text: clientErrorText(`mcp ${tool.name}`, err) }],
         isError: true,
       });
     }

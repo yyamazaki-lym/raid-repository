@@ -564,6 +564,78 @@ try {
     const failed = await get(real, "videos", "?category=open");
     check("コンテンツの表を読めなければ失敗で返す (「無い」にも「全部見える」にもしない)", [failed.status, failed.code], [500, "internal"]);
 
+    // 2026-12-23: 失敗したとき、DB の文 (表の名前・渡した値) を外へ返さない。
+    // 元の文はサーバーの記録に残す。こちらで書いた文 (範囲を絞る案内) は返す。
+    const DB_TEXT = 'relation "secret_table" does not exist: value 12345';
+    const failures500 = async (mods) => {
+      const out = { status: [], leaked: [], unlogged: [] };
+      const logged = [];
+      const keepError = console.error;
+      console.error = (...a) => logged.push(a.join(" "));
+      try {
+        // 認可の表 (api_keys) 以外を、どれも元の文を持つ失敗にする。
+        const broken = (over = {}) => {
+          const { db } = stage(contentTables(), { setting: () => ({ ok: true, value: "native" }), ...over });
+          const from = db.from;
+          db.from = (table) => {
+            if (table === "api_keys") return from(table);
+            const failed = { data: null, count: null, error: { message: DB_TEXT, code: "42P01" } };
+            const api = new Proxy({}, {
+              get: (_t, k) =>
+                k === "then"
+                  ? (ok, ng) => Promise.resolve(failed).then(ok, ng)
+                  : k === "maybeSingle" || k === "single"
+                    ? () => Promise.resolve(failed)
+                    : () => api,
+            });
+            return api;
+          };
+        };
+        const note = (name, r, isError) => {
+          const text = JSON.stringify(r.json ?? r);
+          if (!isError) out.status.push(name);
+          if (/secret_table|12345/.test(text)) out.leaked.push(name);
+          if (!logged.some((l) => l.includes(DB_TEXT))) out.unlogged.push(name);
+          logged.length = 0;
+        };
+        for (const [name, query, mcpName, args] of [...READS, ["schedule", "", "get_schedule", {}]]) {
+          broken();
+          const rest = await get(mods, name, query);
+          note(`REST ${name}${query}`, rest, rest.status === 500 && rest.code === "internal");
+          broken();
+          const mcp = await tool(mods, mcpName, args);
+          note(`MCP ${mcpName}`, mcp, mcp.json.result?.isError === true);
+        }
+        for (const method of ["POST", "DELETE"]) {
+          broken();
+          const r = await answer(await mods.tags[method](request("/api/v1/videos/tags", { method, body: { videoId: LINK_OPEN, tags: ["P4"] } })));
+          note(`REST tags ${method}`, r, r.status === 500 && r.code === "internal");
+        }
+      } finally {
+        console.error = keepError;
+      }
+      return out;
+    };
+    check("読み取りに失敗したとき、DB の文を返さず、記録には残す (REST・MCP・動画のタグ)", await failures500(real), { status: [], leaked: [], unlogged: [] });
+    {
+      const leaky = await build(join(outDir, "leaky-error"), {
+        "src/lib/server/api-error-text.ts": (s) => s.replace("  return INTERNAL_ERROR_TEXT;", "  return String(detail);"),
+      });
+      check("  └ 対照: 元の文を返す写しは、全部の口で漏れる", (await failures500(leaky)).leaked.length, (READS.length + 1) * 2 + 2);
+      const { clientErrorText, INTERNAL_ERROR_TEXT, ReadApiFailure } = await import(
+        pathToFileURL(join(outDir, "real/src/lib/server/api-error-text.mjs")).href
+      );
+      check("  └ こちらで書いた文 (範囲を絞る案内) は、そのまま返す", clientErrorText("x", new ReadApiFailure("narrow the range")), "narrow the range");
+      check("  └ 文字列や空の失敗も、決まった文にする", ["boom", null, new TypeError("x is undefined")].map((e) => clientErrorText("x", e)), Array(3).fill(INTERNAL_ERROR_TEXT));
+      check("  └ 本数が多すぎるときの案内は、こちらで書いた文として投げる", /throw new ReadApiFailure\("too many pulls to aggregate; narrow the range/.test(read("src/lib/server/read-api.ts")), true);
+      // 新しい口が DB の文をそのまま渡していないこと (書き方の決まり)。
+      const raw = Object.entries(ENTRIES)
+        .filter(([, src]) => src.startsWith("src/app/api/"))
+        .filter(([, src]) => /apiError\(5\d\d,[^;]*\.message/.test(read(src)))
+        .map(([name]) => name);
+      check("  └ 口が 5xx にエラーの文をそのまま渡していない", raw, []);
+    }
+
     const tag = async (item, method = "POST") => {
       const { db } = stage(contentTables());
       const r = await answer(await real.tags[method](request("/api/v1/videos/tags", { method, body: { ...item, tags: ["P4"] } })));

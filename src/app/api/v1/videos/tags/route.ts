@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, authorizeApiKey } from "@/lib/server/api-keys";
+import { clientErrorText } from "@/lib/server/api-error-text";
 import { loadContentScope } from "@/lib/server/api-content-scope";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import {
@@ -102,6 +103,10 @@ function parseItems(
   return { ok: true, items };
 }
 
+/** 中の事情による失敗。DB の文は記録に残し、外へは決まった文だけを返す。 */
+const internalError = (err: unknown) =>
+  apiError(500, "internal", clientErrorText("api-v1 video-tags", err));
+
 async function handle(req: NextRequest, mode: "add" | "remove") {
   const auth = await authorizeApiKey(req, "write:videos");
   if (!auth.ok) return auth.response;
@@ -122,7 +127,7 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
   try {
     hidden = new Set((await loadContentScope(auth.principal.ownerRoles)).hiddenIds);
   } catch (err) {
-    return apiError(500, "internal", err instanceof Error ? err.message : "internal error");
+    return internalError(err);
   }
   const resolved: ResolvedItem[] = [];
   for (const item of parsed.items) {
@@ -130,7 +135,7 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
     query = item.videoId ? query.eq("id", item.videoId) : query.eq("url", item.url as string);
     // 見られないコンテンツの分を除いてから、1 本に決まるかを見る。
     const { data, error } = await query.limit(100);
-    if (error) return apiError(500, "internal", error.message);
+    if (error) return internalError(error);
     const rows = ((data ?? []) as Array<{ id: string; url: string; category_id: string }>).filter(
       (r) => !hidden.has(r.category_id),
     );
@@ -160,7 +165,7 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
       "target_id",
       resolved.map((r) => r.linkId),
     );
-  if (readError) return apiError(500, "internal", readError.message);
+  if (readError) return internalError(readError);
   const existingByLink = new Map<string, string[]>();
   for (const row of (existingRows ?? []) as Array<{ target_id: string; label: string }>) {
     const list = existingByLink.get(row.target_id) ?? [];
@@ -216,7 +221,7 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
           label,
         })),
       );
-      if (error) return apiError(500, "internal", error.message);
+      if (error) return internalError(error);
     }
     if (mode === "remove") {
       for (const label of result.removed) {
@@ -229,7 +234,7 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
           .eq("target_type", "category_link")
           .eq("target_id", result.videoId)
           .ilike("label", escaped);
-        if (error) return apiError(500, "internal", error.message);
+        if (error) return internalError(error);
       }
     }
   }
