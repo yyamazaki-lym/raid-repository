@@ -2661,6 +2661,262 @@ BEGIN
   END IF;
 END $$;
 
+-- ---- 6b-14. 分析メモ (外部の AI が作った練習の分析、2026-12-23) ---------
+-- 外部連携 (`POST /api/v1/analysis-memos`、範囲 `write:analysis`) が下書きを送り、
+-- 管理者が練習ログの画面で承認したものだけをメンバーに見せる。
+--
+-- - 対象 = (コンテンツ, 種別, subject_key)。subject_key は日次なら練習日、週次なら
+--   対象の週の始まりの火曜日。**1 つの対象に、下書き 1 件・承認済み 1 件まで**
+--   (下の部分 unique 索引)。前の版は archived で残す
+-- - kind の値は縛らない (種別の定義は `src/lib/analysis-memo.ts`。DB に焼くと、
+--   種別を足すたびにデプロイ順で弾かれる。ミス注釈のタグと同じ方針)
+-- - 字数・件数の上限もアプリ側が持つ。ここの CHECK は大きさの歯止めだけ
+-- - content_hash は AI が送った原文のハッシュ。同じ内容の再送を見分けるのと、
+--   承認する人が「見た内容」と今の内容が同じかを確かめるのに使う
+-- - pulls_at_post は受けた時点の、対象の期間の pull 数 (サーバーが数える)。後から
+--   ログが増えたことを画面で知らせる
+-- - owner_discord_id / author_label は書いた連携先 (キーを作った人と、キーの名前)。
+--   キーの行は指さない — キーは作り直すので、行を指すと作り直した後に自分の
+--   下書きを更新できなくなる (データの書き出しにもキーは含めない)
+CREATE TABLE IF NOT EXISTS public.analysis_memos (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  category_id      uuid NOT NULL REFERENCES public.categories(id) ON DELETE CASCADE,
+  kind             text NOT NULL,
+  subject_key      text NOT NULL,
+  status           text NOT NULL DEFAULT 'draft'
+                   CHECK (status IN ('draft','approved','archived')),
+  title            text NOT NULL,
+  summary          text NOT NULL,
+  findings         jsonb NOT NULL,
+  body             text,
+  generator        text NOT NULL,
+  data_as_of       timestamptz NOT NULL,
+  pulls_at_post    integer,
+  content_hash     text NOT NULL,
+  edited           boolean NOT NULL DEFAULT false,
+  archived_reason  text
+                   CHECK (archived_reason IN ('rejected','withdrawn','replaced')),
+  review_note      text,
+  owner_discord_id text,
+  author_label     text NOT NULL DEFAULT '',
+  reviewed_by_id   text,
+  reviewed_at      timestamptz,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS analysis_memos_one_draft
+  ON public.analysis_memos(category_id, kind, subject_key) WHERE status = 'draft';
+CREATE UNIQUE INDEX IF NOT EXISTS analysis_memos_one_approved
+  ON public.analysis_memos(category_id, kind, subject_key) WHERE status = 'approved';
+CREATE INDEX IF NOT EXISTS analysis_memos_list_idx
+  ON public.analysis_memos(category_id, status, subject_key DESC);
+ALTER TABLE public.analysis_memos
+  DROP CONSTRAINT IF EXISTS analysis_memos_sane;
+ALTER TABLE public.analysis_memos
+  ADD CONSTRAINT analysis_memos_sane
+  CHECK (
+    kind ~ '^[a-z][a-z-]{0,31}$'
+    AND char_length(subject_key) BETWEEN 1 AND 64
+    AND subject_key !~ '[[:cntrl:]]'
+    AND char_length(title) BETWEEN 1 AND 400
+    AND char_length(summary) BETWEEN 1 AND 8000
+    AND jsonb_typeof(findings) = 'array'
+    AND octet_length(findings::text) <= 400000
+    AND (body IS NULL OR char_length(body) <= 100000)
+    AND char_length(generator) BETWEEN 1 AND 200
+    AND content_hash ~ '^[0-9a-f]{64}$'
+    AND (pulls_at_post IS NULL OR pulls_at_post >= 0)
+    AND ((status = 'archived') = (archived_reason IS NOT NULL))
+    AND (review_note IS NULL OR char_length(review_note) <= 2000)
+    AND (owner_discord_id IS NULL OR char_length(owner_discord_id) <= 64)
+    AND char_length(author_label) <= 100
+    AND (reviewed_by_id IS NULL OR char_length(reviewed_by_id) <= 64)
+  );
+
+DROP TRIGGER IF EXISTS set_updated_at_analysis_memos ON public.analysis_memos;
+CREATE TRIGGER set_updated_at_analysis_memos
+  BEFORE UPDATE ON public.analysis_memos
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- 触るのは service role のサーバーコードだけ (7 章で RLS を有効にし、ポリシーは
+-- 張らない)。下書きは承認の前の AI の文で、名前などが混ざっていることもあるので、
+-- ブラウザから直接は読ませない。公開デモの anon にも配らない。
+REVOKE ALL ON public.analysis_memos FROM anon, authenticated;
+GRANT ALL ON public.analysis_memos TO service_role;
+
+-- 下書きを 1 件受ける。「今の下書きを見る → 書く」を 1 回で行う (別々に行うと、
+-- 定期タスクの再実行が重なったときに 2 件目を作ろうとして失敗する)。
+-- 返すのは { id, status, result }。result は created / updated / unchanged。
+--
+-- - 同じ内容 (content_hash) を同じ連携先がもう送っていれば、書かずにそれを返す。
+--   **却下したメモは、再送では下書きに戻らない**
+-- - 別の連携先の下書きは上書きしない (`analysis_memo_draft_taken`)
+-- - 承認されないまま溜められる数は p_draft_limit まで (`analysis_memo_draft_limit`)
+CREATE OR REPLACE FUNCTION public.save_analysis_memo_draft(
+  p_category_id      uuid,
+  p_kind             text,
+  p_subject_key      text,
+  p_title            text,
+  p_summary          text,
+  p_findings         jsonb,
+  p_body             text,
+  p_generator        text,
+  p_data_as_of       timestamptz,
+  p_pulls_at_post    integer,
+  p_content_hash     text,
+  p_owner_discord_id text,
+  p_author_label     text,
+  p_draft_limit      integer
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  found_row public.analysis_memos;
+  open_drafts integer;
+BEGIN
+  -- 書いた相手が決まらない下書きは受けない (誰の上限にも数えられない)。
+  IF p_owner_discord_id IS NULL OR p_owner_discord_id = '' THEN
+    RAISE EXCEPTION 'analysis_memo_owner_required'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- 下書きと承認を 1 件ずつにする (`approve_analysis_memo` と同じ鍵)。
+  PERFORM pg_advisory_xact_lock(hashtextextended('analysis_memos', 0));
+
+  SELECT * INTO found_row
+    FROM public.analysis_memos m
+   WHERE m.category_id = p_category_id
+     AND m.kind = p_kind
+     AND m.subject_key = p_subject_key
+     AND m.status = 'draft'
+     -- 却下 (この鍵を取らない UPDATE) と重なっても、却下した行を書き換えない。
+     FOR UPDATE;
+  IF FOUND THEN
+    IF found_row.owner_discord_id IS DISTINCT FROM p_owner_discord_id
+       OR found_row.author_label <> p_author_label THEN
+      RAISE EXCEPTION 'analysis_memo_draft_taken'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    IF found_row.content_hash = p_content_hash THEN
+      RETURN jsonb_build_object('id', found_row.id, 'status', 'draft', 'result', 'unchanged');
+    END IF;
+    UPDATE public.analysis_memos m
+       SET title = p_title,
+           summary = p_summary,
+           findings = p_findings,
+           body = p_body,
+           generator = p_generator,
+           data_as_of = p_data_as_of,
+           pulls_at_post = p_pulls_at_post,
+           content_hash = p_content_hash
+     WHERE m.id = found_row.id;
+    RETURN jsonb_build_object('id', found_row.id, 'status', 'draft', 'result', 'updated');
+  END IF;
+
+  SELECT * INTO found_row
+    FROM public.analysis_memos m
+   WHERE m.category_id = p_category_id
+     AND m.kind = p_kind
+     AND m.subject_key = p_subject_key
+     AND m.content_hash = p_content_hash
+     -- 新しい版に置き換わった旧版は数えない (前の内容に戻した分析も送れる)。
+     AND m.archived_reason IS DISTINCT FROM 'replaced'
+     AND m.owner_discord_id = p_owner_discord_id
+     AND m.author_label = p_author_label
+   ORDER BY m.created_at DESC
+   LIMIT 1;
+  IF FOUND THEN
+    RETURN jsonb_build_object('id', found_row.id, 'status', found_row.status, 'result', 'unchanged');
+  END IF;
+
+  SELECT count(*) INTO open_drafts
+    FROM public.analysis_memos m
+   WHERE m.status = 'draft'
+     AND m.owner_discord_id = p_owner_discord_id
+     AND m.author_label = p_author_label;
+  IF open_drafts >= p_draft_limit THEN
+    RAISE EXCEPTION 'analysis_memo_draft_limit'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  INSERT INTO public.analysis_memos
+    (category_id, kind, subject_key, title, summary, findings, body, generator,
+     data_as_of, pulls_at_post, content_hash, owner_discord_id, author_label)
+  VALUES
+    (p_category_id, p_kind, p_subject_key, p_title, p_summary, p_findings, p_body, p_generator,
+     p_data_as_of, p_pulls_at_post, p_content_hash, p_owner_discord_id, p_author_label)
+  RETURNING * INTO found_row;
+  RETURN jsonb_build_object('id', found_row.id, 'status', 'draft', 'result', 'created');
+END
+$fn$;
+
+-- 下書きを承認する。前の承認済みを archived (replaced) にするのと同時に行う
+-- (別々に行うと、間で失敗したときに承認済みが 1 件も無くなる)。
+-- 返すのは ok / missing (行が無い) / not_draft (もう承認・却下された) /
+-- changed (承認する人が見た後に、AI が下書きを送り直した)。
+CREATE OR REPLACE FUNCTION public.approve_analysis_memo(
+  p_id            uuid,
+  p_expected_hash text,
+  p_title         text,
+  p_summary       text,
+  p_findings      jsonb,
+  p_body          text,
+  p_edited        boolean,
+  p_reviewer_id   text
+)
+RETURNS text
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  memo public.analysis_memos;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('analysis_memos', 0));
+  SELECT * INTO memo FROM public.analysis_memos m WHERE m.id = p_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN 'missing';
+  END IF;
+  IF memo.status <> 'draft' THEN
+    RETURN 'not_draft';
+  END IF;
+  IF memo.content_hash <> p_expected_hash THEN
+    RETURN 'changed';
+  END IF;
+  UPDATE public.analysis_memos m
+     SET status = 'archived',
+         archived_reason = 'replaced'
+   WHERE m.category_id = memo.category_id
+     AND m.kind = memo.kind
+     AND m.subject_key = memo.subject_key
+     AND m.status = 'approved';
+  UPDATE public.analysis_memos m
+     SET status = 'approved',
+         title = p_title,
+         summary = p_summary,
+         findings = p_findings,
+         body = p_body,
+         edited = p_edited,
+         reviewed_by_id = p_reviewer_id,
+         reviewed_at = now()
+   WHERE m.id = p_id;
+  RETURN 'ok';
+END
+$fn$;
+
+REVOKE EXECUTE ON FUNCTION
+  public.save_analysis_memo_draft(uuid, text, text, text, text, jsonb, text, text, timestamptz, integer, text, text, text, integer)
+  FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION
+  public.approve_analysis_memo(uuid, text, text, text, jsonb, text, boolean, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION
+  public.save_analysis_memo_draft(uuid, text, text, text, text, jsonb, text, text, timestamptz, integer, text, text, text, integer)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION
+  public.approve_analysis_memo(uuid, text, text, text, jsonb, text, boolean, text)
+  TO service_role;
+
 -- ---- 7. RLS — SELECT 解放 / 書き込みは admin (is_admin claim) のみ ----
 -- TODO #36 phase 1 (2.1, 2026-04-29): 書き込みを `TO authenticated` に。
 -- TODO #36 phase 2 (2.1, 2026-04-29): さらに `auth.jwt()->>is_admin` を
@@ -2769,6 +3025,9 @@ ALTER TABLE public.fflogs_attendance_unresolved ENABLE ROW LEVEL SECURITY;
 -- 同期 (cron / admin の手動同期) だけが service role で読み書きする内部
 -- 状態で、クライアントから読む用途が無い。
 ALTER TABLE public.fflogs_notify_state           ENABLE ROW LEVEL SECURITY;
+-- 2026-12-23: 分析メモも **policy を張らない** (6b-14)。承認の前の下書きを
+-- ブラウザから直接読ませないため。権限も同じ章で外してある。
+ALTER TABLE public.analysis_memos                ENABLE ROW LEVEL SECURITY;
 
 -- ---- 7-0. 公開デモ用トグル (2026-08-05 監査 H-2) --------------------------
 --
@@ -3263,7 +3522,9 @@ REVOKE ALL ON TABLE
   public.category_onboarding_steps,
   public.native_schedule_member_jobs,
   public.fflogs_attendance_unresolved,
-  public.fflogs_notify_state
+  public.fflogs_notify_state,
+  -- 2026-12-23: 分析メモ (承認の前の下書きを含む)。
+  public.analysis_memos
   FROM anon, authenticated;
 
 -- ---- 10. Storage bucket for category background images ---------------

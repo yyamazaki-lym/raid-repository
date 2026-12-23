@@ -275,7 +275,7 @@ console.log("\nL 公開デモの匿名ゲスト (2026-10-08)");
   };
   walk("src");
   const guardScopes = [...(guard.match(/EXTERNAL_FETCH_LIMITS: Record<[\s\S]*?> = \{([\s\S]*?)\n\};/)?.[1] ?? "").matchAll(/^\s*"?([a-z-]+)"?: \{/gm)].map((x) => x[1]);
-  check("limitDemoGuest の呼び出しを拾えている (出席サマリー・ミス注釈)", [...guestScopes].sort(), ["attendance-summary", "pull-notes"]);
+  check("limitDemoGuest の呼び出しを拾えている (出席サマリー・ミス注釈・分析メモ)", [...guestScopes].sort(), ["analysis-memos", "attendance-summary", "pull-notes"]);
   check("guardExternalFetch の scope を拾えている (4 つ以上)", guardScopes.length >= 4, true);
   check("器が重ならない (ゲストの scope どうし・guardExternalFetch のキーと)", new Set([...guestScopes, ...guardScopes]).size, guestScopes.length + guardScopes.length);
   check("guardExternalFetch は `action-${scope}` の形で器を作る (上の確かめの前提)", /checkRateLimit\(`action-\$\{scope\}`/.test(guard), true);

@@ -1,0 +1,508 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import {
+  ANALYSIS_MEMO_LIMITS,
+  analysisMemoFingerprint,
+  analysisMemoPeriod,
+  analysisMemoText,
+  isAnalysisMemoKind,
+  isAnalysisMemoStatus,
+  memberNamesIn,
+  parseAnalysisMemoInput,
+  readStoredFindings,
+  storedAnalysisMemoPeriod,
+  sumAnalysisMemoStats,
+  type AnalysisFinding,
+  type AnalysisMemoArchivedReason,
+  type AnalysisMemoContent,
+  type AnalysisMemoPeriod,
+  type AnalysisMemoStats,
+  type AnalysisMemoStatus,
+} from "@/lib/analysis-memo";
+import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
+import { jstYmdString } from "@/lib/jst-date";
+import { ReadApiInputError, ReadApiScopeError, type PageParams } from "@/lib/read-api-input";
+import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import {
+  contentIdBySlug,
+  loadContentScope,
+  visibleContentFilter,
+  type ContentScope,
+} from "./api-content-scope";
+import type { ApiKeyPrincipal } from "./api-keys";
+import { listPracticeSessions, readPage } from "./read-api";
+
+/**
+ * 分析メモ (`analysis_memos`、schema.sql 6b-14) の保存と読み取り (2026-12-23)。
+ *
+ * - 保存は**下書きだけ**。承認・却下は `analysis-memo-actions.ts` (ログインした
+ *   管理者の操作) にしか無い。外部連携に承認の口を足さないこと — AI が自分の
+ *   下書きを自分で公開できてしまう
+ * - 表は RLS 有効 + ポリシー 0 本なので service role で触る。コンテンツの見える
+ *   範囲 (ロール限定) はここで絞る (`loadContentScope`)
+ * - Discord ID (キーを作った人・承認した人) は、どの応答にも入れない
+ */
+
+const TABLE = "analysis_memos";
+/** キーの名前が空のときの書き手 (連携先を見分ける値。画面には出さない)。 */
+const AUTHOR_FALLBACK = "external";
+const AUTHOR_LABEL_MAX = 100;
+/** 名前の警告に並べる数。 */
+const NAME_WARNING_MAX = 10;
+/** 画面に出す承認済みの数 (新しい順)。超えた分は件数だけ知らせる。 */
+const APPROVED_LIMIT = 60;
+/** 管理者に出す、公開していないメモの数 (新しい順)。 */
+const ARCHIVED_LIMIT = 30;
+
+type Row = Record<string, unknown>;
+
+// ---- 保存 -------------------------------------------------------------------
+
+/** 書いた連携先。キーを作り直しても、作った人と名前が同じなら同じ連携先とみなす。 */
+function ownerOf(principal: ApiKeyPrincipal): { discordId: string; label: string } {
+  const label = principal.label.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, AUTHOR_LABEL_MAX);
+  return { discordId: principal.ownerDiscordId, label: label || AUTHOR_FALLBACK };
+}
+
+/** 根拠の pull のうち、そのコンテンツのログに無いもの (`コード#番号`)。 */
+async function missingEvidence(categoryId: string, findings: readonly AnalysisFinding[]): Promise<string[]> {
+  const evidence = findings.flatMap((f) => f.evidence);
+  if (evidence.length === 0) return [];
+  const supabase = createSupabaseServiceRoleClient();
+  const fightIds = [...new Set(evidence.map((e) => e.fightId))];
+  const found = new Set<string>();
+  for (const codes of chunk([...new Set(evidence.map((e) => e.reportCode))], 50)) {
+    const { rows, error } = await fetchAllPages(async (from, to) =>
+      supabase
+        .from("fflogs_fights")
+        .select("report_code, fight_id")
+        .eq("category_id", categoryId)
+        .in("report_code", codes)
+        .in("fight_id", fightIds)
+        .order("report_code", { ascending: true })
+        .order("fight_id", { ascending: true })
+        .range(from, to),
+    );
+    if (error) throw new Error(error.message);
+    for (const r of rows as Row[]) found.add(`${r.report_code}#${r.fight_id}`);
+  }
+  return [...new Set(evidence.map((e) => `${e.reportCode}#${e.fightId}`))].filter((k) => !found.has(k));
+}
+
+/** 対象の期間の、ポータルの側で数えた数字 (外部連携の日ごとの集計と同じ数え方)。 */
+async function periodStats(
+  scope: ContentScope,
+  slug: string,
+  period: AnalysisMemoPeriod,
+): Promise<AnalysisMemoStats> {
+  const { sessions } = await listPracticeSessions(
+    { ...period, categorySlug: slug, page: { limit: 200, offset: 0 }, viewerRoles: [] },
+    undefined,
+    scope,
+  );
+  return sumAnalysisMemoStats(sessions);
+}
+
+/** 文の中の、メンバーの名前に当たる語。読めなければ投げる。 */
+async function memberNamesFound(content: AnalysisMemoContent): Promise<string[]> {
+  const { data, error } = await createSupabaseServiceRoleClient()
+    .from("native_schedule_members")
+    .select("display_name, fflogs_character_name, schedule_aliases");
+  if (error) throw new Error(error.message);
+  const names = ((data ?? []) as Row[]).flatMap((m) =>
+    [m.display_name, m.fflogs_character_name, ...((m.schedule_aliases as string[] | null) ?? [])].filter(
+      (v): v is string => typeof v === "string",
+    ),
+  );
+  return memberNamesIn(content, names);
+}
+
+export type AnalysisMemoWarning = { code: string; message: string };
+
+export type SaveAnalysisMemoResult =
+  | {
+      ok: true;
+      id: string;
+      status: AnalysisMemoStatus;
+      result: "created" | "updated" | "unchanged";
+      warnings: AnalysisMemoWarning[];
+    }
+  | { ok: false; code: "draft_exists" | "limit_reached"; message: string };
+
+/**
+ * 下書きを 1 件保存する。入力の誤り・コンテンツや根拠の pull が見つからないときは
+ * `ReadApiInputError`、DB を読めない・書けないときは普通の例外を投げる。
+ */
+export async function saveAnalysisMemoDraft(
+  payload: unknown,
+  principal: ApiKeyPrincipal,
+): Promise<SaveAnalysisMemoResult> {
+  const input = parseAnalysisMemoInput(payload, jstYmdString(new Date()));
+  const scope = await loadContentScope(principal.ownerRoles);
+  // 見られないコンテンツも「無い」と答える (あることも教えない)。
+  const categoryId = contentIdBySlug(scope, input.category);
+  if (!categoryId) throw new ReadApiInputError("category not found (see GET /api/v1/categories)");
+  const missing = await missingEvidence(categoryId, input.findings);
+  if (missing.length > 0) {
+    throw new ReadApiInputError(
+      `evidence not found in this category: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}`,
+    );
+  }
+
+  const warnings: AnalysisMemoWarning[] = [];
+  // 次の 2 つは補助。読めなくても下書きは受ける。
+  const [pulls, names] = await Promise.all([
+    periodStats(scope, input.category, analysisMemoPeriod(input.kind, input.subject)).then(
+      (s) => s.pulls,
+      (err) => {
+        console.warn("[analysis-memos] 期間の pull 数を数えられない:", err);
+        return null;
+      },
+    ),
+    memberNamesFound(input).catch((err) => {
+      console.warn("[analysis-memos] 名前を確かめられない:", err);
+      return null;
+    }),
+  ]);
+  if (names === null) {
+    warnings.push({ code: "member_name_unchecked", message: "could not check the text for member names" });
+  } else if (names.length > 0) {
+    // 名前そのものは返さない (外の AI に、メンバーの一覧を確かめる手段を渡さない)。
+    warnings.push({
+      code: "member_name",
+      message: `the text contains ${names.length} word(s) that match member names; use job names instead`,
+    });
+  }
+
+  const owner = ownerOf(principal);
+  const { data, error } = await createSupabaseServiceRoleClient().rpc("save_analysis_memo_draft", {
+    p_category_id: categoryId,
+    p_kind: input.kind,
+    p_subject_key: input.subject,
+    p_title: input.title,
+    p_summary: input.summary,
+    p_findings: input.findings,
+    p_body: input.body,
+    p_generator: input.generator,
+    p_data_as_of: input.dataAsOf,
+    p_pulls_at_post: pulls,
+    p_content_hash: createHash("sha256").update(analysisMemoFingerprint(input), "utf8").digest("hex"),
+    p_owner_discord_id: owner.discordId,
+    p_author_label: owner.label,
+    p_draft_limit: ANALYSIS_MEMO_LIMITS.openDrafts,
+  });
+  if (error?.message?.includes("analysis_memo_draft_taken")) {
+    return {
+      ok: false,
+      code: "draft_exists",
+      message: "another service already has a draft for this subject",
+    };
+  }
+  if (error?.message?.includes("analysis_memo_draft_limit")) {
+    return {
+      ok: false,
+      code: "limit_reached",
+      message: `at most ${ANALYSIS_MEMO_LIMITS.openDrafts} drafts can wait for review`,
+    };
+  }
+  const saved = data as { id?: string; status?: string; result?: string } | null;
+  if (error || !saved?.id) throw new Error(`save_analysis_memo_draft: ${error?.message ?? "no row"}`);
+  return {
+    ok: true,
+    id: saved.id,
+    status: saved.status as AnalysisMemoStatus,
+    result: saved.result as "created" | "updated" | "unchanged",
+    warnings,
+  };
+}
+
+// ---- 外部連携の読み取り -----------------------------------------------------
+
+const API_COLUMNS =
+  "id, category_id, kind, subject_key, status, title, summary, findings, body, generator, data_as_of, pulls_at_post, edited, archived_reason, review_note, reviewed_at, created_at, updated_at";
+
+function contentOf(row: Row): AnalysisMemoContent {
+  return {
+    title: row.title as string,
+    summary: row.summary as string,
+    findings: readStoredFindings(row.findings),
+    body: (row.body as string | null) ?? null,
+  };
+}
+
+/**
+ * 分析メモの一覧 (`GET /api/v1/analysis-memos`)。新しい対象の順。
+ *
+ * 既定は承認済み (管理者が直した後の中身)。`draft` / `archived` は `write:analysis`
+ * も持つキーに、**自分が送った分だけ**を返す (却下の理由を読んで直せるように)。
+ */
+export async function listAnalysisMemos(input: {
+  categorySlug: string | null;
+  kind: string | null;
+  status: string | null;
+  q: string | null;
+  page: PageParams;
+  principal: ApiKeyPrincipal;
+}) {
+  const status = input.status || "approved";
+  if (!isAnalysisMemoStatus(status)) {
+    throw new ReadApiInputError("status must be one of: draft, approved, archived");
+  }
+  if (input.kind && !isAnalysisMemoKind(input.kind)) {
+    throw new ReadApiInputError("kind must be one of: session-review, weekly");
+  }
+  if (status !== "approved" && !input.principal.scopes.includes("write:analysis")) {
+    throw new ReadApiScopeError("write:analysis");
+  }
+  const scope = await loadContentScope(input.principal.ownerRoles);
+  const categoryId = contentIdBySlug(scope, input.categorySlug);
+  if (categoryId === null) return { memos: [], total: 0 };
+  const visible = visibleContentFilter(scope);
+  const owner = ownerOf(input.principal);
+  const supabase = createSupabaseServiceRoleClient();
+
+  const build = (from: number, to: number, withCount: boolean) => {
+    let query = supabase
+      .from(TABLE)
+      .select(API_COLUMNS, withCount ? { count: "exact" } : undefined)
+      .eq("status", status)
+      .order("subject_key", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to);
+    if (categoryId) query = query.eq("category_id", categoryId);
+    else if (visible) query = query.or(visible);
+    if (input.kind) query = query.eq("kind", input.kind);
+    if (status !== "approved") {
+      query = query.eq("owner_discord_id", owner.discordId).eq("author_label", owner.label);
+    }
+    return query;
+  };
+
+  let rows: Row[];
+  let total: number;
+  if (input.q) {
+    // 項目 (jsonb の中の文) も探すので、読んでから当てる。
+    const all = await fetchAllPages(async (from, to) => build(from, to, false));
+    if (all.error) throw new Error(all.error.message);
+    const needle = input.q.toLowerCase();
+    const hits = (all.rows as unknown as Row[]).filter((r) =>
+      analysisMemoText(contentOf(r)).toLowerCase().includes(needle),
+    );
+    total = hits.length;
+    rows = hits.slice(input.page.offset, input.page.offset + input.page.limit);
+  } else {
+    ({ rows, total } = await readPage((from, to) => build(from, to, true), input.page));
+  }
+
+  const names = new Map(scope.visible.map((c) => [c.id, { slug: c.slug, name: c.name }]));
+  return {
+    memos: rows.map((r) => ({
+      id: r.id,
+      category: names.get(r.category_id as string) ?? null,
+      kind: r.kind,
+      subject: r.subject_key,
+      period: storedAnalysisMemoPeriod(r.kind as string, r.subject_key as string),
+      status: r.status,
+      ...contentOf(r),
+      generator: r.generator,
+      dataAsOf: r.data_as_of,
+      pullsAtPost: r.pulls_at_post,
+      /** 管理者が、AI が送ったものから直したか。 */
+      edited: r.edited,
+      reviewedAt: r.reviewed_at,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      ...(status === "archived" ? { archivedReason: r.archived_reason, reviewNote: r.review_note } : {}),
+    })),
+    total,
+  };
+}
+
+// ---- 画面 -------------------------------------------------------------------
+
+/** 一覧の 1 行 (項目と長文は開いたときに読む)。 */
+export type AnalysisMemoMeta = {
+  id: string;
+  kind: string;
+  subject: string;
+  period: AnalysisMemoPeriod | null;
+  status: AnalysisMemoStatus;
+  title: string;
+  summary: string;
+  generator: string;
+  dataAsOf: string;
+  edited: boolean;
+  updatedAt: string;
+  /** 公開していないメモだけ (管理者にしか渡さない)。 */
+  archivedReason: AnalysisMemoArchivedReason | null;
+  reviewNote: string | null;
+};
+
+export type AnalysisMemoOverview =
+  | {
+      ok: true;
+      approved: AnalysisMemoMeta[];
+      /** 承認済みの総数 (`approved` は新しい方から切ってある)。 */
+      approvedTotal: number;
+      /** 管理者以外には空で渡す。 */
+      drafts: AnalysisMemoMeta[];
+      archived: AnalysisMemoMeta[];
+    }
+  | { ok: false };
+
+const META_COLUMNS =
+  "id, kind, subject_key, status, title, summary, generator, data_as_of, edited, updated_at, archived_reason, review_note";
+
+function toMeta(r: Row): AnalysisMemoMeta {
+  const kind = r.kind as string;
+  const subject = r.subject_key as string;
+  return {
+    id: r.id as string,
+    kind,
+    subject,
+    period: storedAnalysisMemoPeriod(kind, subject),
+    status: r.status as AnalysisMemoStatus,
+    title: r.title as string,
+    summary: r.summary as string,
+    generator: r.generator as string,
+    dataAsOf: r.data_as_of as string,
+    edited: r.edited === true,
+    updatedAt: r.updated_at as string,
+    archivedReason: (r.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
+    reviewNote: (r.review_note as string | null) ?? null,
+  };
+}
+
+/**
+ * 練習ログのカードの初期値。**呼ぶ側がコンテンツの閲覧の可否と、管理者かどうかを
+ * 確かめてから**渡す (service role で読むので、ここでは絞られない)。
+ */
+export async function fetchAnalysisMemoOverview(
+  categoryId: string,
+  isAdmin: boolean,
+): Promise<AnalysisMemoOverview> {
+  const supabase = createSupabaseServiceRoleClient();
+  const read = (status: AnalysisMemoStatus, limit: number) =>
+    supabase
+      .from(TABLE)
+      .select(META_COLUMNS, { count: "exact" })
+      .eq("category_id", categoryId)
+      .eq("status", status)
+      .order(status === "archived" ? "updated_at" : "subject_key", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(limit);
+  try {
+    const [approved, drafts, archived] = await Promise.all([
+      read("approved", APPROVED_LIMIT),
+      isAdmin ? read("draft", 200) : null,
+      isAdmin ? read("archived", ARCHIVED_LIMIT) : null,
+    ]);
+    const error = approved.error ?? drafts?.error ?? archived?.error;
+    if (error) {
+      console.warn("[analysis-memos] 一覧を読めない:", error.message);
+      return { ok: false };
+    }
+    const list = (data: unknown) => ((data ?? []) as Row[]).map(toMeta);
+    return {
+      ok: true,
+      approved: list(approved.data),
+      approvedTotal: approved.count ?? (approved.data ?? []).length,
+      drafts: list(drafts?.data),
+      archived: list(archived?.data),
+    };
+  } catch (err) {
+    console.warn("[analysis-memos] 一覧を読めない:", err);
+    return { ok: false };
+  }
+}
+
+export type AnalysisMemoDetail = {
+  findings: AnalysisFinding[];
+  body: string | null;
+  /** 承認のときに「見た内容」を照合する値。下書きを見る管理者にだけ渡す。 */
+  contentHash: string | null;
+  /** 文の中の、メンバーの名前に当たる語。下書きを見る管理者にだけ渡す。null = 確かめられない。 */
+  memberNames: string[] | null;
+  pullsAtPost: number | null;
+  /** 同じ期間の、ポータルの側で数えた数字。null = 数えられない。 */
+  stats: AnalysisMemoStats | null;
+};
+
+/** 保存してある 1 件 (承認の処理が使う形)。 */
+export type StoredAnalysisMemo = {
+  id: string;
+  status: AnalysisMemoStatus;
+  contentHash: string;
+  content: AnalysisMemoContent;
+};
+
+/**
+ * 1 件読む。無い・見ている人のロールでは見られないコンテンツのもの・管理者で
+ * ない人から見た承認済み以外は、どれも null (区別を教えない)。
+ */
+async function readVisibleMemo(id: string, viewer: { roles: readonly string[]; isAdmin: boolean }) {
+  const { data, error } = await createSupabaseServiceRoleClient()
+    .from(TABLE)
+    .select("id, category_id, kind, subject_key, status, title, summary, findings, body, content_hash, pulls_at_post")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  const row = data as Row | null;
+  if (!row || (row.status !== "approved" && !viewer.isAdmin)) return null;
+  const scope = await loadContentScope(viewer.roles);
+  const content = scope.visible.find((c) => c.id === row.category_id);
+  return content ? { row, scope, slug: content.slug } : null;
+}
+
+export async function readStoredAnalysisMemo(
+  id: string,
+  viewer: { roles: readonly string[]; isAdmin: boolean },
+): Promise<StoredAnalysisMemo | null> {
+  const got = await readVisibleMemo(id, viewer);
+  if (!got) return null;
+  return {
+    id,
+    status: got.row.status as AnalysisMemoStatus,
+    contentHash: got.row.content_hash as string,
+    content: contentOf(got.row),
+  };
+}
+
+/** 開いたときに読む中身。見られないときは null。 */
+export async function readAnalysisMemoDetail(
+  id: string,
+  viewer: { roles: readonly string[]; isAdmin: boolean },
+): Promise<AnalysisMemoDetail | null> {
+  const got = await readVisibleMemo(id, viewer);
+  if (!got) return null;
+  const { row, scope, slug } = got;
+  const content = contentOf(row);
+  const period = storedAnalysisMemoPeriod(row.kind as string, row.subject_key as string);
+  const forReview = viewer.isAdmin && row.status === "draft";
+  const [stats, memberNames] = await Promise.all([
+    period
+      ? periodStats(scope, slug, period).catch((err) => {
+          console.warn("[analysis-memos] 期間の数字を数えられない:", err);
+          return null;
+        })
+      : null,
+    forReview
+      ? memberNamesFound(content).then(
+          (names) => names.slice(0, NAME_WARNING_MAX),
+          (err) => {
+            console.warn("[analysis-memos] 名前を確かめられない:", err);
+            return null;
+          },
+        )
+      : [],
+  ]);
+  return {
+    findings: content.findings,
+    body: content.body,
+    contentHash: forReview ? (row.content_hash as string) : null,
+    memberNames,
+    pullsAtPost: (row.pulls_at_post as number | null) ?? null,
+    stats,
+  };
+}

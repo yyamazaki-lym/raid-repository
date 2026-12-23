@@ -11,8 +11,8 @@ import { apiKeyOwnerStopped, checkApiKeyOwner } from "./api-key-owner";
  * - キー形式: `rrk_` + base64url 32 byte。平文は発行時に一度だけ返し、
  *   DB には SHA-256 ハッシュと先頭 12 文字の prefix だけを保存する
  *   (`public.api_keys`、supabase/muse-integration.sql)。
- * - スコープは読み取り 6 種 + 書き込み 2 種 (`write:memo` / `write:videos`)。
- *   書き込みは既定発行に含めず、明示指定したキーだけが持つ。
+ * - スコープは読み取り 6 種 + 書き込み 3 種 (`write:memo` / `write:videos` /
+ *   `write:analysis`)。書き込みは既定発行に含めず、明示指定したキーだけが持つ。
  * - 失効 (`revoked_at`) と期限 (`expires_at`) のどちらかで即時無効。
  * - 作った人が管理者でなくなったら断る (2026-12-23、`api-key-owner.ts`)。
  * - 認証通過後もキー単位で rate limit を掛ける (proxy の IP 単位と二重)。
@@ -29,7 +29,7 @@ export const READ_SCOPES = [
 export type ReadScope = (typeof READ_SCOPES)[number];
 
 /** 書き込みスコープ。既定発行には含めない (明示指定時のみ付与)。 */
-export const WRITE_SCOPES = ["write:memo", "write:videos"] as const;
+export const WRITE_SCOPES = ["write:memo", "write:videos", "write:analysis"] as const;
 export type WriteScope = (typeof WRITE_SCOPES)[number];
 
 export const ALL_SCOPES = [...READ_SCOPES, ...WRITE_SCOPES] as const;

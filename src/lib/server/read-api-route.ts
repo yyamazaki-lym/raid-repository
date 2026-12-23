@@ -1,6 +1,6 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
-import { ReadApiInputError } from "@/lib/read-api-input";
+import { ReadApiInputError, ReadApiScopeError } from "@/lib/read-api-input";
 import {
   apiError,
   authorizeReadApi,
@@ -24,6 +24,7 @@ export function readApiRoute<T>(
       );
     } catch (err) {
       if (err instanceof ReadApiInputError) return apiError(400, "bad_request", err.message);
+      if (err instanceof ReadApiScopeError) return apiError(403, "forbidden", err.message);
       return apiError(500, "internal", err instanceof Error ? err.message : "internal error");
     }
   };

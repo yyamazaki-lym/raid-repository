@@ -9,7 +9,7 @@
  *
  * - `delete`: その人だけの記録 (既読・週制限チェック・オンボーディング・
  *   出席の実績・自分用の注釈・その人が作った外部連携のキー) → 行ごと消す
- * - `detach`: 固定で共有している記録 (チームの注釈・日付メモ) → 行は残し、
+ * - `detach`: 固定で共有している記録 (チームの注釈・日付メモ・分析メモ) → 行は残し、
  *   書いた人の ID だけ外す (NULL)。日付メモは author_name が残るので
  *   誰が書いたかは読める。NULL の日付メモは「編集は admin だけ / 削除は
  *   ログイン済みなら誰でも」になる (schema 7a-2、L-18)
@@ -27,7 +27,9 @@ export type MemberDataTarget = {
     | "selfNotes"
     | "apiKeys"
     | "teamNotesAuthor"
-    | "memoAuthor";
+    | "memoAuthor"
+    | "analysisMemoOwner"
+    | "analysisMemoReviewer";
   table: string;
   column: string;
   action: "delete" | "detach";
@@ -47,6 +49,10 @@ export const MEMBER_DATA_TARGETS: readonly MemberDataTarget[] = [
   { id: "apiKeys", table: "api_keys", column: "owner_discord_id", action: "delete" },
   { id: "teamNotesAuthor", table: "fflogs_pull_notes", column: "created_by_id", action: "detach", filter: { column: "scope", value: "team" } },
   { id: "memoAuthor", table: "schedule_session_memos", column: "author_user_id", action: "detach" },
+  // 外部の AI の分析メモ (2026-12-23)。チームの記録なので行は残し、キーを作った人と
+  // 承認した人の ID だけ外す。
+  { id: "analysisMemoOwner", table: "analysis_memos", column: "owner_discord_id", action: "detach" },
+  { id: "analysisMemoReviewer", table: "analysis_memos", column: "reviewed_by_id", action: "detach" },
 ];
 
 export type MemberDataCounts = Record<MemberDataTarget["id"], number>;

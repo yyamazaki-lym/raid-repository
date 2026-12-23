@@ -53,7 +53,7 @@ type PageResult = PromiseLike<{
  * (件数は付かない)。以前はそのまま 500 で返していて、「空になるまでページを送る」
  * 読み方をする連携が、最後のページで失敗していた (2026-12-23)。
  */
-async function readPage(
+export async function readPage(
   build: (from: number, to: number) => PageResult,
   page: PageParams,
 ): Promise<{ rows: Row[]; total: number }> {

@@ -1,0 +1,338 @@
+/**
+ * 練習ログ: 外部の AI が作った分析メモ (2026-12-23)。
+ *
+ * メンバーには**管理者が承認したものだけ**を出す。管理者には、承認待ちの下書きと
+ * 公開していないメモも出す (操作は `analysis-memo-review.tsx`)。何も無ければ
+ * 描かない。`logs-view.tsx` の外の独立したカードで、`page.tsx` から出す。
+ *
+ * - 一覧は題名と要約まで。項目・長文・同じ期間の数字は開いたときに読む
+ * - AI の文は**文字としてだけ**出す (改行は生かす)。HTML・Markdown・本文の中の
+ *   URL は解釈しない。押せるリンクは、根拠の pull から組み立てる FFLogs だけ
+ * - 横に並べる数字はポータルの側で数えたもの。メモの中の数字と見比べられる
+ */
+"use client";
+
+import { useId, useState, useTransition } from "react";
+import { Bot, ChevronDown, Loader2 } from "lucide-react";
+import { useMessages } from "@/lib/i18n/client";
+import type { Messages } from "@/lib/i18n/messages";
+import { useServerText } from "@/lib/i18n/use-server-text";
+import { jstDateTimeString } from "@/lib/jst-date";
+import { safeAction } from "@/lib/safe-action";
+import { fetchAnalysisMemoDetailAction } from "@/lib/server/analysis-memo-actions";
+import type {
+  AnalysisMemoDetail,
+  AnalysisMemoMeta,
+  AnalysisMemoOverview,
+} from "@/lib/server/analysis-memos";
+import { cn } from "@/lib/utils";
+import { FindingEvidence, FindingHeader, MemoBody, TEXT_BUTTON } from "./analysis-memo-parts";
+import { AnalysisMemoReview, DeleteMemoButton, WithdrawMemoForm } from "./analysis-memo-review";
+
+/** 種別ごとに最初に見せる数。 */
+const INITIAL = 2;
+/** これより長い項目の文は畳む。 */
+const LONG_TEXT = 300;
+
+const HEADING = "font-mono text-[11px] tracking-[0.16em] uppercase";
+
+export function AnalysisMemosCard({
+  overview,
+  isAdmin,
+}: {
+  overview: AnalysisMemoOverview;
+  isAdmin: boolean;
+}) {
+  const m = useMessages();
+  const t = m.logsAnalysis;
+  if (!overview.ok) {
+    // メンバーには出さない (分析メモを使っていない固定にも出てしまう)。
+    return isAdmin ? (
+      <p className="rounded-md border border-border/40 bg-secondary/15 px-3 py-2 text-[12px] text-muted-foreground">
+        {t.loadFailed}
+      </p>
+    ) : null;
+  }
+  const { approved, approvedTotal, drafts, archived } = overview;
+  if (approved.length + drafts.length + archived.length === 0) return null;
+  const weekly = approved.filter((x) => x.kind === "weekly");
+  const others = approved.filter((x) => x.kind !== "weekly");
+  return (
+    <section className="flex flex-col gap-3 rounded-md border border-border/40 bg-secondary/15 px-3 py-2.5">
+      <div className="flex flex-col gap-0.5">
+        <h3 className={cn(HEADING, "inline-flex items-center gap-1.5 text-muted-foreground")}>
+          <Bot className="h-3 w-3 shrink-0 text-violet-300/80" aria-hidden />
+          {t.title}
+        </h3>
+        <p className="text-[11px] leading-relaxed text-muted-foreground/80">{t.hint}</p>
+      </div>
+      {drafts.length > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-md border border-amber-400/35 bg-amber-400/5 px-2.5 py-2">
+          <h4 className={cn(HEADING, "text-amber-200/90")}>
+            {t.draftsTitle} <span className="tracking-normal normal-case">{t.count(drafts.length)}</span>
+          </h4>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">{t.draftsHint}</p>
+          <MemoList memos={drafts} isAdmin={isAdmin} />
+        </div>
+      )}
+      <MemoGroup title={t.groupWeekly} memos={weekly} isAdmin={isAdmin} />
+      <MemoGroup title={t.groupDaily} memos={others} isAdmin={isAdmin} />
+      {approvedTotal > approved.length && (
+        <p className="text-[11px] text-muted-foreground/70">{t.olderHidden(approvedTotal - approved.length)}</p>
+      )}
+      {archived.length > 0 && <ArchivedMemos memos={archived} />}
+    </section>
+  );
+}
+
+function MemoList({ memos, isAdmin }: { memos: AnalysisMemoMeta[]; isAdmin: boolean }) {
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {memos.map((memo) => (
+        // 送り直し・承認で中身が変わったら、開いて読んだ内容と直しかけの文を捨てる。
+        <MemoRow key={`${memo.id}:${memo.updatedAt}`} memo={memo} isAdmin={isAdmin} />
+      ))}
+    </ul>
+  );
+}
+
+function MemoGroup({
+  title,
+  memos,
+  isAdmin,
+}: {
+  title: string;
+  memos: AnalysisMemoMeta[];
+  isAdmin: boolean;
+}) {
+  const t = useMessages().logsAnalysis;
+  const [showAll, setShowAll] = useState(false);
+  if (memos.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h4 className={cn(HEADING, "text-muted-foreground")}>
+        {title} <span className="tracking-normal normal-case">{t.count(memos.length)}</span>
+      </h4>
+      <MemoList memos={showAll ? memos : memos.slice(0, INITIAL)} isAdmin={isAdmin} />
+      {memos.length > INITIAL && (
+        <button type="button" onClick={() => setShowAll((v) => !v)} className={TEXT_BUTTON}>
+          {showAll ? t.showLess : t.showAll(memos.length - INITIAL)}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 公開していないメモ (管理者だけ)。ふだんは見ないので畳んでおく。 */
+function ArchivedMemos({ memos }: { memos: AnalysisMemoMeta[] }) {
+  const t = useMessages().logsAnalysis;
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border/30 pt-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={listId}
+        className={cn(HEADING, "inline-flex items-center gap-1.5 self-start text-muted-foreground hover:text-foreground")}
+      >
+        <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", !open && "-rotate-90")} aria-hidden />
+        {t.archivedTitle} <span className="tracking-normal normal-case">{t.count(memos.length)}</span>
+      </button>
+      <div id={listId} hidden={!open}>
+        {open && (
+          <div className="flex flex-col gap-1.5">
+            <p className="text-[11px] leading-relaxed text-muted-foreground">{t.archivedHint}</p>
+            <MemoList memos={memos} isAdmin />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 対象の期間 (日次は 1 日、週次は火〜月)。 */
+function periodLabel(memo: AnalysisMemoMeta): string {
+  const p = memo.period;
+  return !p || p.from === p.to ? memo.subject : `${p.from} – ${p.to}`;
+}
+
+function archivedReasonLabel(m: Messages, memo: AnalysisMemoMeta): string | null {
+  const t = m.logsAnalysis;
+  if (memo.archivedReason === "rejected") return t.reasonRejected;
+  if (memo.archivedReason === "withdrawn") return t.reasonWithdrawn;
+  return memo.archivedReason === "replaced" ? t.reasonReplaced : null;
+}
+
+function MemoRow({ memo, isAdmin }: { memo: AnalysisMemoMeta; isAdmin: boolean }) {
+  const m = useMessages();
+  const t = m.logsAnalysis;
+  const sr = useServerText();
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<AnalysisMemoDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, startLoading] = useTransition();
+  const panelId = useId();
+
+  const load = () =>
+    startLoading(async () => {
+      const r = await safeAction(fetchAnalysisMemoDetailAction(memo.id));
+      if (r.ok) {
+        setError(null);
+        setDetail(r.detail);
+      } else {
+        setError(sr(r.reason));
+      }
+    });
+  const toggle = () => {
+    if (!open && !detail && !loading) load();
+    setOpen(!open);
+  };
+
+  const isDraft = memo.status === "draft";
+  const reason = archivedReasonLabel(m, memo);
+  return (
+    <li className="rounded-md border border-border/40 bg-background/30">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className="flex w-full items-start gap-2 px-2.5 py-2 text-left transition-colors hover:bg-secondary/30"
+      >
+        <ChevronDown
+          className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", !open && "-rotate-90")}
+          aria-hidden
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{periodLabel(memo)}</span>
+            {(isDraft || reason) && (
+              <span className="rounded-sm border border-border/50 px-1 text-[11px] text-muted-foreground">
+                {reason ?? (memo.kind === "weekly" ? t.groupWeekly : t.groupDaily)}
+              </span>
+            )}
+          </span>
+          <span className="text-[13px] leading-snug font-medium break-words text-foreground/90">{memo.title}</span>
+          {/* 開いた後は下に全文が出るので、畳んでいる間だけ出す。 */}
+          {!open && (
+            <span className="line-clamp-2 text-[12px] leading-relaxed break-words text-muted-foreground">
+              {memo.summary}
+            </span>
+          )}
+        </span>
+      </button>
+      {/* 開いた後は隠すだけにする (直しかけの文を、畳んだだけで捨てない)。 */}
+      <div id={panelId} hidden={!open} className="border-t border-border/30 px-2.5 py-2.5">
+        {detail ? (
+          <div className="flex flex-col gap-3">
+            <MemoStats detail={detail} />
+            {isDraft ? (
+              <AnalysisMemoReview memo={memo} detail={detail} />
+            ) : (
+              <MemoContent memo={memo} detail={detail} />
+            )}
+            <p className="text-[11px] leading-relaxed text-muted-foreground/80">
+              {t.source(memo.generator, jstDateTimeString(new Date(memo.dataAsOf)))}
+              {memo.edited ? ` · ${t.edited}` : ""}
+            </p>
+            {isAdmin && !isDraft && (
+              <div className="flex flex-wrap items-start gap-2 border-t border-border/30 pt-2">
+                {memo.status === "approved" && <WithdrawMemoForm id={memo.id} />}
+                <DeleteMemoButton id={memo.id} />
+              </div>
+            )}
+          </div>
+        ) : error && !loading ? (
+          <div className="flex flex-col gap-1.5">
+            <p role="alert" className="text-[12px] text-rose-300">
+              {error}
+            </p>
+            <button type="button" onClick={load} className={TEXT_BUTTON}>
+              {t.retry}
+            </button>
+          </div>
+        ) : (
+          <p className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+            {t.loading}
+          </p>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** 同じ期間の、ポータルの側で数えた数字。 */
+function MemoStats({ detail }: { detail: AnalysisMemoDetail }) {
+  const t = useMessages().logsAnalysis;
+  const { stats, pullsAtPost } = detail;
+  return (
+    <div className="flex flex-col gap-1 rounded-sm bg-secondary/25 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+      <p className="tabular-nums">
+        {t.statsTitle}:{" "}
+        {stats
+          ? [
+              t.statsLine(stats.days, stats.pulls, stats.kills),
+              ...stats.phaseReach.filter((p) => p.phase > 1).map((p) => t.statsPhase(p.phase, p.pulls)),
+            ].join(" · ")
+          : t.statsUnavailable}
+      </p>
+      {stats && pullsAtPost !== null && stats.pulls !== pullsAtPost && (
+        <p className="text-amber-200/90">{t.pullsChanged(pullsAtPost, stats.pulls)}</p>
+      )}
+    </div>
+  );
+}
+
+function MemoContent({ memo, detail }: { memo: AnalysisMemoMeta; detail: AnalysisMemoDetail }) {
+  const t = useMessages().logsAnalysis;
+  return (
+    <>
+      <p className="text-[12px] leading-relaxed break-words whitespace-pre-line text-foreground/85">{memo.summary}</p>
+      {detail.findings.length === 0 ? (
+        <p className="text-[12px] text-muted-foreground">{t.noFindings}</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {detail.findings.map((f, i) => (
+            <li key={i} className="flex flex-col gap-1">
+              <FindingHeader finding={f} />
+              <FindingText text={f.text} />
+              <FindingEvidence finding={f} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {detail.body !== null && <MemoBody body={detail.body} />}
+      {memo.reviewNote && (
+        <p className="text-[12px] leading-relaxed break-words whitespace-pre-line text-muted-foreground">
+          {t.reviewNote(memo.reviewNote)}
+        </p>
+      )}
+    </>
+  );
+}
+
+function FindingText({ text }: { text: string }) {
+  const t = useMessages().logsAnalysis;
+  const [open, setOpen] = useState(false);
+  const long = text.length > LONG_TEXT;
+  return (
+    <>
+      <p
+        className={cn(
+          "text-[12px] leading-relaxed break-words whitespace-pre-line text-foreground/90",
+          long && !open && "line-clamp-5",
+        )}
+      >
+        {text}
+      </p>
+      {long && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={TEXT_BUTTON}>
+          {open ? t.readLess : t.readMore}
+        </button>
+      )}
+    </>
+  );
+}

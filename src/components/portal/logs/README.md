@@ -39,11 +39,19 @@
 | `mitigation-draft-panel.tsx` | 被ダメージのタイムラインから軽減表の下書きを作るパネル (`pull-detail-panel.tsx` が使う) |
 | `pull-notes-card.tsx` | ミス注釈の集計カード (タグ別の件数とまとめのコピー) |
 | `missing-days-card.tsx` | ログが欠けている日のカード (予定があったのにログも手動の記録も無い日。「記録する」「中止だった」の入口) |
+| `analysis-memos-card.tsx` | 外部の AI が作った分析メモのカード (2026-12-23)。`logs-view.tsx` ではなく `page.tsx` から出す |
+| `analysis-memo-review.tsx` | 分析メモの管理者の操作 (承認・却下・取り下げ・完全な削除) |
+| `analysis-memo-parts.tsx` | 分析メモの、見る画面と承認の画面で共通の部品 |
 | `manual-day-dialog.tsx` | 練習ログの手動の記録の追加・編集・削除のダイアログ (#499) |
 
 依存の向きは一方向です:
 
 ```
+page.tsx
+  └── analysis-memos-card
+        ├── analysis-memo-parts
+        └── analysis-memo-review
+              └── analysis-memo-parts
 logs-view.tsx
   ├── stat-card / wipe-causes-card / phase-time-card / floor-clear-card
   │   / team-badges-card / trend-card / failed-list / segment-filter

@@ -4,8 +4,10 @@ Raid Repository のデータを、外部サービス（個人エージェント 
 他社の AI エージェント、自作ツール・スクリプト等）から読み取って
 分析できるようにする連携。原則**読み取り専用**で、書き込みは
 `write:memo` スコープを持つキーによる日付メモ追加
-（`POST /api/v1/memos`）と、`write:videos` スコープを持つキーによる
-動画タグの付け外し（`POST` / `DELETE /api/v1/videos/tags`）のみ。
+（`POST /api/v1/memos`）、`write:videos` スコープを持つキーによる
+動画タグの付け外し（`POST` / `DELETE /api/v1/videos/tags`）、
+`write:analysis` スコープを持つキーによる分析メモの下書き
+（`POST /api/v1/analysis-memos`）のみ。
 MCP に書き込みツールは出さない。
 
 連携先ごとに API キーを 1 つ発行する（設定ダイアログの
@@ -20,6 +22,7 @@ MCP に書き込みツールは出さない。
 - スケジュールと出席から次回日程の候補を出す
 - 軽減表の抜け・重なり、ロット取得の偏りを集計する
 - 定期タスクで自動取得し、進捗トラッカー等を更新する
+- 分析の結果を下書きとして送り、管理者が承認したものを練習ログに溜める
 
 ## 認証方式
 
@@ -30,7 +33,7 @@ MCP に書き込みツールは出さない。
 - スコープは読み取り 6 種
   `read:practice` / `read:schedule` / `read:mitigation` / `read:loot` /
   `read:videos` / `read:docs`
-  と書き込み 2 種 `write:memo` / `write:videos`。書き込みは既定発行に含めず、
+  と書き込み 3 種 `write:memo` / `write:videos` / `write:analysis`。書き込みは既定発行に含めず、
   発行時に明示指定したキーだけが持つ。読み取り 6 種は既定発行に含まれる
   (スコープ追加前に発行したキーは新スコープを持たないので、
   動画・ドキュメントを読むには再発行が必要)
@@ -71,6 +74,8 @@ MCP に書き込みツールは出さない。
 | `GET /api/v1/docs?category=&q=&limit=&offset=` | read:docs | 攻略ドキュメント検索 + チーム pull 注釈 |
 | `GET /api/v1/memos?q=&limit=&offset=` | read:docs | 日付メモの直近分・検索 |
 | `POST /api/v1/memos` | write:memo | 日付メモを 1 件追加 |
+| `GET /api/v1/analysis-memos?category=&kind=&status=&q=&limit=&offset=` | read:docs | 分析メモの一覧（下記） |
+| `POST /api/v1/analysis-memos` | write:analysis | 分析メモの下書きを送る（下記） |
 | `POST /api/v1/videos/tags` | write:videos | 動画にタグを追加（下記） |
 | `DELETE /api/v1/videos/tags` | write:videos | 動画からタグを外す（下記） |
 
@@ -204,6 +209,57 @@ MCP に書き込みツールは出さない。
   - 画面と同じ上限（1 つの日付に 10 件・1 人 300 件・本文の合計 20 万字）に
     当たると 409（`limit_reached`）。1 人 = キーを作った人で、画面で書いた分も
     数える
+- `POST /api/v1/analysis-memos`（2026-12-23 追加）は、AI が作った練習の分析の
+  **下書き**を 1 件送る。メンバーに見えるのは、管理者が練習ログの画面で承認した
+  ものだけで、承認の口は API にも MCP にも無い。
+
+  ```json
+  {
+    "category": "<GET /api/v1/categories の slug>",
+    "kind": "weekly",
+    "subject": "2026-12-22",
+    "title": "P4→P5 の突破率は横ばい",
+    "summary": "...",
+    "findings": [
+      {
+        "type": "problem",
+        "text": "...",
+        "count": { "hit": 3, "of": 10, "label": "P4到達→P5到達" },
+        "previousCount": { "hit": 1, "of": 3 },
+        "relation": "continuing",
+        "tag": "position",
+        "evidence": [{ "type": "pull", "reportCode": "...", "fightId": 12 }]
+      }
+    ],
+    "body": "...",
+    "generator": "Muse",
+    "dataAsOf": "2026-12-29T08:54:00+09:00"
+  }
+  ```
+
+  - `kind` と `subject`: 日次は `session-review` と練習日、週次は `weekly` と
+    対象の週の始まりの火曜日（火〜月）。まだ来ていない日は断る
+  - `title` 100 字・`summary` 600 字・`findings` 1〜12 件・`text` 1,000 字・
+    `body`（省ける）20,000 字・`generator` 60 字まで。改行は生かすが、Markdown と
+    HTML は解釈しない
+  - `type` は `problem`（課題）/ `progress`（良くなった点）/ `next`（次に試すこと）。
+    `problem` と `progress` は `evidence` が必須（代表の 20 件まで）。根拠の pull が
+    そのコンテンツのログに無ければ 400
+  - `count` は `hit` と `of`（母数）を組で。`previousCount` は同じ数え方の前回分。
+    `relation` は `new` / `continuing` / `resolved`（比べる相手は前回の承認済み）。
+    `tag` は `teamNotes` と同じ語で、`discard` は不可。合うものが無ければ省く
+  - 知らない欄は断る。プレイヤーの名前は書かず、ジョブ名までにする
+  - 応答は `{ "id", "status", "result", "warnings" }`。`result` は `created`（201）/
+    `updated`（同じ対象の自分の下書きを上書き、200）/ `unchanged`（同じ内容を
+    もう送っている、200。却下したものは再送では戻らない）。`warnings` の
+    `member_name` は、メンバーの名前に当たる語があったこと
+  - 409: `draft_exists` = 別の連携先（作った人か名前の違うキー）の下書きがある。
+    `limit_reached` = 承認を待つ下書きが 30 件
+- `GET /api/v1/analysis-memos` は、既定で承認済み（管理者が直した後の中身）を
+  新しい対象の順に返す。`q` は題名・要約・項目・長文の部分一致。
+  `status=draft` / `archived` は `write:analysis` も持つキーに、**自分が送った分
+  だけ**を返す（`archived` には `archivedReason` = `rejected` / `withdrawn` /
+  `replaced` と、却下の理由 `reviewNote` が付く）。Discord ID は返さない
 - `POST` / `DELETE /api/v1/videos/tags` の body は単体
   `{ "videoId": "<category_links.id>", "tags": ["P4", "pov:ピクト"] }`
   （`videoId` の代わりに `url` の完全一致でも可）と、一括
@@ -277,7 +333,7 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
    （idempotent）。単体定義は `supabase/muse-integration.sql` にも残してある。
 2. **キー発行（UI）**: admin がポータルにログインし、設定ダイアログの
    「外部連携」セクションで、連携先の名前（label）・許可する範囲
-   （scopes、書き込み `write:memo` / `write:videos` は既定 OFF）・有効期限（任意）を
+   （scopes、書き込み `write:memo` / `write:videos` / `write:analysis` は既定 OFF）・有効期限（任意）を
    選んで発行する。平文キーは発行直後の
    画面でのみ表示され、再表示できない。その場でコピーして連携先の
    安全な保管場所に入れる。一覧・作った人・最終使用・失効も同セクションで行える。
@@ -304,8 +360,14 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
 - 読み取り専用でも、固定の練習データ・出席・ロットが見える。
   キーはメンバー本人ごとに発行し、共有しない
 - `write:memo` を付けたキーは日付メモを追加でき、`write:videos` を
-  付けたキーは動画タグを付け外しできる。信頼できる
-  連携先にだけ付け、不要になったら失効する
+  付けたキーは動画タグを付け外しでき、`write:analysis` を付けたキーは
+  分析メモの下書きを送れる。信頼できる連携先にだけ付け、不要になったら
+  失効する
+- **`write:analysis` のキーは 1 本だけにする。** 1 つの対象に承認済みは 1 件
+  なので、2 つの AI に配ると、片方の承認済みをもう片方が置き換えることがある
+  （発行の画面でも知らせる）。作り直すときは連携先の名前を同じにすると、
+  前の下書きを続けて更新できる
+- 分析メモの承認を API や MCP に足さない。AI が自分の下書きを公開できてしまう
 - `last_used_at` で最終利用を確認できる
 - 作った人が管理者を外れるとキーは止まるが、**キーそのものは残る**。連携を
   続けないなら失効する。別の管理者が連携を引き継ぐときは、その人が発行し直す
@@ -319,7 +381,8 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
 
 - 静的検査: `node scripts/check-muse-integration.mjs`
   （`/api/v1/*` が原則 GET のみで認可を通ること、`memos` が
-  POST + `write:memo` 認可（GET は `read:docs`）、`videos/tags` が
+  POST + `write:memo` 認可（GET は `read:docs`）、`analysis-memos` が
+  POST + `write:analysis` 認可（GET は `read:docs`）、`videos/tags` が
   POST / DELETE + `write:videos` 認可であること、
   `videos` / `docs` がそれぞれ `read:videos` / `read:docs` で
   守られること、MCP に書き込み系ツールが無いこと、キー表 SQL の
@@ -328,7 +391,9 @@ Bearer トークン／カスタムヘッダーを送れるクライアントな�
   （REST と MCP の口の実物を、偽の DB・Discord・シートにつないで動かす。
   作った人の確かめ、ロール限定のコンテンツがどの口からも出ないこと、発行と
   失効、読めない日付、総数を超えた `offset`、スケジュールの分け方、日付メモの
-  日付と上限を確認）
+  日付と上限、分析メモの下書きと承認を確認）
+- 分析メモの形: `node scripts/check-analysis-memos.mjs`
+  （断る入力・上限・承認の直し・画面の出し方を確認）
 - pull ごとの読み取り: `node scripts/check-api-pulls.mjs`
   （読み取りの実物を偽の DB につないで動かし、返す形・絞り込み・
   チームの注釈だけを返すこと・個人の注釈と ID を返さないこと・

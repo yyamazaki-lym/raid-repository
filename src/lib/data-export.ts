@@ -67,6 +67,8 @@ export const EXPORT_PARTS: readonly ExportPart[] = [
       { table: "fflogs_pull_notes", order: ["id"] },
       // 2026-11-08: 練習ログの手動の記録 (ACT が使えなかった日の分)。
       { table: "practice_log_manual_days", order: ["id"] },
+      // 2026-12-23: 外部の AI が作った分析メモ (下書き・却下したものも含む)。
+      { table: "analysis_memos", order: ["id"] },
       { table: "fflogs_attendance_actuals", order: ["report_code", "discord_user_id"] },
       { table: "fflogs_attendance_unresolved", order: ["character_name"] },
       { table: "fflogs_notify_state", order: ["category_id"] },
