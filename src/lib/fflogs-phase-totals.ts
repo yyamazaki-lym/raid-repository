@@ -127,6 +127,19 @@ function numberOrNull(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * フェーズの表 (練習ログ) に出す行: 滞在時間か初到達のどちらかがあるフェーズ
+ * (2026-12-23)。滞在時間はフェーズの切り替わりが取れた pull からしか出ない
+ * (古い pull は順に取り直す) ので、滞在時間だけで行を決めると、到達している
+ * フェーズが抜ける。
+ */
+export function phaseCardIds(
+  totals: ReadonlyArray<{ id: number }>,
+  firstReach: ReadonlyArray<{ id: number }>,
+): number[] {
+  return [...new Set([...totals, ...firstReach].map((r) => r.id))].sort((a, b) => a - b);
+}
+
 export type PhaseTotalsResult = {
   totals: PhaseTimeTotal[];
   pulls: number;

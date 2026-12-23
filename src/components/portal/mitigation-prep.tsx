@@ -9,7 +9,7 @@
  *
  * - 折りたたみの枠 (既定は閉じる)。開くと動画を選び、埋め込みで再生する
  * - 戦闘開始の秒は「いまを戦闘開始に」と ±1 秒で合わせ、この端末にだけ覚える
- *   (DB は変えない。コンテンツごとに 1 つ)
+ *   (DB は変えない。動画ごと)
  * - 枠の中に「いま / 次」と、時刻のある軽減の短い一覧を出す。一覧は**枠の中だけ**
  *   で送る (ページ全体は動かさない — 動画が画面の外へ逃げないように)。押すと
  *   動画がその時刻へ移る
@@ -43,7 +43,10 @@ import {
   nudgeStart,
   parsePrepSetting,
   PREP_STORAGE_PREFIX,
+  prepStartOf,
   serializePrepSetting,
+  withPrepStart,
+  withPrepVideo,
   type PrepSetting,
 } from "@/lib/mitigation-prep";
 import {
@@ -115,8 +118,7 @@ export function MitigationPrep({
     setting && videos.some((v) => v.videoId === setting.videoId)
       ? setting.videoId
       : (videos[0]?.videoId ?? null);
-  const startSeconds =
-    setting && setting.videoId === videoId ? setting.startSeconds : null;
+  const startSeconds = prepStartOf(setting, videoId);
 
   // プレーヤーが作り直されるとき (開閉・動画の差し替え) に読み取り状態を戻す
   // (`video-sync-panel.tsx` と同じ、レンダー中に前回値と比べる形)。
@@ -188,7 +190,9 @@ export function MitigationPrep({
     if (!list || activeIdx === null) return;
     const item = list.children[activeIdx] as HTMLElement | undefined;
     if (!item) return;
-    const top = item.offsetTop - list.offsetTop;
+    // 一覧は `relative` なので、`offsetTop` は一覧の頭からの位置 (一覧自身の
+    // `offsetTop` を引くと、その分だけ手前と読んで送られなかった。2026-12-23)。
+    const top = item.offsetTop;
     if (top < list.scrollTop || top + item.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = Math.max(0, top - 4);
     }
@@ -212,23 +216,19 @@ export function MitigationPrep({
     setOpen((v) => !v);
   };
 
-  const pickVideo = (id: string) => {
-    const stored = readStored(categoryId);
-    update({
-      videoId: id,
-      // 同じ動画に戻ったときは前の戦闘開始を使う。
-      startSeconds: stored && stored.videoId === id ? stored.startSeconds : null,
-    });
-  };
+  // 別のタブで合わせた分を消さないよう、書く直前に読み直した設定へ足す。
+  const latest = () => readStored(categoryId) ?? setting;
+
+  const pickVideo = (id: string) => update(withPrepVideo(latest(), id));
 
   const setStartNow = () => {
     if (!videoId || playerSeconds === null) return;
-    update({ videoId, startSeconds: nudgeStart(playerSeconds, 0) });
+    update(withPrepStart(latest(), videoId, nudgeStart(playerSeconds, 0)));
   };
 
   const nudge = (delta: number) => {
     if (!videoId || startSeconds === null) return;
-    update({ videoId, startSeconds: nudgeStart(startSeconds, delta) });
+    update(withPrepStart(latest(), videoId, nudgeStart(startSeconds, delta)));
   };
 
   const seekTo = (seconds: number) => {

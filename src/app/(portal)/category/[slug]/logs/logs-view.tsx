@@ -106,6 +106,7 @@ import {
   type FloorClearItem,
 } from "@/components/portal/logs/floor-clear-card";
 import { PhaseTimeCard } from "@/components/portal/logs/phase-time-card";
+import { phaseCardIds } from "@/lib/fflogs-phase-totals";
 import { APP_TIME_ZONE, APP_UTC_OFFSET_ISO } from "@/lib/app-timezone";
 import { SegmentFilter } from "@/components/portal/logs/segment-filter";
 import { PullBreakdownChips, StatCard } from "@/components/portal/logs/stat-card";
@@ -476,8 +477,9 @@ export function LogsView({
   // 外す — pull 数・討伐・トレンドには入れたまま (数そのものは事実なので)。
   // 注釈は新しい 400 件まで (`initialPullNotes.truncated`)。印の反映は再読み込みの後。
   const discardedPulls = useMemo(
-    () => discardedPullKeys(initialPullNotes?.notes ?? []),
-    [initialPullNotes],
+    // 2026-12-23: 別のログと同じ pull の、数えない側に付けた印も数える側に効かせる。
+    () => discardedPullKeys(initialPullNotes?.notes ?? [], duplicateOf),
+    [initialPullNotes, duplicateOf],
   );
   const wipeCountedFights = useMemo(
     () =>
@@ -762,6 +764,11 @@ export function LogsView({
       manualDays,
     );
   }, [phaseTotalsAll, showPhase, truncated, manualDays, countedFights]);
+
+  // 滞在時間の取れたフェーズが 1 つでも、初到達が 2 つ目以降にあればカードを出す
+  // (2026-12-23。滞在時間が 1 つも無いときは、今までどおり出さない)。
+  const showPhaseCard =
+    phaseTotals.length > 0 && phaseCardIds(phaseTotals, phaseFirstReach).length > 1;
 
   // 2026-12-17: 直近 2 週の範囲にある手動の記録の pull 数 (表の集計には入らない
   // ので、数だけ添える)。日付は `YYYY-MM-DD` どうしの文字列で比べる。
@@ -1728,7 +1735,7 @@ export function LogsView({
       />
 
       {(wipeCauses.length > 0 ||
-        phaseTotals.length > 1 ||
+        showPhaseCard ||
         floorClears.length > 0) && (
         <section className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {wipeCauses.length > 0 && (
@@ -1740,7 +1747,7 @@ export function LogsView({
               manualPulls={manualTotals.pulls}
             />
           )}
-          {phaseTotals.length > 1 && (
+          {showPhaseCard && (
             <PhaseTimeCard
               totals={phaseTotals}
               firstReach={phaseFirstReach}

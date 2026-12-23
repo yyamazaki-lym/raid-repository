@@ -9,11 +9,15 @@
  * 初到達の並びを、フェーズごとの 1 つの表 (滞在・割合・初到達まで) にまとめた。
  * 見出しの横の母数の文も、合計だけを残して下の 1 行へ移し、手動の記録の
  * pull 数 (フェーズが無いので数えない) を出すようにした。
+ *
+ * 2026-12-23: 滞在時間がまだ取れていないフェーズも、初到達が分かれば行を出す
+ * (滞在・割合は「—」)。以前は滞在時間のある行だけで、到達しているフェーズが
+ * 表から抜けていた。
  */
 "use client";
 
 import { type PhaseFirstReach, formatMs } from "@/lib/fflogs-fight-detail";
-import type { PhaseFunnel } from "@/lib/fflogs-phase-totals";
+import { phaseCardIds, type PhaseFunnel } from "@/lib/fflogs-phase-totals";
 import { phaseBarToneClass, phaseTextToneClass } from "@/lib/fflogs-progress";
 import { useMessages } from "@/lib/i18n/client";
 import { PencilLine } from "lucide-react";
@@ -61,6 +65,7 @@ export function PhaseTimeCard({
   const missing =
     allPulls !== null ? Math.max(0, totalPulls - manualPulls - allPulls) : 0;
   const reachById = new Map(firstReach.map((r) => [r.id, r]));
+  const totalById = new Map(totals.map((t) => [t.id, t]));
   return (
     <div className="flex h-full flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
       <div className="flex items-baseline justify-between gap-2">
@@ -118,16 +123,22 @@ export function PhaseTimeCard({
           </tr>
         </thead>
         <tbody>
-          {totals.map((t) => {
-            const r = reachById.get(t.id) ?? null;
+          {phaseCardIds(totals, firstReach).map((id) => {
+            const t = totalById.get(id) ?? null;
+            const r = reachById.get(id) ?? null;
             return (
-              <tr key={t.id}>
+              <tr key={id}>
                 <th scope="row" className="py-px pr-2 text-left font-normal">
-                  <span className={phaseTextToneClass(t.id)}>P{t.id}</span>
+                  <span className={phaseTextToneClass(id)}>P{id}</span>
                 </th>
-                <td className={TD + " text-foreground/80"}>{formatMs(t.ms)}</td>
-                <td className={TD + " text-muted-foreground"}>
-                  {Math.round(t.share * 100)}%
+                <td
+                  className={TD + (t ? " text-foreground/80" : " text-muted-foreground/60")}
+                  title={t ? undefined : m.logs.phaseTimeUnknownTitle}
+                >
+                  {t ? formatMs(t.ms) : "—"}
+                </td>
+                <td className={TD + (t ? " text-muted-foreground" : " text-muted-foreground/60")}>
+                  {t ? `${Math.round(t.share * 100)}%` : "—"}
                 </td>
                 <td
                   className={TD + " pr-0 whitespace-nowrap"}

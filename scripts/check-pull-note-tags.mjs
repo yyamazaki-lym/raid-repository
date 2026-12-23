@@ -139,6 +139,27 @@ try {
     ],
     ["aaaa1111:3", "bbbb2222:1"],
   );
+  check(
+    "別のログと同じ pull の、数えない側に付けた印は、数える側の鍵も出す (2026-12-23)",
+    [
+      ...m.discardedPullKeys(
+        [
+          { reportCode: "bbbb2222", fightId: 1, tag: "discard", scope: "team" },
+          { reportCode: "bbbb2222", fightId: 2, tag: "discard", scope: "self" },
+          { reportCode: "aaaa1111", fightId: 9, tag: "discard", scope: "team" },
+        ],
+        new Map([["bbbb2222:1", "aaaa1111:3"], ["bbbb2222:2", "aaaa1111:4"]]),
+      ),
+    ],
+    ["bbbb2222:1", "aaaa1111:3", "aaaa1111:9"],
+  );
+  check(
+    "練習ログの画面は、同じ pull の対応を渡して印を読む",
+    /discardedPullKeys\(initialPullNotes\?\.notes \?\? \[\], duplicateOf\)/.test(
+      readFileSync("src/app/(portal)/category/[slug]/logs/logs-view.tsx", "utf8"),
+    ),
+    true,
+  );
   {
     const digest = m.buildPullNotesDigest({
       header: "H",

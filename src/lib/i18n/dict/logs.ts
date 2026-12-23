@@ -285,6 +285,7 @@ export const ja = {
       (manual > 0 ? ` · 手動の記録 ${manual} pull は含まない` : "") +
       (missing > 0 ? ` · フェーズの分からない ${missing} pull を除く` : ""),
     phaseTimeStay: "滞在",
+    phaseTimeUnknownTitle: "滞在時間はまだ取れていません (フェーズの切り替わりが無い古い pull だけで到達しています)",
     phaseTimeShare: "割合",
     phaseTimePartialTitle:
       "フェーズ遷移は 2026-09-06 以降に FFLogs v2 (OAuth) 経路で取得した pull にだけ入ります。古い pull は同期の取り直し (1 回 40 レポート) で順に埋まりますが、unlisted / private で v1 経路になったレポートには入りません (同期結果の「経路」を参照)",
@@ -914,6 +915,7 @@ export const en: LogsMessages = {
       (manual > 0 ? ` · ${manual} manual ${plural(manual, "pull", "pulls")} not included` : "") +
       (missing > 0 ? ` · ${missing} without phase data excluded` : ""),
     phaseTimeStay: "Time",
+    phaseTimeUnknownTitle: "No time yet (only reached on older pulls without phase transitions)",
     phaseTimeShare: "Share",
     phaseTimePartialTitle:
       "Phase transitions exist only for pulls fetched via the FFLogs v2 (OAuth) route since 2026-09-06. Older pulls fill in as sync re-fetches them (40 reports per run), but reports that fell back to the v1 route (unlisted / private) never get them (see the route breakdown in the sync result)",
