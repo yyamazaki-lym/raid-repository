@@ -261,8 +261,8 @@ export function mergeImportRunSummaries(
  * - 日時は「クリア再計算」(`backfillFirstClearFromExistingVideos`) と同じく
  *   **タイトルの日付 (22:00 JST) を優先** し、無ければ動画の公開日時。
  *   再生リストは公開日時がまとめて上げた日になりがち (実データで 11 本中
- *   10 本が同じ日) なので、Discord 取り込み (メッセージの時刻だけ) ではなく
- *   再計算の選び方に揃える。タイトルの年が無い形は公開日時の年 (JST) で補う
+ *   10 本が同じ日)。タイトルの年が無い形は公開日時の年 (JST) で補う
+ * - 2026-12-23: Discord 取り込みもこの関数を使う (`publishedAt` = 投稿の時刻)
  */
 export function earliestClearIso(
   videos: ReadonlyArray<{ title: string; publishedAt: string }>,

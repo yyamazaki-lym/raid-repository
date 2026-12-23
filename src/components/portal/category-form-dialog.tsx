@@ -541,7 +541,10 @@ export function CategoryFormDialog({
     }
 
     setBusy(true);
-    const firstClearIso = dateInputToIso(firstClearDate);
+    // 2026-12-23: 日付を変えていなければ送らない。以前は、別の項目を直して保存する
+    // たびに、クリアした動画の時刻まで入っていた値が JST 0:00 に書き換わっていた。
+    const firstClearChanged =
+      firstClearDate.trim() !== isoToDateInput(category?.firstClearAt ?? null);
     // TODO #25: 手動クリア時間。両方とも空 (or 0) のときは null として保存し、
     // 自動計算側を優先させる。負値 / 非数値は 0 扱い。
     const hourNum = Number.parseInt(manualHours.trim() || "0", 10);
@@ -621,7 +624,9 @@ export function CategoryFormDialog({
       discord_import_enabled: discordEnabled,
       youtube_playlist_ids:
         parsedPlaylists.ids.length > 0 ? parsedPlaylists.ids : null,
-      first_clear_at: firstClearIso,
+      ...(firstClearChanged
+        ? { first_clear_at: dateInputToIso(firstClearDate) }
+        : {}),
       background_image_url: trimmedBackgroundImage || null,
       // 中央 (50/50) は「未設定」と同義なので NULL で保存して行を汚さない。
       background_pos_x: bgPosPatch.x,

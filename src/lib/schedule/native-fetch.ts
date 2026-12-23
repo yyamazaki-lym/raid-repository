@@ -1,6 +1,7 @@
 import "server-only";
 import {
   normalizeAttendanceTime,
+  sessionStartUnixSeconds,
   type AttendanceTimes,
 } from "./attendance-times";
 
@@ -83,6 +84,23 @@ export type FetchNativeScheduleDefaults = {
 };
 
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+/**
+ * 予定の開始の瞬間 (2026-12-23)。
+ *
+ * `parsed_date` は **予定を作った時の** 時刻で、後から時刻を変えても (日ごとの
+ * 時刻の編集・既定の時刻の変更) 書き換わらない。そのまま使うと、行の表示は新しい
+ * 時刻なのに、残り時間・「挑戦中」・カレンダーへの登録だけが古い時刻になる。
+ * 日付 (`raw_date`) は動かないので、日付といまの開始時刻から組み立てる
+ * (通知の `<t:…>` と同じ関数)。読めない形のときだけ保存した値に戻す。
+ */
+function nativeSessionStart(
+  s: Pick<NativeSessionRow, "raw_date" | "parsed_date" | "start_time">,
+  defaultStartTime: string,
+): Date {
+  const sec = sessionStartUnixSeconds(s.raw_date, s.start_time ?? defaultStartTime);
+  return sec === null ? new Date(s.parsed_date) : new Date(sec * 1000);
+}
 
 export async function fetchNativeSchedule(
   defaults?: FetchNativeScheduleDefaults,
@@ -199,7 +217,7 @@ export async function fetchNativeSchedule(
 
   const sessions: ScheduleSession[] = sessionRows.map((s) => ({
     rawDate: s.raw_date,
-    date: new Date(s.parsed_date),
+    date: nativeSessionStart(s, defaultStartTime),
     dayOfWeek: s.day_of_week,
     // 2.1 (2026-05-12): start_time / end_time が NULL の row は default 時刻に
     // 追従させる。session-time-edit-popover で日個別 override を入れた場合は

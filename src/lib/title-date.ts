@@ -114,6 +114,39 @@ export function extractDateFromTitle(
   return null;
 }
 
+/** 年の打ち間違いとみなす、直した日付から投稿日までの最大の日数。 */
+const YEAR_TYPO_WINDOW_DAYS = 7;
+
+/**
+ * 題名の年が **1 年前になっていそう** なら、書かれている日付を返す (2026-12-23)。
+ *
+ * 年が明けてすぐは、「【2026 01 05】」と書くつもりで「【2025 01 05】」と書きやすい。
+ * 年の書かれた日付はそのまま信じるので、1 年前の動画として並び、Logs も付かない。
+ *
+ * 黙って直さずに知らせるだけにする。ちょうど 1 年前の動画を後から上げた場合と
+ * 区別が付かず、読み方を変えると、正しく書いた人が直す手段を失うため。題名を
+ * 直せば、日付で決まるもの (並び・Logs・初クリアの再計算) はそろう。
+ *
+ * 当たる条件: 年を 1 つ足した日付が、投稿日 (か、行を作った日) の当日から
+ * 7 日前までに入る。`postedDays` は JST の暦日で、読めたものだけを渡す。
+ */
+export function suspectedLastYearTypo(
+  title: string | null | undefined,
+  postedDays: ReadonlyArray<TitleYearHint>,
+): { y: number; m: number; d: number } | null {
+  // ヒントを渡さない = 年の書かれた形だけを読む。
+  const written = extractDateFromTitle(title);
+  if (!written) return null;
+  const nextYear = new Date(Date.UTC(written.y + 1, written.m - 1, written.d));
+  // 2/29 は次の年に無い (3/1 へ繰り上がる) ので対象外。
+  if (nextYear.getUTCDate() !== written.d) return null;
+  const hit = postedDays.some((p) => {
+    const days = (Date.UTC(p.y, p.m - 1, p.d) - nextYear.getTime()) / 86_400_000;
+    return days >= 0 && days <= YEAR_TYPO_WINDOW_DAYS;
+  });
+  return hit ? written : null;
+}
+
 /**
  * Convert an extracted title-date to an ISO 8601 timestamp.
  *

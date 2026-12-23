@@ -227,6 +227,19 @@ try {
   check("絶はクリアの語だけでよい", earliestClearIso([v("初クリア", "2025-06-03T06:40:44Z")], ULT), "2025-06-03T06:40:44.000Z");
   check("公開日時が壊れていてタイトルにも日付が無ければ null", earliestClearIso([v("初クリア", "not a date")], ULT), null);
   check("空", earliestClearIso([], SAVAGE), null);
+  // 2026-12-23: Discord の取り込みも同じ関数を使う (投稿の時刻を publishedAt に渡す)。
+  check(
+    "0 時を過ぎて貼っても、題名の日付の日になる (Discord の時刻の形)",
+    earliestClearIso([v("【2025 05 27】4層クリア", "2025-05-27T15:30:00.000000+00:00")], SAVAGE),
+    "2025-05-27T13:00:00.000Z",
+  );
+  const discord = read("src/lib/server/discord-import.ts");
+  check(
+    "Discord の取り込み: 初クリアは題名の日付を優先する同じ関数で選ぶ",
+    /const clearIso = earliestClearIso\(/.test(discord) &&
+      /\.update\(\{ first_clear_at: clearIso \}\)\s*\.eq\("id", cat\.id\)\s*\.is\("first_clear_at", null\);/.test(discord),
+    true,
+  );
 
   console.log("\n3. 配線");
   const schema = read("supabase/schema.sql");

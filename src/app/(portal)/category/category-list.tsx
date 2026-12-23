@@ -57,6 +57,7 @@ import type { Category, CategoryStatus } from "@/lib/supabase/types";
 import { ImageWithFallback } from "@/components/portal/image-with-fallback";
 import { isOptimizableImageHost, isSafeUrl } from "@/lib/url-safe";
 import { cn } from "@/lib/utils";
+import { jstYmdString } from "@/lib/jst-date";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import {
   ProgressSparkline,
@@ -468,7 +469,9 @@ function SortableCategoryCard({
                   // auto-scroll するのを抑止し、videos-list.tsx 側の
                   // scrollIntoView を効かせるための指定。
                   e.stopPropagation();
-                  const iso = category.firstClearAt!.slice(0, 10);
+                  // JST の暦日で渡す (動画タブの同じボタンと同じ形)。UTC の
+                  // 日付のままだと、JST 0:00〜8:59 の値が前の日になる。
+                  const iso = jstYmdString(new Date(category.firstClearAt!));
                   router.push(
                     `/category/${category.slug}/videos?focusDate=${iso}`,
                     { scroll: false },

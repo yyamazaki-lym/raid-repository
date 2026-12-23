@@ -19,7 +19,7 @@ import {
   fetchYouTubeMeta,
   pmap,
 } from "@/lib/server/youtube-duration";
-import { isClearTitleForCategory } from "@/lib/clear-detection";
+import { earliestClearIso } from "@/lib/youtube-playlist";
 import { LINK_TITLE_MAX, LINK_URL_MAX, clampText } from "@/lib/text-limits";
 import {
   rowToCategory,
@@ -626,29 +626,26 @@ async function importChannel(
     inserted = insertedRows?.length ?? 0;
   }
 
-  // 6. First-clear detection: pick the earliest clear-titled video's
-  // posted_at out of the just-inserted rows. Only fires if the category
-  // doesn't already have first_clear_at set; race-safe via IS NULL guard.
+  // 6. First-clear detection: pick the earliest clear-titled video out of the
+  // just-inserted rows. Only fires if the category doesn't already have
+  // first_clear_at set; race-safe via IS NULL guard.
+  // 2026-12-23: 日時は再生リストの取り込み・「クリア再計算」と同じく **題名の
+  // 日付を優先** し、無ければ投稿の時刻 (`earliestClearIso`)。以前は投稿の時刻
+  // だけだったので、0 時を過ぎて貼ると初クリアの日が 1 日後になっていた。
   // Phase 13.2: フィルタで弾かれた URL は insert されていないので、走査対象は
   // enriched ではなく filtered (= 実際に insert 対象になった行) を使う。
   if (kind === "video" && !cat.firstClearAt && inserted > 0) {
-    let earliestClearPostedAt: string | null = null;
-    for (const e of filtered) {
-      // 1.9.16: tier-aware — Savage requires "4 層" + clear keyword.
-      // Phase 13.3: title が null (取得失敗) のときは判定不可能なので skip。
-      if (!e.title) continue;
-      if (!isClearTitleForCategory(e.title, cat.name)) continue;
-      if (
-        earliestClearPostedAt === null ||
-        e.postedAt < earliestClearPostedAt
-      ) {
-        earliestClearPostedAt = e.postedAt;
-      }
-    }
-    if (earliestClearPostedAt) {
+    // Phase 13.3: title が null (取得失敗) のときは判定不可能なので除く。
+    const clearIso = earliestClearIso(
+      filtered.flatMap((e) =>
+        e.title ? [{ title: e.title, publishedAt: e.postedAt }] : [],
+      ),
+      cat.name,
+    );
+    if (clearIso) {
       const { error: clearErr } = await supabase
         .from("categories")
-        .update({ first_clear_at: earliestClearPostedAt })
+        .update({ first_clear_at: clearIso })
         .eq("id", cat.id)
         .is("first_clear_at", null);
       if (clearErr) {

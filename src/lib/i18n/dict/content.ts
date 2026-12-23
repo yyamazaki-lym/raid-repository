@@ -379,6 +379,8 @@ export const ja = {
   /** 動画タブ。 */
   videos: {
     clearVideoNotFound: (iso: string) => `${iso} のクリア動画が見つかりませんでした`,
+    lastYearInTitle: (year: number) =>
+      `題名の日付が ${year} 年です。${year + 1} 年の動画なら、題名の年を直してください。`,
     favoriteUpdateFailed: (reason: string) => "お気に入り更新失敗: " + reason,
     bulkDeleteTitle: (n: number) => `選択した ${n} 件の動画を削除します`,
     bulkDeleteDesc: "元に戻せません。よろしいですか？",
@@ -1303,6 +1305,8 @@ export const en: ContentMessages = {
   },
   videos: {
     clearVideoNotFound: (iso) => `No clear video found for ${iso}`,
+    lastYearInTitle: (year) =>
+      `The title says ${year}. If this video is from ${year + 1}, fix the year in the title.`,
     favoriteUpdateFailed: (reason) => "Failed to update favorite: " + reason,
     bulkDeleteTitle: (n) => `Delete ${n} selected video${n === 1 ? "" : "s"}`,
     bulkDeleteDesc: "This cannot be undone. Continue?",
