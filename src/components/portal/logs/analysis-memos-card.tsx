@@ -5,6 +5,8 @@
  * 公開していないメモも出す (操作は `analysis-memo-review.tsx`)。何も無ければ
  * 描かない。`logs-view.tsx` の外の独立したカードで、`page.tsx` から出す。
  *
+ * - 承認済みは週次と日次に分け、対象の日の新しい順。初めは 30 件ずつ配り、残りは
+ *   「もっと読む」で開く
  * - 一覧は題名と要約まで。項目・長文・同じ期間の数字は開いたときに読む
  * - AI の文は**文字としてだけ**出す (改行は生かす)。HTML・Markdown・本文の中の
  *   URL は解釈しない。押せるリンクは、根拠の pull から組み立てる FFLogs だけ
@@ -14,16 +16,22 @@
 
 import { useId, useState, useTransition } from "react";
 import { Bot, ChevronDown, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { jstDateTimeString } from "@/lib/jst-date";
 import { safeAction } from "@/lib/safe-action";
-import { fetchAnalysisMemoDetailAction } from "@/lib/server/analysis-memo-actions";
+import {
+  fetchAnalysisMemoDetailAction,
+  fetchOlderAnalysisMemosAction,
+} from "@/lib/server/analysis-memo-actions";
 import type {
   AnalysisMemoDetail,
+  AnalysisMemoGroup,
   AnalysisMemoMeta,
   AnalysisMemoOverview,
+  AnalysisMemoPage,
 } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
 import { FindingEvidence, FindingHeader, MemoBody, TEXT_BUTTON } from "./analysis-memo-parts";
@@ -37,9 +45,11 @@ const LONG_TEXT = 300;
 const HEADING = "font-mono text-[11px] tracking-[0.16em] uppercase";
 
 export function AnalysisMemosCard({
+  categoryId,
   overview,
   isAdmin,
 }: {
+  categoryId: string;
   overview: AnalysisMemoOverview;
   isAdmin: boolean;
 }) {
@@ -53,10 +63,8 @@ export function AnalysisMemosCard({
       </p>
     ) : null;
   }
-  const { approved, approvedTotal, drafts, archived } = overview;
-  if (approved.length + drafts.length + archived.length === 0) return null;
-  const weekly = approved.filter((x) => x.kind === "weekly");
-  const others = approved.filter((x) => x.kind !== "weekly");
+  const { approved, drafts, archived } = overview;
+  if (approved.weekly.total + approved.daily.total + drafts.length + archived.length === 0) return null;
   return (
     <section className="flex flex-col gap-3 rounded-md border border-border/40 bg-secondary/15 px-3 py-2.5">
       <div className="flex flex-col gap-0.5">
@@ -75,11 +83,16 @@ export function AnalysisMemosCard({
           <MemoList memos={drafts} isAdmin={isAdmin} />
         </div>
       )}
-      <MemoGroup title={t.groupWeekly} memos={weekly} isAdmin={isAdmin} />
-      <MemoGroup title={t.groupDaily} memos={others} isAdmin={isAdmin} />
-      {approvedTotal > approved.length && (
-        <p className="text-[11px] text-muted-foreground/70">{t.olderHidden(approvedTotal - approved.length)}</p>
-      )}
+      {(["weekly", "daily"] as const).map((group) => (
+        <MemoGroup
+          key={group}
+          categoryId={categoryId}
+          group={group}
+          title={group === "weekly" ? t.groupWeekly : t.groupDaily}
+          page={approved[group]}
+          isAdmin={isAdmin}
+        />
+      ))}
       {archived.length > 0 && <ArchivedMemos memos={archived} />}
     </section>
   );
@@ -97,26 +110,59 @@ function MemoList({ memos, isAdmin }: { memos: AnalysisMemoMeta[]; isAdmin: bool
 }
 
 function MemoGroup({
+  categoryId,
+  group,
   title,
-  memos,
+  page,
   isAdmin,
 }: {
+  categoryId: string;
+  group: AnalysisMemoGroup;
   title: string;
-  memos: AnalysisMemoMeta[];
+  page: AnalysisMemoPage;
   isAdmin: boolean;
 }) {
   const t = useMessages().logsAnalysis;
   const [showAll, setShowAll] = useState(false);
+  /** 「もっと読む」で足した分。`base` は、どの初期値に続けて読んだか。 */
+  const [older, setOlder] = useState<(AnalysisMemoPage & { base: AnalysisMemoPage }) | null>(null);
+  const [loading, startLoading] = useTransition();
+  // 承認・取り下げで一覧が新しくなったら、前に読んだ続きは捨てる (取り下げたメモが
+  // 残って見えないように)。
+  const extra = older?.base === page ? older : null;
+  // 読む間に新しいメモが承認されると位置がずれて、同じメモがもう一度返ることがある。
+  const memos = extra
+    ? [...new Map([...page.memos, ...extra.memos].map((x) => [x.id, x])).values()]
+    : page.memos;
+  const total = extra?.total ?? page.total;
   if (memos.length === 0) return null;
+
+  const loadOlder = () =>
+    startLoading(async () => {
+      const r = await safeAction(fetchOlderAnalysisMemosAction({ categoryId, group, offset: memos.length }));
+      if (r.ok) setOlder({ base: page, memos: [...(extra?.memos ?? []), ...r.memos], total: r.total });
+      else toast.error(t.actionFailed(r.reason));
+    });
   return (
     <div className="flex flex-col gap-1.5">
       <h4 className={cn(HEADING, "text-muted-foreground")}>
-        {title} <span className="tracking-normal normal-case">{t.count(memos.length)}</span>
+        {title} <span className="tracking-normal normal-case">{t.count(total)}</span>
       </h4>
       <MemoList memos={showAll ? memos : memos.slice(0, INITIAL)} isAdmin={isAdmin} />
+      {showAll && memos.length < total && (
+        <button
+          type="button"
+          onClick={loadOlder}
+          disabled={loading}
+          className={cn(TEXT_BUTTON, "inline-flex items-center gap-1")}
+        >
+          {loading && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
+          {t.loadOlder(total - memos.length)}
+        </button>
+      )}
       {memos.length > INITIAL && (
         <button type="button" onClick={() => setShowAll((v) => !v)} className={TEXT_BUTTON}>
-          {showAll ? t.showLess : t.showAll(memos.length - INITIAL)}
+          {showAll ? t.showLess : t.showAll(total - INITIAL)}
         </button>
       )}
     </div>

@@ -125,7 +125,7 @@ export default async function LogsPage({
     <>
       {/* empty:hidden: 出すメモが無いときに余白だけ残さない。 */}
       <div className="px-3 pt-3 empty:hidden">
-        <AnalysisMemosCard overview={analysisMemos} isAdmin={canEdit} />
+        <AnalysisMemosCard categoryId={category.id} overview={analysisMemos} isAdmin={canEdit} />
       </div>
       <LogsView
         categoryId={category.id}
