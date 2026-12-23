@@ -58,7 +58,7 @@ import {
 } from "@/lib/duration-format";
 import { safeHref } from "@/lib/url-safe";
 import { toXivAnalysisUrl } from "@/lib/fflogs-url";
-import { extractDateFromTitle } from "@/lib/title-date";
+import { extractDateFromTitle, suspectedLastYearTypo } from "@/lib/title-date";
 import {
   challengeTime,
   sortVideosNewestFirst,
@@ -1238,6 +1238,13 @@ const VideoCard = memo(function VideoCard({
   // スキル回し / バフ整合 / CD 落ちをジョブ別に自動指摘してくれるツールで、
   // 「FFLogs までは飛べるがその先が手作業」だった導線を 1 クリックにする。
   const analysisHref = safeHref(toXivAnalysisUrl(video.logsUrl) ?? undefined);
+  // 2026-12-23: 題名の年が 1 年前になっていそうな動画に、直し方を添える。
+  const yearTypo = suspectedLastYearTypo(
+    video.title,
+    [video.postedAt, video.createdAt].flatMap((iso) =>
+      iso ? [jstYmd(new Date(iso))] : [],
+    ),
+  );
   // 1.9 (2026-04-28): カード余白 (タイトル / 説明 / バッジ周辺の隙間など、
   // 既存の interactive 要素以外) をクリックで動画 URL を新規タブで開く。
   // インタラクティブな要素 (a / button / [data-card-no-nav]) 上のクリックは
@@ -1427,6 +1434,11 @@ const VideoCard = memo(function VideoCard({
       >
         {video.description || ""}
       </p>
+      {yearTypo && (
+        <p className="px-3 text-xs leading-relaxed text-amber-200">
+          {m.videos.lastYearInTitle(yearTypo.y)}
+        </p>
+      )}
       {/* Badges 行は内容が無くてもカード高さを揃えるため常に配置 (min-h で 1
           行分を確保)。FFLogs と durationSeconds は両方無い動画もある */}
       <div className="flex min-h-[1.75rem] flex-wrap items-center gap-1.5 px-3">

@@ -44,7 +44,7 @@ try {
     ],
     { stdio: "inherit" },
   );
-  const { extractDateFromTitle, titleDateToIso } = await import(
+  const { extractDateFromTitle, titleDateToIso, suspectedLastYearTypo } = await import(
     pathToFileURL(join(outDir, "title-date.js")).href
   );
   const ymd = (y, m, d) => ({ y, m, d });
@@ -93,6 +93,22 @@ try {
     extractDateFromTitle("2/29 練習", ymd(2027, 3, 1)),
     null,
   );
+  console.log("題名の年が 1 年前になっていそうな動画 (2026-12-23)");
+  const typo = (title, ...days) => suspectedLastYearTypo(title, days);
+  check("年明けに前の年を書いた (当日に投稿)", typo("【2026 01 05】零式4層", ymd(2027, 1, 5)), ymd(2026, 1, 5));
+  check("7 日後の投稿まで", typo("2026/01/05 練習", ymd(2027, 1, 12)), ymd(2026, 1, 5));
+  check("8 日後は当てない", typo("2026/01/05 練習", ymd(2027, 1, 13)), null);
+  check("年を直した日付が投稿日より後なら当てない", typo("2026/01/05 練習", ymd(2027, 1, 4)), null);
+  check("8 桁の形も", typo("20260105 練習", ymd(2027, 1, 6)), ymd(2026, 1, 5));
+  check("投稿日が無くても、行を作った日で分かる", typo("2026/01/05 練習", ymd(2026, 1, 5), ymd(2027, 1, 6)), ymd(2026, 1, 5));
+  check("正しい年には出さない", typo("2027/01/05 練習", ymd(2027, 1, 6)), null);
+  check("年末の練習を年明けに投稿しても出さない", typo("2026/12/31 練習", ymd(2027, 1, 1)), null);
+  check("年なしの題名には出さない", typo("1/5 練習", ymd(2027, 1, 6)), null);
+  check("2 年前の動画には出さない", typo("2025/01/05 練習", ymd(2027, 1, 6)), null);
+  check("2/29 は次の年に無いので出さない", typo("2028/02/29 練習", ymd(2029, 3, 1)), null);
+  check("日付が無い題名・投稿日なし", [typo("練習", ymd(2027, 1, 6)), typo("2026/01/05 練習")], [null, null]);
+  check("読み方そのものは変えない (書かれた年のまま)", extractDateFromTitle("2026/01/05 練習", ymd(2027, 1, 6)), ymd(2026, 1, 5));
+
   check("解像度の 1080/120 は日付にしない", extractDateFromTitle("1080/120 fps", ymd(2026, 4, 1)), null);
 } finally {
   rmSync(outDir, { recursive: true, force: true });
