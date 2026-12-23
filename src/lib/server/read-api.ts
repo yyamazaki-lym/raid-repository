@@ -149,11 +149,16 @@ export type PracticeSession = {
 /** 日ごとの集計に要る列 (pull の鍵は、別のログと同じ pull を外すのに使う)。 */
 const SESSION_FIGHT_COLUMNS =
   "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms";
+/** 死亡の集計に要る列。 */
+const DEATH_FIGHT_COLUMNS = "report_code, fight_id, session_date, death_events";
 /** 日ごとの集計の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
 const SESSION_FIGHT_PAGE_SIZE = 1000;
+/** 進捗サマリーの「直近」の練習回数 (日ごとの一覧と死亡の集計で同じ)。 */
+const RECENT_SESSION_COUNT = 10;
 
 /**
- * 日ごとの集計に使う pull を、絞り込みに当たる分だけ全部読む (2026-12-22)。
+ * 練習日のある pull を、絞り込みに当たる分だけ全部読む (2026-12-22)。
+ * 日ごとの集計と、直近の死亡の集計 (2026-12-23 から) で使う。
  *
  * PostgREST は 1 回 1000 行までしか返さない。前は `.limit(5000)` で 1 回だけ
  * 読んでいて、練習日のある pull が 1000 本を超えると古い日が集計から落ちていた
@@ -171,16 +176,19 @@ const SESSION_FIGHT_PAGE_SIZE = 1000;
  * 返す行の順もこれで決まる: 同じ日に 2 つのコンテンツがあるときは、その日の
  * 最後の pull が新しい方が先 (前は DB の返す順のままで、決まっていなかった)。
  */
-async function fetchSessionFightRows(filter: {
-  from: string | null;
-  to: string | null;
-  categoryId: string | undefined;
-}): Promise<FightRow[]> {
+async function fetchSessionFightRows<T = FightRow>(
+  filter: {
+    from: string | null;
+    to: string | null;
+    categoryId: string | undefined;
+  },
+  columns: string = SESSION_FIGHT_COLUMNS,
+): Promise<T[]> {
   const supabase = createSupabaseServiceRoleClient();
   const fetchPage = (from: number, to: number, withCount: boolean) => {
     let query = supabase
       .from("fflogs_fights")
-      .select(SESSION_FIGHT_COLUMNS, withCount ? { count: "exact" } : undefined)
+      .select(columns, withCount ? { count: "exact" } : undefined)
       .not("session_date", "is", null)
       .order("session_date", { ascending: false })
       .order("start_ms", { ascending: false })
@@ -200,7 +208,7 @@ async function fetchSessionFightRows(filter: {
   if (total > MAX_FIGHTS) {
     throw new Error("too many pulls to aggregate; narrow the range with from/to or category");
   }
-  const rows = (first.data ?? []) as unknown as FightRow[];
+  const rows = (first.data ?? []) as unknown as T[];
   const starts: number[] = [];
   for (let from = SESSION_FIGHT_PAGE_SIZE; from < total; from += SESSION_FIGHT_PAGE_SIZE) starts.push(from);
   const pages = await Promise.all(
@@ -208,7 +216,7 @@ async function fetchSessionFightRows(filter: {
   );
   for (const page of pages) {
     if (page.error) throw new Error(page.error.message);
-    rows.push(...((page.data ?? []) as unknown as FightRow[]));
+    rows.push(...((page.data ?? []) as unknown as T[]));
   }
   if (rows.length < total) throw new Error("practice sessions read was incomplete");
   return rows;
@@ -280,11 +288,14 @@ export async function listPracticeSessions(
         session.phaseReachCounts[key] = (session.phaseReachCounts[key] ?? 0) + 1;
       }
     }
-    if (row.fight_percentage != null) {
+    // 100 倍の値で入っている行があるので、比べる前に `pulls` と同じ 0〜100 に直す
+    // (直さずに比べると、34.21% の 3421 が 60% より浅いことになる)。
+    const percentage = normalizePercentage(numberOrNull(row.fight_percentage));
+    if (percentage !== null) {
       session.bestFightPercentage =
         session.bestFightPercentage == null
-          ? row.fight_percentage
-          : Math.min(session.bestFightPercentage, row.fight_percentage);
+          ? percentage
+          : Math.min(session.bestFightPercentage, percentage);
     }
     session.totalMinutes += Math.max(0, (row.end_ms - row.start_ms) / 60000);
   }
@@ -306,36 +317,28 @@ type DeathEvent = { job?: unknown; ability?: unknown; ja?: unknown };
  *
  * 別のログと同じ pull の数えない側 (`uncounted`) は、日の数にも pull 数にも
  * 死亡の数にも入れない (2026-12-22。前は同じ死亡を 2 回数えていた)。
+ *
+ * `dates` は集計する練習日 (新しい順)。日ごとの集計で決まった直近の日を渡す。
+ * その範囲の pull は全部読む (2026-12-23。前は新しい 1000 本から日を拾って
+ * いて、直近 10 回が 1000 本を超えると古い方の回が欠けていた)。
  */
 async function recentDeathSummary(
   categoryId: string,
   uncounted: ReadonlySet<string>,
-  sessionLimit = 10,
+  dates: readonly string[],
 ) {
-  const supabase = createSupabaseServiceRoleClient();
-  const { data, error } = await supabase
-    .from("fflogs_fights")
-    .select("report_code, fight_id, session_date, death_events")
-    .eq("category_id", categoryId)
-    .not("session_date", "is", null)
-    .order("session_date", { ascending: false })
-    .limit(1000);
-  if (error) throw new Error(error.message);
-  const rows = (
-    (data ?? []) as {
-      report_code: string;
-      fight_id: number;
-      session_date: string;
-      death_events: unknown;
-    }[]
-  ).filter(
-    (r) => !uncounted.has(pullKey({ reportCode: r.report_code, fightId: Number(r.fight_id) })),
-  );
-  const dates: string[] = [];
-  for (const r of rows) {
-    if (!dates.includes(r.session_date)) dates.push(r.session_date);
-    if (dates.length >= sessionLimit) break;
-  }
+  const rows = dates.length
+    ? (
+        await fetchSessionFightRows<{
+          report_code: string;
+          fight_id: number;
+          session_date: string;
+          death_events: unknown;
+        }>({ from: dates[dates.length - 1], to: dates[0], categoryId }, DEATH_FIGHT_COLUMNS)
+      ).filter(
+        (r) => !uncounted.has(pullKey({ reportCode: r.report_code, fightId: Number(r.fight_id) })),
+      )
+    : [];
   const target = new Set(dates);
   const byJob = new Map<string, number>();
   const byAbility = new Map<string, number>();
@@ -387,10 +390,13 @@ export async function getProgressSummary(categorySlug: string | null) {
         from: null,
         to: null,
         categorySlug: category.slug as string,
-        page: { limit: 200, offset: 0 },
+        // pull 数・討伐数は全部の日を足す (2026-12-23。前は新しい 200 日ぶんだけで、
+        // 全部の日を数える sessionCount と食い違っていた)。
+        page: { limit: Infinity, offset: 0 },
       },
       uncounted,
     );
+    const recentSessions = sessions.slice(0, RECENT_SESSION_COUNT);
     const pulls = sessions.reduce((sum, s) => sum + s.pulls, 0);
     const kills = sessions.reduce((sum, s) => sum + s.kills, 0);
     const bestPhase = sessions.reduce<number | null>(
@@ -410,9 +416,13 @@ export async function getProgressSummary(categorySlug: string | null) {
       bestLastPhase: bestPhase,
       bestFightPercentage: bestPct === Infinity ? null : bestPct,
       lastSessionDate: sessions[0]?.sessionDate ?? null,
-      recentSessions: sessions.slice(0, 10),
+      recentSessions,
       // 直近 10 セッションの死亡集計 (ジョブ別・致命技別、名前なし)。
-      recentDeaths: await recentDeathSummary(category.id as string, uncounted),
+      recentDeaths: await recentDeathSummary(
+        category.id as string,
+        uncounted,
+        recentSessions.map((s) => s.sessionDate),
+      ),
     });
   }
   return summaries;
