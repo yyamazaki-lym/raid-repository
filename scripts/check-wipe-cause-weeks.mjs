@@ -4,9 +4,10 @@
  *
  * 重点:
  *   - 週の区切りが週のまとめ (練習日の火〜月) と同じ
- *   - 列の合計がその週の wipe 数と必ず合う (区間の合計でも、技 +「その他」+「不明」でも)
+ *   - 列の合計がその週の wipe 数と必ず合う (区間の合計でも、技・環境 +「その他」でも)
  *   - 最近の短い週の技が、練習量の多かった昔の週の技に押し出されない
  *   - 行は戦闘の早い順。区間が違う同じ技は別の行
+ *   - 環境の死亡 (落下など) は技の数の上限に入れず、区間ごとに最後の 1 行
  *   - 画面は「数えない」の印と別のログの重複を外した明細を渡す
  */
 import { execFileSync } from "node:child_process";
@@ -51,7 +52,7 @@ try {
     pathToFileURL(join(outDir, "logs-weekly-summary.js")).href
   );
 
-  /** wipe 1 回。技名 null = 技名の分からない wipe。 */
+  /** wipe 1 回。技名 null = 環境の死亡 (敵の技でない)。 */
   const wipe = (date, ability, { t = 60_000, segment = 1, en = null } = {}) => ({
     date,
     segment,
@@ -61,12 +62,12 @@ try {
   const rowsOf = (r) => r.groups.flatMap((g) => g.rows);
   const names = (r) => rowsOf(r).map((x) => x.ability);
   const add = (list, i) => list.reduce((acc, x) => acc + x.counts[i], 0);
-  /** 列ごとに、区間の合計 = wipe 数、技・その他・不明の和 = wipe 数、技の和 ≤ 区間の合計。 */
+  /** 列ごとに、区間の合計 = wipe 数、行とその他の和 = wipe 数、行の和 ≤ 区間の合計。 */
   const sumsMatch = (r) =>
     r.weeks.every(
       (w, i) =>
         add(r.groups, i) === w.wipes &&
-        add(rowsOf(r), i) + (r.others?.[i] ?? 0) + (r.unknown?.[i] ?? 0) === w.wipes &&
+        add(rowsOf(r), i) + (r.others?.[i] ?? 0) === w.wipes &&
         r.groups.every((g) => add(g.rows, i) <= g.counts[i]),
     );
 
@@ -88,7 +89,7 @@ try {
   const twice = (date, ability, o) => [wipe(date, ability, o), wipe(date, ability, o)];
   check("1 週だけ (推移にならない)", wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-05", "A")]), null);
   check("討伐だけの週は数えない", wipeCauseWeeks([...twice("2026-09-29", "A"), { date: "2026-10-06", wipe: null, segment: 1 }]), null);
-  check("技名が 1 つも分からない", wipeCauseWeeks([...twice("2026-09-29", null), wipe("2026-10-06", null)]), null);
+  check("環境の死亡だけでも出す", names(wipeCauseWeeks([...twice("2026-09-29", null), wipe("2026-10-06", null)])), ["環境 (落下など)"]);
   check("1 週に 2 回以上の技が無い", wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-20", "A"), wipe("2026-10-27", "B")]), null);
 
   console.log("\n週ごとの数");
@@ -107,16 +108,16 @@ try {
     ["前半の技", 1, [4, 0], 4],
     ["後半の技", 2, [1, 3], 4],
   ]);
-  // 技名の無い wipe も、起きた区間 (ここでは 1) の合計には入る。
+  // 1 週に 1 回だけの環境の死亡は行にしないが、起きた区間 (ここでは 1) の合計には入る。
   check("区間の合計", base.groups.map((g) => [g.segment, g.counts, g.total]), [
     [1, [4, 1], 5],
     [2, [1, 3], 4],
   ]);
-  check("技名の無い wipe は「不明」に分ける", [base.unknown, base.others], [[0, 1], null]);
+  check("行にしない分は「その他」", base.others, [0, 1]);
   check("列の合計が wipe 数と合う", sumsMatch(base), true);
   {
     const r = wipeCauseWeeks([...twice("2026-09-29", "A"), wipe("2026-10-06", "A")]);
-    check("その他・不明が無ければ出さない", [r.others, r.unknown], [null, null]);
+    check("その他が無ければ出さない", r.others, null);
   }
 
   console.log("\n行の並び (戦闘の早い順)");
@@ -158,6 +159,22 @@ try {
     "古い技3", "古い技4", "古い技5", "古い技6", "古い技7", "古い技8",
   ]);
   check("列の合計が wipe 数と合う (その他あり)", [sumsMatch(many), many.others !== null], [true, true]);
+
+  console.log("\n環境の死亡");
+  const env = wipeCauseWeeks([
+    ...times(9, (_, k) => k).flatMap((k) => times(9 - k, () => wipe("2026-09-29", `技${k}`, { segment: 1, t: 50_000 + k }))),
+    ...twice("2026-09-29", null, { segment: 1, t: 1 }),
+    ...times(3, () => wipe("2026-10-06", null, { segment: 2 })),
+    wipe("2026-10-06", "技0", { segment: 2, t: 90_000 }),
+  ]);
+  check(
+    "技 8 つとは別に、区間ごとに最後の 1 行",
+    env.groups.map((g) => [g.segment, g.rows.length, g.rows.at(-1).ability, g.rows.at(-1).environment]),
+    [[1, 9, "環境 (落下など)", true], [2, 1, "環境 (落下など)", true]],
+  );
+  check("技の行には印が付かない", rowsOf(env).filter((r) => r.environment).length, 2);
+  check("直近に多ければ文にも出る", env.recent.top.map((x) => [x.row.segment, x.row.ability, x.count]).slice(0, 1), [[1, "技0", 9]]);
+  check("列の合計が wipe 数と合う (環境あり)", sumsMatch(env), true);
 
   console.log("\n直近 2 週に多い技");
   const recent = wipeCauseWeeks([

@@ -554,14 +554,14 @@ try {
     partyDps: 150000,
     deaths: 2,
     deathEvents: [
-      { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", phase: 2 },
-      { tSeconds: 65.4, job: "WhiteMage", ability: "サイクロニックブレイク", phase: 2 },
+      { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", environment: false, phase: 2 },
+      { tSeconds: 65.4, job: "WhiteMage", ability: "サイクロニックブレイク", environment: false, phase: 2 },
     ],
     phaseTransitions: [
       { id: 1, tSeconds: 0 },
       { id: 2, tSeconds: 60 },
     ],
-    wipe: { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", cluster: 2, total: 2, phase: 2 },
+    wipe: { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", environment: false, cluster: 2, total: 2, phase: 2 },
     teamNotes: [
       { tag: "mit-missing", note: "バリア忘れ" },
       { tag: "discard", note: null },
@@ -574,17 +574,18 @@ try {
     tSeconds: 100,
     job: "Scholar",
     ability: "ダークウォタガ",
+    environment: false,
     cluster: 2,
     total: 3,
     phase: 2,
   });
   check(
-    "4 本目: 死亡ごとのフェーズ (技名が無い死亡は null)",
-    p1.get(`${A}:4`).deathEvents.map((d) => [d.tSeconds, d.ability, d.phase]),
+    "4 本目: 死亡ごとのフェーズ (技名が無い死亡は null で、環境の印が付く)",
+    p1.get(`${A}:4`).deathEvents.map((d) => [d.tSeconds, d.ability, d.environment, d.phase]),
     [
-      [100, "ダークウォタガ", 2],
-      [104, null, 2],
-      [130, "アク・モーン", 3],
+      [100, "ダークウォタガ", false, 2],
+      [104, null, true, 2],
+      [130, "アク・モーン", false, 3],
     ],
   );
   check(
@@ -1095,12 +1096,12 @@ try {
       6,
       { Bard: 1, Dragoon: 1, Ninja: 1, Paladin: 1, Scholar: 1, WhiteMage: 1 },
       {
-        "(unknown)": 1,
         "Fulgent Blade": 1,
         "Paradise Regained": 1,
         "アク・モーン": 1,
         "サイクロニックブレイク": 1,
         "ダークウォタガ": 1,
+        "環境 (落下など)": 1,
       },
     ],
   );

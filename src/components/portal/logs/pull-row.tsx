@@ -61,7 +61,7 @@ import {
   formatMs,
   formatWipeLabel,
   jobAbbr,
-  wipeAbilityLabel,
+  deathCauseLabel,
 } from "@/lib/fflogs-fight-detail";
 import {
   type FightRow,
@@ -393,7 +393,7 @@ export function PullRow({
         // L-7 (2026-09-08): 技名は表示言語で選ぶ (`ja` / `en` が入っていれば
         // それ、無ければ FFLogs が返した名前)。
         const wipeAbility = fight.wipe
-          ? wipeAbilityLabel(fight.wipe, locale)
+          ? deathCauseLabel(fight.wipe, locale)
           : null;
         const wipeChip = fight.wipe ? (
           <span

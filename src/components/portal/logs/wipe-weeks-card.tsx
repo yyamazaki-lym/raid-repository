@@ -10,9 +10,10 @@
  * - **行 = 技・列 = 週の表**にし、マスの濃さ (1 色) で割合、数字で回数を出す。
  *   折れ線にしないのは、技が 8 本になると線の色で見分けられないため。表なら
  *   色を読めなくても数字だけで同じことが分かる。
- * - 層 / フェーズごとに合計の行を置き、技はその下に字下げする。載せていない技と
- *   技名の分からない wipe も合計には入るので、技の行だけでは見えない流れが分かる。
- *   区間の無いコンテンツは合計の行を出さず、「その他」「不明」の行を足す。
+ * - 層 / フェーズごとに合計の行を置き、技はその下に字下げする。載せていない技も
+ *   合計には入るので、技の行だけでは見えない流れが分かる。
+ *   区間の無いコンテンツは合計の行を出さず、「その他」の行を足す。
+ * - 環境の死亡 (落下など) は、区間ごとに技の下の 1 行にまとめる。
  * - 新しい週が右。週が増えて横に入りきらないときは枠の中だけで横に動かし、
  *   最初から右端 (最近の週) を見せる。
  * - 直近 2 週で 0 回の技は名前を薄くする。「越えた」とは書かない — その場面まで
@@ -65,20 +66,12 @@ export function WipeWeeksCard({
 }) {
   const m = useMessages();
   const locale = useLocale();
-  const { weeks, groups, others, unknown, recent } = data;
+  const { weeks, groups, others, recent } = data;
   const grouped = groups.some((g) => g.segment !== null);
-  const quiet = groups.flatMap((g) => g.rows).filter((r) => r.quiet);
-  // 区間の無いコンテンツだけ、残りを 2 行に分けて出す (足すと下の wipe の数と合う)。
-  const rest = grouped
-    ? []
-    : [
-        { label: m.logs.wipeWeeksOthers, title: m.logs.wipeWeeksOthersTitle, counts: others },
-        {
-          label: unknownAbilityLabel(locale),
-          title: m.logs.wipeWeeksUnknownTitle,
-          counts: unknown,
-        },
-      ];
+  // 環境の死亡は「越えた技」ではないので、この文には並べない。
+  const quiet = groups.flatMap((g) => g.rows).filter((r) => r.quiet && !r.environment);
+  // 区間の無いコンテンツだけ、残りの行を出す (足すと下の wipe の数と合う)。
+  const rest = grouped ? null : others;
   const scroller = useRef<HTMLDivElement>(null);
   // 週が入りきらない幅では、最近の週 (右端) から見せる。
   useEffect(() => {
@@ -236,20 +229,21 @@ export function WipeWeeksCard({
                 </Fragment>
               );
             })}
-            {rest.map(
-              ({ label, title, counts }) =>
-                counts && (
-                  <tr key={label} className="text-muted-foreground">
-                    <th scope="row" title={title} className={STICKY + " font-sans"}>
-                      {label}
-                    </th>
-                    {counts.map((n, i) => (
-                      <td key={weeks[i]!.start} className={CELL}>
-                        {n}
-                      </td>
-                    ))}
-                  </tr>
-                ),
+            {rest && (
+              <tr className="text-muted-foreground">
+                <th
+                  scope="row"
+                  title={m.logs.wipeWeeksOthersTitle}
+                  className={STICKY + " font-sans"}
+                >
+                  {m.logs.wipeWeeksOthers}
+                </th>
+                {rest.map((n, i) => (
+                  <td key={weeks[i]!.start} className={CELL}>
+                    {n}
+                  </td>
+                ))}
+              </tr>
             )}
           </tbody>
           <tfoot>
