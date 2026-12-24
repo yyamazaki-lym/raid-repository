@@ -73,7 +73,7 @@ export default async function LogsPage({
   if (category.tabConfig?.["logs"]?.enabled === false) notFound();
   // 分析メモは service role で読むので、ロール限定のコンテンツかをここでも確かめる
   // (レイアウトの確かめは、ページの読み取りと並んで走る)。
-  await requireDiscordRoles(category.requiredRoleIds);
+  const viewer = await requireDiscordRoles(category.requiredRoleIds);
 
   // W-33 ① (2026-09-07): カテゴリの明示指定を優先し、'auto' のときだけ
   // 名前から推測する。8.0 の新難易度は名称未発表なので、名前の辞書に
@@ -107,7 +107,8 @@ export default async function LogsPage({
     }),
     fetchCategoryManualDays(category.id),
     fetchMissingPracticeDays(category.id),
-    fetchAnalysisMemoOverview(category.id, canEdit),
+    // 公開デモのゲストは全員同じ ID なので、新着の印を出さない。
+    fetchAnalysisMemoOverview(category.id, canEdit, viewer.isDemoGuest ? null : viewer.discordId),
   ]);
   const codes = Array.from(new Set(fights.map((f) => f.reportCode)));
   const locale = await getLocale();

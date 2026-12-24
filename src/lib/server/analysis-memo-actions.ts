@@ -16,6 +16,7 @@ import { readAppSettingStrict } from "@/lib/supabase/app-settings";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { userIsAdmin } from "./admin-roles";
 import { announceAnalysisMemo } from "./analysis-memo-notify";
+import { markAnalysisMemosSeen } from "./analysis-memo-views";
 import {
   readAnalysisMemoDetail,
   readOlderAnalysisMemos,
@@ -123,6 +124,36 @@ export async function searchAnalysisMemosAction(input: {
     return found ? { ok: true, ...found } : { ok: false, reason: NOT_FOUND };
   } catch (e) {
     return { ok: false, reason: dbError("分析メモの読み取り", e) };
+  }
+}
+
+/**
+ * 「AI の分析」を開いたので、出ていた分までを見たことにする (新着の印のため)。
+ *
+ * 記録するのは本人の時刻 1 つだけ。画面は作り直さない (開いている間は印を残す)。
+ * 公開デモのゲストは全員同じ ID なので、記録しない。
+ */
+export async function markAnalysisMemosSeenAction(input: {
+  categoryId: string;
+  /** 画面に出ていた中で、いちばん新しい公開の時刻。 */
+  upTo: string;
+}): Promise<WriteResult> {
+  const user = await requireDiscordMember();
+  if (user.isDemoGuest) return { ok: true };
+  const { categoryId, upTo } = input ?? {};
+  const at = typeof upTo === "string" ? Date.parse(upTo) : Number.NaN;
+  if (typeof categoryId !== "string" || !UUID_RE.test(categoryId) || Number.isNaN(at)) {
+    return { ok: false, reason: NOT_FOUND };
+  }
+  try {
+    const seen = await markAnalysisMemosSeen(
+      // 先の時刻を受けると、これから公開する分の印が出なくなる。
+      { categoryId, upTo: new Date(Math.min(at, Date.now())).toISOString() },
+      { discordId: user.discordId, roles: user.roles },
+    );
+    return seen ? { ok: true } : { ok: false, reason: NOT_FOUND };
+  } catch (e) {
+    return { ok: false, reason: dbError("分析メモの新着の記録", e) };
   }
 }
 

@@ -11,7 +11,7 @@
  *   3. 承認の直しは、文と採否だけ。根拠・数・種類は画面から変えられない
  *   4. 名前の警告・期間・同じ期間の数字
  *   5. 画面: AI の文を文字としてだけ出す・下書きは管理者にだけ渡す・色を付ける所の切り分け
- *   6. 技名などで探す・Discord に知らせる文と期間 (2026-12-24)
+ *   6. 技名などで探す・Discord に知らせる文と期間・新着の決め方 (2026-12-24)
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -254,7 +254,7 @@ try {
     check("  └ 切り分けた文を並べると、元の文に戻る", samples.map((s) => splitAnalysisText(s).map((p) => p.text).join("") === s), samples.map(() => true));
     const page = read("src/app/(portal)/category/[slug]/logs/page.tsx");
     const guard = page.indexOf("await requireDiscordRoles(category.requiredRoleIds);");
-    const load = page.indexOf("fetchAnalysisMemoOverview(category.id, canEdit)");
+    const load = page.indexOf("fetchAnalysisMemoOverview(category.id, canEdit, viewer.isDemoGuest ? null : viewer.discordId)");
     check("ページは、コンテンツのロールを確かめてから読む", guard > 0 && load > guard, true);
     const store = read("src/lib/server/analysis-memos.ts");
     check(
@@ -267,7 +267,13 @@ try {
     check("公開していないメモの件数の説明が、読む件数と合う (日本語・英語)", [dict.includes(`新しい方から ${limit} 件まで`), dict.includes(`The latest ${limit} at most`)], [true, true]);
   }
 
-  console.log("\n6. 探す・Discord に知らせる");
+  console.log("\n6. 探す・Discord に知らせる・新着");
+  {
+    const now = Date.parse("2026-12-24T03:00:00Z");
+    const seen = "2026-12-23T00:00:00.123456+00:00";
+    check("新着は、前に見た時刻より後に公開したもの", ["2026-12-23T00:00:01Z", "2026-12-23T00:00:00.123Z", "2026-12-22T23:59:59Z", null].map((at) => memo.isNewMemo(at, memo.newMemosSince(seen, now))), [true, false, false, false]);
+    check("  └ まだ見ていない人には、この 1 週間に公開したものだけ・印を出さない人には何も", [["2026-12-17T03:00:01Z", "2026-12-17T02:59:59Z"].map((at) => memo.isNewMemo(at, memo.newMemosSince(null, now))), memo.isNewMemo("2026-12-24T00:00:00Z", null)], [[true, false], false]);
+  }
   {
     const content = { title: "題名", summary: "要約の塔", findings: [{ ...finding, text: "光の波動で崩れる" }, { ...finding, count: { hit: 1, of: 2, label: "ＨＰ低下" } }], body: "長文の頭割り" };
     const got = (q) => {

@@ -196,7 +196,9 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
         };
         let rows;
         if (q.op === "insert") {
-          rows = [q.payload].flat().map((r) => ({ id: `new-${all.length + 1}`, ...r }));
+          // upsert の ignoreDuplicates: 鍵の同じ行があれば足さない。
+          const same = (p) => q.keys && all.some((r) => q.keys.every((k) => r[k] === p[k]));
+          rows = [q.payload].flat().filter((p) => !same(p)).map((r) => ({ id: `new-${all.length + 1}`, ...r }));
           all.push(...rows);
         } else {
           rows = all.filter(hit);
@@ -222,7 +224,7 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
         select: (_c, o) => ((q.count = o?.count === "exact"), api),
         insert: (p) => ((q.op = "insert"), (q.payload = p), api),
         update: (p) => ((q.op = "update"), (q.payload = p), api),
-        upsert: (p) => ((q.op = "insert"), (q.payload = p), api),
+        upsert: (p, o) => ((q.op = "insert"), (q.payload = p), (q.keys = o?.ignoreDuplicates ? o.onConflict.split(",") : null), api),
         delete: () => ((q.op = "delete"), api),
         eq: (c, v) => where((r) => r[c] === v),
         neq: (c, v) => where((r) => r[c] != null && r[c] !== v),
@@ -1216,6 +1218,55 @@ try {
     check("  └ 断るもの (範囲を確かめる前の断りは、DB を読まない)", refused, Object.fromEntries(Object.keys(refused).map((k) => [k, [false, true]])));
   }
 
+  // 見ている人ごとの新着。
+  const VIEW = (over) => ({ category_id: OPEN, discord_user_id: ME, seen_at: ago(5 * HOUR), ...over });
+  const viewTables = (views) => ({
+    ...contentTables(),
+    categories: [category(OPEN, { slug: "open" }), category(CLOSED, { slug: "hidden", required_role_ids: [SECRET_ROLE] })],
+    analysis_memos: [
+      memoRow("n1", { category_id: OPEN, subject_key: "2026-12-15", reviewed_at: ago(HOUR) }),
+      memoRow("n2", { category_id: OPEN, kind: "session-review", subject_key: "2026-12-22", reviewed_at: ago(3 * HOUR) }),
+      memoRow("n3", { category_id: OPEN, subject_key: "2026-12-08", reviewed_at: ago(24 * 20 * HOUR) }),
+      memoRow("n4", { category_id: OPEN, status: "draft", subject_key: "2026-12-22", reviewed_at: null }),
+    ],
+    analysis_memo_views: views,
+  });
+  const overviewOf = async (mods, views, viewerId, over) => {
+    stage(viewTables(views), over);
+    const o = await mods.memoStore.fetchAnalysisMemoOverview(OPEN, true, viewerId);
+    const isNew = (x) => x.publishedAt !== null && o.newSince !== null && Date.parse(x.publishedAt) > Date.parse(o.newSince);
+    return [[...o.approved.weekly.memos, ...o.approved.daily.memos, ...o.drafts].filter(isNew).map((x) => x.id), o.seenUpTo];
+  };
+  const mark = async (mods, input, { views = [VIEW()], ...over } = {}) => {
+    const { db } = stage(viewTables(views), { ...NOT_ADMIN, ...over });
+    const r = await mods.memoActions.markAnalysisMemosSeenAction(input);
+    return [r.ok, db.tables.analysis_memo_views.map((x) => [x.discord_user_id === ME ? "自分" : "ほかの人", x.seen_at])];
+  };
+  {
+    check("新着は、見ている人が前に見た時刻より後に公開したもの", await overviewOf(real, [VIEW({ seen_at: ago(2 * HOUR) }), VIEW({ discord_user_id: OTHER, seen_at: ago(0) })], ME), [["n1"], ago(HOUR)]);
+    check("  └ 初めて見る人には、この 1 週間に公開したものだけ", await overviewOf(real, [], ME), [["n1", "n2"], ago(HOUR)]);
+    check("  └ 全部見た人には何も出さず、記録もしない", await overviewOf(real, [VIEW({ seen_at: ago(HOUR) })], ME), [[], null]);
+    check("  └ 見ている人が決まらない (デモのゲスト)・記録を読めないときは、印を出さない", [await overviewOf(real, [], null), await overviewOf(real, [], ME, { db: { fail: (q) => q.table === "analysis_memo_views" } })], [[[], null], [[], null]]);
+    const UP = { categoryId: OPEN, upTo: ago(HOUR) };
+    check("開くと、本人の時刻だけを進める", [await mark(real, UP), await mark(real, UP, { views: [] }), await mark(real, UP, { views: [VIEW({ discord_user_id: OTHER })] })], [
+      [true, [["自分", ago(HOUR)]]],
+      [true, [["自分", ago(HOUR)]]],
+      [true, [["ほかの人", ago(5 * HOUR)], ["自分", ago(HOUR)]]],
+    ]);
+    check("  └ 古い画面からは戻さない・先の時刻は今までにする", [await mark(real, { ...UP, upTo: ago(9 * HOUR) }), await mark(real, { ...UP, upTo: "2099-01-01T00:00:00Z" })], [[true, [["自分", ago(5 * HOUR)]]], [true, [["自分", ago(0)]]]]);
+    check(
+      "  └ 書かないもの (ロール限定・形の違う値・デモのゲスト)",
+      [
+        await mark(real, { ...UP, categoryId: CLOSED }, { views: [] }),
+        await mark(real, { ...UP, categoryId: "x" }, { views: [] }),
+        await mark(real, { ...UP, upTo: "きのう" }, { views: [] }),
+        await mark(real, null, { views: [] }),
+        await mark(real, UP, { views: [], viewer: { userId: "g", discordId: "guest", roles: [], isDemoGuest: true } }),
+      ],
+      [[false, []], [false, []], [false, []], [false, []], [true, []]],
+    );
+  }
+
   // 公開したときの Discord への投稿。
   const ON = { logs_notify_analysis_memo: "true", native_schedule_discord_notify_channel_id: "123" };
   const NOTICE_ID = MEMO.approved;
@@ -1391,6 +1442,11 @@ try {
       [(await find(anyFind, "光の波動", { ...NOT_ADMIN, input: { categoryId: CLOSED } })).r.total, (await find(anyFind, "光の波動", NOT_ADMIN)).r.total],
       [1, 4],
     );
+    const views = "src/lib/server/analysis-memo-views.ts";
+    const backwards = await build(join(outDir, "backwards"), { [views]: cut('.lt("seen_at", input.upTo)', "") });
+    check("前後を見ない写しは、古い画面から開くと見た時刻が戻る", (await mark(backwards, { categoryId: OPEN, upTo: ago(9 * HOUR) }))[1], [["自分", ago(9 * HOUR)]]);
+    const everyone = await build(join(outDir, "everyone"), { [views]: cut('.eq("discord_user_id", viewerId)\n    .maybeSingle()', ".maybeSingle()") });
+    check("見ている人で絞らない写しは、ほかの人が見た時刻で新着を決める", (await overviewOf(everyone, [VIEW({ discord_user_id: OTHER, seen_at: ago(0) })], ME))[0], []);
     const early = await build(join(outDir, "early"), { [store]: cut("isBeforeVideoStart(seconds) ? null : ", "") });
     check("録画の前かを見ない写しは、映っていない動画も出す", (await videosOf(early, videoTables())).videos[`${CODE}:1`].length, 2);
     const noHash = await build(join(outDir, "no-hash"), {
@@ -1447,7 +1503,7 @@ try {
       [
         schema.includes("REVOKE ALL ON public.analysis_memos FROM anon, authenticated;\nGRANT ALL ON public.analysis_memos TO service_role;"),
         /ALTER TABLE public\.analysis_memos\s+ENABLE ROW LEVEL SECURITY;/.test(schema),
-        /POLICY[^;]*\banalysis_memos\b/.test(schema),
+        /POLICY[^;]*\banalysis_memo(s|_views)\b/.test(schema),
       ],
       [true, true, false],
     );

@@ -22,6 +22,7 @@ import {
   FindingEvidence,
   FindingHeader,
   MemoBody,
+  NEW_MARK,
   TEXT_BUTTON,
 } from "./analysis-memo-parts";
 import { AnalysisMemoReview, DeleteMemoButton, WithdrawMemoForm } from "./analysis-memo-review";
@@ -45,10 +46,13 @@ function archivedReasonLabel(m: Messages, memo: AnalysisMemoMeta): string | null
 export function MemoRow({
   memo,
   isAdmin,
+  isNew,
   hit = null,
 }: {
   memo: AnalysisMemoMeta;
   isAdmin: boolean;
+  /** 前に見たときから増えた分析か。 */
+  isNew: boolean;
   /** 探した結果として出すとき: 探した語が出てくる項目。 */
   hit?: AnalysisMemoHit | null;
 }) {
@@ -94,6 +98,7 @@ export function MemoRow({
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{periodLabel(memo)}</span>
+            {isNew && <span className={NEW_MARK}>{t.newMark}</span>}
             {/* 週次と日次が混ざる所では、どちらかを出す。 */}
             {(isDraft || reason || hit) && (
               <span className="rounded-sm border border-border/50 px-1 text-[11px] text-muted-foreground">

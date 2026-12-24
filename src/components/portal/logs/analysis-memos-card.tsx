@@ -7,6 +7,8 @@
  *
  * - ふだんは 1 行に畳む (この下の統計が主。長い分析で押し下げない)。畳んでいる間は
  *   件数・承認待ちの数・いちばん新しい題名だけを出す
+ * - 前に開いたときから増えた分析には、見ている人ごとに「新着」の印を付ける。開くと、
+ *   出ていた分までを見たことにする (印は、開いている間は残す)
  * - 承認済みは週次と日次に分け、対象の日の新しい順。初めは 30 件ずつ配り、残りは
  *   「もっと読む」で開く
  * - 一覧は題名と要約まで。項目・長文・同じ期間の数字は開いたときに読む
@@ -21,9 +23,13 @@
 import { useId, useRef, useState, useTransition } from "react";
 import { Bot, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { isNewMemo } from "@/lib/analysis-memo";
 import { useMessages } from "@/lib/i18n/client";
 import { safeAction } from "@/lib/safe-action";
-import { fetchOlderAnalysisMemosAction } from "@/lib/server/analysis-memo-actions";
+import {
+  fetchOlderAnalysisMemosAction,
+  markAnalysisMemosSeenAction,
+} from "@/lib/server/analysis-memo-actions";
 import type {
   AnalysisMemoGroup,
   AnalysisMemoMeta,
@@ -31,7 +37,7 @@ import type {
   AnalysisMemoPage,
 } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
-import { AnalysisText, TEXT_BUTTON } from "./analysis-memo-parts";
+import { AnalysisText, NEW_MARK, TEXT_BUTTON } from "./analysis-memo-parts";
 import { MemoRow, periodLabel } from "./analysis-memo-row";
 import { AnalysisMemoSearch } from "./analysis-memo-search";
 
@@ -55,6 +61,8 @@ export function AnalysisMemosCard({
   const m = useMessages();
   const t = m.logsAnalysis;
   const [open, setOpen] = useState(false);
+  /** 一度でも開いたか (見出しの新着の数を消す)。 */
+  const [opened, setOpened] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
   const contentId = useId();
   if (!overview.ok) {
@@ -65,7 +73,7 @@ export function AnalysisMemosCard({
       </p>
     ) : null;
   }
-  const { approved, drafts, archived } = overview;
+  const { approved, drafts, archived, newSince, seenUpTo } = overview;
   if (approved.weekly.total + approved.daily.total + drafts.length + archived.length === 0) return null;
   const groups = (["weekly", "daily"] as const).map((group) => ({
     group,
@@ -73,9 +81,28 @@ export function AnalysisMemosCard({
     page: approved[group],
   }));
   const lists = groups.map(({ group, title, page }) => (
-    <MemoGroup key={group} categoryId={categoryId} group={group} title={title} page={page} isAdmin={isAdmin} />
+    <MemoGroup
+      key={group}
+      categoryId={categoryId}
+      group={group}
+      title={title}
+      page={page}
+      isAdmin={isAdmin}
+      newSince={newSince}
+    />
   ));
+  const newCount = [...approved.weekly.memos, ...approved.daily.memos].filter((x) =>
+    isNewMemo(x.publishedAt, newSince),
+  ).length;
   const latest = latestMemo(groups.flatMap((g) => g.page.memos.slice(0, 1)));
+  const toggle = () => {
+    if (!open && !opened) {
+      setOpened(true);
+      // 失敗しても知らせない (次に開いたときに、印がもう一度出るだけ)。
+      if (seenUpTo) void safeAction(markAnalysisMemosSeenAction({ categoryId, upTo: seenUpTo }));
+    }
+    setOpen(!open);
+  };
   const closeFromBottom = () => {
     setOpen(false);
     // 長い中身が消えるので、見出しが見える所へ戻す。
@@ -86,7 +113,7 @@ export function AnalysisMemosCard({
       <h3>
         <button
           type="button"
-          onClick={() => setOpen((v) => !v)}
+          onClick={toggle}
           aria-expanded={open}
           aria-controls={contentId}
           className="flex w-full items-start gap-2 rounded-md px-3 py-2 text-left transition-colors hover:bg-secondary/30"
@@ -108,6 +135,7 @@ export function AnalysisMemosCard({
                   </span>
                 ) : null,
               )}
+              {newCount > 0 && !opened && <span className={NEW_MARK}>{t.newCount(newCount)}</span>}
               {drafts.length > 0 && (
                 <span className="rounded-sm border border-amber-400/35 bg-amber-400/5 px-1 text-amber-200/90">
                   {t.waiting(drafts.length)}
@@ -143,6 +171,7 @@ export function AnalysisMemosCard({
               isAdmin={isAdmin}
               suggestions={abilityNames}
               version={overview}
+              newSince={newSince}
             >
               {lists}
             </AnalysisMemoSearch>
@@ -159,12 +188,25 @@ export function AnalysisMemosCard({
   );
 }
 
-function MemoList({ memos, isAdmin }: { memos: AnalysisMemoMeta[]; isAdmin: boolean }) {
+function MemoList({
+  memos,
+  isAdmin,
+  newSince = null,
+}: {
+  memos: AnalysisMemoMeta[];
+  isAdmin: boolean;
+  newSince?: string | null;
+}) {
   return (
     <ul className="flex flex-col gap-1.5">
       {memos.map((memo) => (
         // 送り直し・承認で中身が変わったら、開いて読んだ内容と直しかけの文を捨てる。
-        <MemoRow key={`${memo.id}:${memo.updatedAt}`} memo={memo} isAdmin={isAdmin} />
+        <MemoRow
+          key={`${memo.id}:${memo.updatedAt}`}
+          memo={memo}
+          isAdmin={isAdmin}
+          isNew={isNewMemo(memo.publishedAt, newSince)}
+        />
       ))}
     </ul>
   );
@@ -176,12 +218,14 @@ function MemoGroup({
   title,
   page,
   isAdmin,
+  newSince,
 }: {
   categoryId: string;
   group: AnalysisMemoGroup;
   title: string;
   page: AnalysisMemoPage;
   isAdmin: boolean;
+  newSince: string | null;
 }) {
   const t = useMessages().logsAnalysis;
   const [showAll, setShowAll] = useState(false);
@@ -209,7 +253,7 @@ function MemoGroup({
       <h4 className={cn(HEADING, "text-muted-foreground")}>
         {title} <span className="tracking-normal normal-case">{t.count(total)}</span>
       </h4>
-      <MemoList memos={showAll ? memos : memos.slice(0, INITIAL)} isAdmin={isAdmin} />
+      <MemoList memos={showAll ? memos : memos.slice(0, INITIAL)} isAdmin={isAdmin} newSince={newSince} />
       {showAll && memos.length < total && (
         <button
           type="button"

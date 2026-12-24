@@ -23,6 +23,7 @@ export type MemberDataTarget = {
     | "linkReads"
     | "lootWeekly"
     | "onboarding"
+    | "analysisMemoViews"
     | "attendanceActuals"
     | "selfNotes"
     | "apiKeys"
@@ -41,6 +42,7 @@ export const MEMBER_DATA_TARGETS: readonly MemberDataTarget[] = [
   { id: "linkReads", table: "category_link_reads", column: "discord_user_id", action: "delete" },
   { id: "lootWeekly", table: "loot_weekly_checks", column: "discord_user_id", action: "delete" },
   { id: "onboarding", table: "category_onboarding_steps", column: "discord_user_id", action: "delete" },
+  { id: "analysisMemoViews", table: "analysis_memo_views", column: "discord_user_id", action: "delete" },
   { id: "attendanceActuals", table: "fflogs_attendance_actuals", column: "discord_user_id", action: "delete" },
   // 自分用の注釈は scope='self' の行だけが discord_user_id を持つ。
   { id: "selfNotes", table: "fflogs_pull_notes", column: "discord_user_id", action: "delete", filter: { column: "scope", value: "self" } },

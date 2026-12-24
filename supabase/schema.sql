@@ -2948,6 +2948,28 @@ GRANT EXECUTE ON FUNCTION
   public.approve_analysis_memo(uuid, text, text, text, jsonb, text, boolean, text)
   TO service_role;
 
+-- ---- 6b-15. 分析メモをどこまで見たか (新着の印、2026-12-24) -------------
+-- 練習ログの「AI の分析」に、メンバーごとの新着の印を出す。1 行 = (コンテンツ,
+-- メンバー)。
+--
+-- - seen_at は、カードを開いたときに画面に出ていた分析のうち、いちばん新しい公開の
+--   時刻 (`analysis_memos.reviewed_at`)。開いた時刻ではない — 画面を出した後に公開
+--   されたものを、見たことにしないため
+-- - **1 件ごとの既読は持たない**。誰が何を読んだかを残さず、印は本人にだけ出す
+--   (管理者にも、誰が見ていないかは出さない)
+-- - メンバーの行への FK は張らない (category_link_reads と同じ方針)
+CREATE TABLE IF NOT EXISTS public.analysis_memo_views (
+  category_id     uuid NOT NULL
+                  REFERENCES public.categories(id) ON DELETE CASCADE,
+  discord_user_id text NOT NULL
+                  CHECK (char_length(discord_user_id) BETWEEN 1 AND 64),
+  seen_at         timestamptz NOT NULL,
+  PRIMARY KEY (category_id, discord_user_id)
+);
+-- 触るのは service role のサーバーコードだけ (7 章で RLS を有効にし、ポリシーは張らない)。
+REVOKE ALL ON public.analysis_memo_views FROM anon, authenticated;
+GRANT ALL ON public.analysis_memo_views TO service_role;
+
 -- ---- 7. RLS — SELECT 解放 / 書き込みは admin (is_admin claim) のみ ----
 -- TODO #36 phase 1 (2.1, 2026-04-29): 書き込みを `TO authenticated` に。
 -- TODO #36 phase 2 (2.1, 2026-04-29): さらに `auth.jwt()->>is_admin` を
@@ -3059,6 +3081,9 @@ ALTER TABLE public.fflogs_notify_state           ENABLE ROW LEVEL SECURITY;
 -- 2026-12-23: 分析メモも **policy を張らない** (6b-14)。承認の前の下書きを
 -- ブラウザから直接読ませないため。権限も同じ章で外してある。
 ALTER TABLE public.analysis_memos                ENABLE ROW LEVEL SECURITY;
+-- 2026-12-24: 分析メモをどこまで見たかも **policy を張らない** (6b-15)。本人の分だけを
+-- サーバーが読み書きする。
+ALTER TABLE public.analysis_memo_views           ENABLE ROW LEVEL SECURITY;
 
 -- ---- 7-0. 公開デモ用トグル (2026-08-05 監査 H-2) --------------------------
 --
@@ -3555,7 +3580,9 @@ REVOKE ALL ON TABLE
   public.fflogs_attendance_unresolved,
   public.fflogs_notify_state,
   -- 2026-12-23: 分析メモ (承認の前の下書きを含む)。
-  public.analysis_memos
+  public.analysis_memos,
+  -- 2026-12-24: 分析メモをどこまで見たか。
+  public.analysis_memo_views
   FROM anon, authenticated;
 
 -- ---- 10. Storage bucket for category background images ---------------

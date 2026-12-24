@@ -809,6 +809,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "save the setting for publishing AI analysis",
     "分析メモの読み取り":
       "load the analysis memo",
+    "分析メモの新着の記録":
+      "record which AI analyses you have seen",
     "分析メモの承認":
       "approve the analysis memo",
     "分析メモの却下":

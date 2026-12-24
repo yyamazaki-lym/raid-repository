@@ -12,7 +12,7 @@ import { Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ANALYSIS_MEMO_QUERY_MAX } from "@/lib/analysis-memo";
+import { ANALYSIS_MEMO_QUERY_MAX, isNewMemo } from "@/lib/analysis-memo";
 import { useMessages } from "@/lib/i18n/client";
 import { safeAction } from "@/lib/safe-action";
 import { searchAnalysisMemosAction } from "@/lib/server/analysis-memo-actions";
@@ -26,6 +26,7 @@ export function AnalysisMemoSearch({
   isAdmin,
   suggestions,
   version,
+  newSince,
   children,
 }: {
   categoryId: string;
@@ -34,6 +35,8 @@ export function AnalysisMemoSearch({
   suggestions: readonly string[];
   /** 一覧の版。承認・取り下げで変わったら、前に探した結果は捨てる。 */
   version: object;
+  /** この時刻より後に公開したものが新着。 */
+  newSince: string | null;
   /** 探していないときに出す、ふだんの一覧。 */
   children: ReactNode;
 }) {
@@ -117,6 +120,7 @@ export function AnalysisMemoSearch({
                   key={`${found.query}:${hit.memo.id}:${hit.memo.updatedAt}`}
                   memo={hit.memo}
                   isAdmin={isAdmin}
+                  isNew={isNewMemo(hit.memo.publishedAt, newSince)}
                   hit={hit}
                 />
               ))}

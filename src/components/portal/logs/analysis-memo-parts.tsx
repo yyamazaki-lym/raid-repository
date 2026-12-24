@@ -18,6 +18,10 @@ import { pullNoteTagLabel } from "./pull-detail-panel";
 export const TEXT_BUTTON =
   "self-start rounded px-1 text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground";
 
+/** 前に見たときから増えた分析の印。 */
+export const NEW_MARK =
+  "rounded-sm border border-[var(--neon-cyan)]/50 bg-[var(--neon-cyan)]/10 px-1 text-[11px] text-[var(--neon-cyan)]";
+
 const TYPE_TONE: Record<AnalysisFinding["type"], string> = {
   problem: "border-rose-400/40 bg-rose-400/10 text-rose-200",
   progress: "border-emerald-400/40 bg-emerald-400/10 text-emerald-200",
