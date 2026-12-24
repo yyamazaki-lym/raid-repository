@@ -21,6 +21,7 @@
 |---|---|
 | `stat-card.tsx` | 上部サマリのタイル (`StatCard`) と総 pull の内訳チップ (`PullBreakdownChips`) |
 | `wipe-causes-card.tsx` | ワイプ原因の内訳カード (W-1) |
+| `wipe-weeks-card.tsx` | 技ごとの推移 (2026-12-24。ワイプ原因を練習の週ごとに分けた表。数え方は `@/lib/wipe-cause-weeks`) |
 | `phase-time-card.tsx` | フェーズ滞在時間 + 各フェーズへの初到達 (W-2、絶のみ) + 直近 2 週の突破 (到達 / ここで全滅 / 突破率、2026-12-16) |
 | `floor-clear-card.tsx` | 各層の初討伐 (L-1、零式のみ。絶の「初到達まで」の層版) |
 | `phase-span-bar.tsx` | 1 pull のフェーズ滞在バー (`pull-row.tsx` が使う) |
@@ -58,7 +59,7 @@ page.tsx
   (4 つとも analysis-memo-parts を共有。根拠の pull の番号から logs-view の行へは、
    src/lib/portal-commands.ts の合図で飛ぶ)
 logs-view.tsx
-  ├── stat-card / wipe-causes-card / phase-time-card / floor-clear-card
+  ├── stat-card / wipe-causes-card / wipe-weeks-card / phase-time-card / floor-clear-card
   │   / team-badges-card / trend-card / failed-list / segment-filter
   ├── pull-notes-card / missing-days-card
   ├── manual-day-dialog

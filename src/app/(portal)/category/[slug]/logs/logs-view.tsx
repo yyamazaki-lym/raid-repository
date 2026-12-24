@@ -59,6 +59,7 @@ import {
   type PhaseFirstReach,
 } from "@/lib/fflogs-fight-detail";
 import type { PhaseFunnel } from "@/lib/fflogs-phase-totals";
+import { wipeCauseWeeks } from "@/lib/wipe-cause-weeks";
 import {
   difficultyToneClass,
   resolveDifficultyLabel,
@@ -116,6 +117,7 @@ import type { OffsetTarget } from "@/components/portal/logs/video-link";
 import { TeamBadgesCard } from "@/components/portal/logs/team-badges-card";
 import { TrendCard } from "@/components/portal/logs/trend-card";
 import { WipeCausesCard } from "@/components/portal/logs/wipe-causes-card";
+import { WipeWeeksCard, type SegmentTag } from "@/components/portal/logs/wipe-weeks-card";
 import { PullNotesCard } from "@/components/portal/logs/pull-notes-card";
 import { MissingDaysCard } from "@/components/portal/logs/missing-days-card";
 import {
@@ -501,6 +503,38 @@ export function LogsView({
     () => wipeCountedFights.filter((f) => f.wipe !== null).length,
     [wipeCountedFights],
   );
+  // 2026-12-24: 同じ数え方を練習の週 (火〜月) ごとに分けた推移。区間は零式なら層、
+  // 絶なら初死亡のフェーズ (行の並びと名札に使う)。
+  const wipeWeeks = useMemo(
+    () =>
+      wipeCauseWeeks(
+        wipeCountedFights.map((f) => ({
+          date: fightDate(f),
+          wipe: f.wipe,
+          segment: floors
+            ? f.encounterId === null
+              ? null
+              : (floors.byEncounter.get(f.encounterId) ?? null)
+            : showPhase
+              ? (f.wipe?.phase ?? null)
+              : null,
+        })),
+        locale,
+      ),
+    [wipeCountedFights, floors, showPhase, locale],
+  );
+  const wipeSegmentTag = (segment: number | null): SegmentTag | null => {
+    if (segment === null) return null;
+    if (!floors) return { label: `P${segment}`, className: phaseTextToneClass(segment) };
+    return {
+      label: floorLabel(floors, segment, locale),
+      // 4 層後半だけ色相を分ける (`floor-clear-card.tsx` と同じ扱い)。
+      className:
+        floorHalf(floors, segment) === "second"
+          ? "text-fuchsia-200"
+          : floorTextToneClass(floors.displayFloorByIndex.get(segment) ?? segment),
+    };
+  };
   // 絶: 初死亡が起きたフェーズの回数 (どのフェーズで崩れているか)。
   const wipePhaseCounts = useMemo(() => {
     if (!showPhase) return [] as Array<{ phase: number; count: number }>;
@@ -1783,6 +1817,9 @@ export function LogsView({
               退避するかは `floor-clear-card.tsx` の docstring を参照。 */}
           <FloorClearCard clears={floorClears} />
         </section>
+      )}
+      {wipeWeeks && (
+        <WipeWeeksCard data={wipeWeeks} segmentTag={wipeSegmentTag} truncated={truncated} />
       )}
 
       {/* A-1: 日ごとの到達度の推移。

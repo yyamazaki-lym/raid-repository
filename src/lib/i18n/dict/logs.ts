@@ -278,6 +278,32 @@ export const ja = {
     wipePhaseCount: "wipe",
     // 2026-12-17: 手動の記録の pull はフェーズ・死亡が無いので数えない (母数に出す)。
     manualPullsExcluded: (n: number): string => `手動の記録 ${n} pull は含まない`,
+    // 技ごとの推移カード (2026-12-24)
+    wipeWeeksTitle: "技ごとの推移",
+    wipeWeeksSub: "初死亡の技を週ごとに (火〜月)",
+    wipeWeeksAria: "初死亡の技の、週ごとの回数の表",
+    wipeWeeksAbility: "技",
+    wipeWeeksLatest: (md: string): string => `${md} からの週で最も多い:`,
+    wipeWeeksLatestCount: (n: number, pct: number): string =>
+      `${n} 回 (その週の wipe の ${pct}%)`,
+    wipeWeeksQuiet: "直近 2 週は 0 回:",
+    wipeWeeksJoin: "・",
+    wipeWeeksRange: (start: string, end: string): string => `${start} 〜 ${end}`,
+    wipeWeeksRowTitle: (ability: string, n: number): string => `${ability} / 合計 ${n} 回`,
+    wipeWeeksCell: (
+      ability: string,
+      from: string,
+      to: string,
+      n: number,
+      wipes: number,
+      pct: number,
+    ): string => `${ability} / ${from} 〜 ${to}: ${n} 回 (その週の wipe ${wipes} 回の ${pct}%)`,
+    wipeWeeksOthers: "その他",
+    wipeWeeksOthersTitle: "上に載せていない技と、技名の分からない wipe の合計",
+    wipeWeeksTotal: "wipe の数",
+    wipeWeeksLegend:
+      "数字は回数、色の濃さはその週の wipe のうちの割合。上から戦闘の早い順。練習の無い週は出ません。",
+    wipeWeeksLevels: ["10% 未満", "10〜20%", "20〜35%", "35% 以上"],
     // フェーズ滞在時間カード
     phaseTimeTitle: "フェーズ滞在時間",
     phaseTimeTotal: (t: string) => `合計 ${t}`,
@@ -1025,6 +1051,25 @@ export const en: LogsMessages = {
     wipePhaseCount: "Wipes",
     manualPullsExcluded: (n) =>
       `${n} manual ${plural(n, "pull", "pulls")} not included`,
+    wipeWeeksTitle: "Wipe causes by week",
+    wipeWeeksSub: "First-death ability per week (Tue–Mon)",
+    wipeWeeksAria: "Table of first-death abilities per week",
+    wipeWeeksAbility: "Ability",
+    wipeWeeksLatest: (md) => `Most common in the week of ${md}:`,
+    wipeWeeksLatestCount: (n, pct) =>
+      `${n} ${plural(n, "time", "times")} (${pct}% of that week's wipes)`,
+    wipeWeeksQuiet: "None in the last 2 weeks:",
+    wipeWeeksJoin: ", ",
+    wipeWeeksRange: (start, end) => `${start} – ${end}`,
+    wipeWeeksRowTitle: (ability, n) => `${ability} / ${n} in total`,
+    wipeWeeksCell: (ability, from, to, n, wipes, pct) =>
+      `${ability} / ${from} – ${to}: ${n} (${pct}% of ${wipes} ${plural(wipes, "wipe", "wipes")} that week)`,
+    wipeWeeksOthers: "Other",
+    wipeWeeksOthersTitle: "Abilities not listed above, plus wipes without an ability name",
+    wipeWeeksTotal: "Wipes",
+    wipeWeeksLegend:
+      "Numbers are counts; the shade is the share of that week's wipes. Rows follow the order of the fight. Weeks without practice are left out.",
+    wipeWeeksLevels: ["under 10%", "10–20%", "20–35%", "35% or more"],
     phaseTimeTitle: "Time in phase",
     phaseTimeTotal: (t) => `Total ${t}`,
     phaseTimeCoverage: (n, manual, missing) =>
