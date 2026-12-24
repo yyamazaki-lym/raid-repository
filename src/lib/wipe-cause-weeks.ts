@@ -7,17 +7,21 @@
  *
  * ## 並び
  *
- * 行は戦闘の早い順 (層 / フェーズ → その区間での時刻の中央値)。練習が進むと
- * 回数の多いマスが左上から右下へ動くので、右の列で多い行が「今の壁」になる。
- * 回数の順に並べると週が進むたびに行が入れ替わり、前に見た表と比べられない。
+ * 層 / フェーズごとに合計の行を置き、その下に技を時刻の早い順 (中央値) に並べる。
+ * 練習が進むと濃いマスが左上から右下へ動く。回数の順に並べると週が進むたびに
+ * 行が入れ替わり、前に見た表と比べられない。
+ *
+ * 合計の行が要るのは、本番では技名の分からない wipe が 3 割近くあり、最近の週は
+ * wipe が 10〜20 回で同じ技が 1〜3 回しか出ないため。技の行だけでは、最近の週の
+ * ほとんどが表に出ない (初めの版 #637 がそうなった)。
  *
  * ## 載せる技
  *
- * 週ごとの最多が大きい技から `limit` 件。合計の順だと、始まったばかりの新しい
- * 壁 (合計はまだ小さい) が落ちる。最後の週の上位 2 つは必ず載せる。
- * 載らない技は `others` に、技名の分からない wipe は `unknown` に足し、列の
- * 合計がその週の wipe 数と必ず合うようにする。不明を `others` に混ぜないのは、
- * 本番で wipe の 3 割近くあり、混ぜると「その他」が何の数か分からなくなるため。
+ * 1 週に `MIN_COUNT` 回以上起きた技を、その週の wipe のうちの**割合**が高い順に
+ * `limit` 件。回数の順だと、練習量の多かった昔の週の技だけになる (週の wipe は
+ * 9〜70 回と幅がある)。直近 `RECENT_WEEKS` 週に多い技は必ず載せる。
+ *
+ * 同じ技でも層 / フェーズが違えば別の行にする。合計の行の内訳として読めるように。
  *
  * `@/` を import しない純モジュール (`scripts/check-wipe-cause-weeks.mjs`)。
  */
@@ -28,12 +32,14 @@ import {
 } from "./fflogs-fight-detail";
 import { raidWeekOf, type RaidWeek } from "./logs-weekly-summary";
 
-/** 「最近は 0 回」と見なす、直近の練習週の数。 */
-export const QUIET_WEEKS = 2;
+/** 「直近」と見なす練習週の数。1 週だけだと wipe が 10 回ほどで偶然に振れる。 */
+export const RECENT_WEEKS = 2;
 /** 表に載せる技の数 (ワイプ原因のカードと同じ 8 件)。 */
 export const WIPE_WEEK_ROWS = 8;
-/** 最後の週から必ず載せる技の数。 */
-const LATEST_KEEP = 2;
+/** 1 週に 1 回だけの技は、壁とは言えないので載せない。 */
+const MIN_COUNT = 2;
+/** 直近に多い技として文で出し、必ず表に載せる数。 */
+const RECENT_KEEP = 3;
 
 export type WipeWeekFight = {
   /** 練習日 (`YYYY-MM-DD`)。 */
@@ -50,36 +56,47 @@ export type WipeCauseWeek = RaidWeek & {
 
 export type WipeCauseWeekRow = {
   ability: string;
-  /** いちばん多く起きた区間。 */
   segment: number | null;
   /** `weeks` と同じ並びの回数。 */
   counts: number[];
   total: number;
-  /** 直近 `QUIET_WEEKS` 週で 0 回。 */
+  /** 直近 `RECENT_WEEKS` 週で 0 回。 */
   quiet: boolean;
+};
+
+export type WipeCauseWeekGroup = {
+  /** 層 / フェーズ。分からない wipe は null (最後に置く)。 */
+  segment: number | null;
+  /** この区間の wipe 全部 (載せない技・技名の分からない wipe も入る)。 */
+  counts: number[];
+  total: number;
+  /** 時刻の早い順。載せる技が無ければ空。 */
+  rows: WipeCauseWeekRow[];
 };
 
 export type WipeCauseWeeks = {
   /** 古い順。wipe のあった週だけ。 */
   weeks: WipeCauseWeek[];
-  /** 戦闘の早い順。 */
-  rows: WipeCauseWeekRow[];
-  /** 載せきれなかった技の合計。無ければ null。 */
+  /** 層 / フェーズの早い順。区間の無いコンテンツは null の 1 つだけ。 */
+  groups: WipeCauseWeekGroup[];
+  /** 載せていない技の合計 (区間の無いコンテンツで出す)。無ければ null。 */
   others: number[] | null;
-  /** 技名の分からない wipe。無ければ null。 */
+  /** 技名の分からない wipe (同上)。無ければ null。 */
   unknown: number[] | null;
-  /** 最後の週でいちばん多い技 (同数なら戦闘の遅いほう)。 */
-  latest: { row: WipeCauseWeekRow; count: number; share: number } | null;
+  /** 直近の練習週で 2 回以上の技 (多い順。同数なら戦闘の遅いほうが先)。 */
+  recent: { start: string; wipes: number; top: { row: WipeCauseWeekRow; count: number }[] };
 };
 
 type Tally = {
   ability: string;
+  segment: number | null;
   counts: number[];
   total: number;
-  peak: number;
-  /** 区間 → その区間での時刻 (pull 開始からの ms)。 */
-  times: Map<number | null, number[]>;
+  /** pull 開始からの ms。 */
+  times: number[];
 };
+
+const sum = (values: number[]): number => values.reduce((acc, n) => acc + n, 0);
 
 function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b);
@@ -87,16 +104,14 @@ function median(values: number[]): number {
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
-/** いちばん多い区間 (同数なら後ろの区間) と、そこでの時刻の中央値。 */
-function mainSegment(times: Tally["times"]): { segment: number | null; t: number } {
-  const [segment, ts] = [...times.entries()].sort(
-    (a, b) => b[1].length - a[1].length || (b[0] ?? -1) - (a[0] ?? -1),
-  )[0]!;
-  return { segment, t: median(ts) };
+/** 区間の早い順。分からない区間は最後。 */
+function bySegment(a: number | null, b: number | null): number {
+  return (a ?? Number.MAX_SAFE_INTEGER) - (b ?? Number.MAX_SAFE_INTEGER);
 }
 
 /**
- * 週ごとの表を作る。wipe のあった週が 2 つ無ければ null (推移にならない)。
+ * 週ごとの表を作る。wipe のあった週が 2 つ無いとき (推移にならない) と、
+ * 1 週に 2 回以上起きた技が 1 つも無いときは null。
  * 呼び出し側は、別のログと同じ pull と「数えない」の印の pull を外して渡す。
  */
 export function wipeCauseWeeks(
@@ -116,88 +131,107 @@ export function wipeCauseWeeks(
   const weeks = [...byStart.values()].sort((a, b) => a.start.localeCompare(b.start));
   if (weeks.length < 2) return null;
   const indexOf = new Map(weeks.map((w, i) => [w.start, i]));
-  const last = weeks.length - 1;
+  const zeros = () => weeks.map(() => 0);
 
+  const segments = new Map<number | null, number[]>();
   const tallies = new Map<string, Tally>();
-  const unknown = weeks.map(() => 0);
-  for (const w of wipes) {
-    const ability = wipeAbilityLabel(w.wipe, locale);
+  const unknown = zeros();
+  for (const { week, wipe, segment } of wipes) {
+    const i = indexOf.get(week.start)!;
+    const counts = segments.get(segment) ?? zeros();
+    counts[i]! += 1;
+    segments.set(segment, counts);
+    const ability = wipeAbilityLabel(wipe, locale);
     if (!ability) {
-      unknown[indexOf.get(w.week.start)!]! += 1;
+      unknown[i]! += 1;
       continue;
     }
-    const t: Tally = tallies.get(ability) ?? {
+    const key = `${segment}/${ability}`;
+    const t = tallies.get(key) ?? {
       ability,
-      counts: weeks.map(() => 0),
+      segment,
+      counts: zeros(),
       total: 0,
-      peak: 0,
-      times: new Map(),
+      times: [],
     };
-    const i = indexOf.get(w.week.start)!;
     t.counts[i]! += 1;
     t.total += 1;
-    t.peak = Math.max(t.peak, t.counts[i]!);
-    const times = t.times.get(w.segment);
-    if (times) times.push(w.wipe.t);
-    else t.times.set(w.segment, [w.wipe.t]);
-    tallies.set(ability, t);
+    t.times.push(wipe.t);
+    tallies.set(key, t);
   }
-  const byName = (a: Tally, b: Tally) => a.ability.localeCompare(b.ability, "ja");
+
+  const earlier = (a: Tally, b: Tally) =>
+    bySegment(a.segment, b.segment) ||
+    median(a.times) - median(b.times) ||
+    a.ability.localeCompare(b.ability, "ja");
+  const recentCount = (t: { counts: number[] }) => sum(t.counts.slice(-RECENT_WEEKS));
+  /** `MIN_COUNT` 回以上起きた週の中で、いちばん高い割合。 */
+  const peakShare = (t: Tally) =>
+    Math.max(0, ...t.counts.map((n, i) => (n >= MIN_COUNT ? n / weeks[i]!.wipes : 0)));
   const all = [...tallies.values()];
-  const latestTop = all
-    .filter((t) => t.counts[last]! > 0)
-    .sort(
-      (a, b) => b.counts[last]! - a.counts[last]! || b.total - a.total || byName(a, b),
-    )
-    .slice(0, LATEST_KEEP);
-  const byPeak = [...all].sort(
-    (a, b) => b.peak - a.peak || b.total - a.total || byName(a, b),
-  );
-  const picked = [...new Set([...latestTop, ...byPeak])].slice(0, limit);
+  const recentTop = all
+    .filter((t) => recentCount(t) >= MIN_COUNT)
+    .sort((a, b) => recentCount(b) - recentCount(a) || earlier(b, a))
+    .slice(0, RECENT_KEEP);
+  const byShare = all
+    .filter((t) => peakShare(t) > 0)
+    .sort((a, b) => peakShare(b) - peakShare(a) || b.total - a.total || earlier(b, a));
+  const picked = [...new Set([...recentTop, ...byShare])].slice(0, limit);
   if (picked.length === 0) return null;
 
-  const rows = picked
-    .map((tally) => ({ tally, at: mainSegment(tally.times) }))
-    .sort(
-      (a, b) =>
-        (a.at.segment ?? Number.MAX_SAFE_INTEGER) -
-          (b.at.segment ?? Number.MAX_SAFE_INTEGER) ||
-        a.at.t - b.at.t ||
-        byName(a.tally, b.tally),
-    )
+  const rowOf = new Map(
+    picked.map((t): [Tally, WipeCauseWeekRow] => [
+      t,
+      {
+        ability: t.ability,
+        segment: t.segment,
+        counts: t.counts,
+        total: t.total,
+        quiet: recentCount(t) === 0,
+      },
+    ]),
+  );
+  const groups = [...segments.entries()]
+    .sort((a, b) => bySegment(a[0], b[0]))
     .map(
-      ({ tally, at }): WipeCauseWeekRow => ({
-        ability: tally.ability,
-        segment: at.segment,
-        counts: tally.counts,
-        total: tally.total,
-        quiet: tally.counts.slice(-QUIET_WEEKS).every((n) => n === 0),
+      ([segment, counts]): WipeCauseWeekGroup => ({
+        segment,
+        counts,
+        total: sum(counts),
+        rows: picked
+          .filter((t) => t.segment === segment)
+          .sort(earlier)
+          .map((t) => rowOf.get(t)!),
       }),
     );
-
   const others = weeks.map(
-    (w, i) => w.wipes - unknown[i]! - rows.reduce((acc, r) => acc + r.counts[i]!, 0),
+    (w, i) => w.wipes - unknown[i]! - sum(picked.map((t) => t.counts[i]!)),
   );
-  let latest: WipeCauseWeeks["latest"] = null;
-  for (const row of rows) {
-    const count = row.counts[last]!;
-    if (count > 0 && count >= (latest?.count ?? 0)) {
-      latest = { row, count, share: count / weeks[last]!.wipes };
-    }
-  }
   const orNull = (counts: number[]) => (counts.some((n) => n > 0) ? counts : null);
-  return { weeks, rows, others: orNull(others), unknown: orNull(unknown), latest };
+  const recentWeeks = weeks.slice(-RECENT_WEEKS);
+  return {
+    weeks,
+    groups,
+    others: orNull(others),
+    unknown: orNull(unknown),
+    recent: {
+      start: recentWeeks[0]!.start,
+      wipes: sum(recentWeeks.map((w) => w.wipes)),
+      top: recentTop.map((t) => ({ row: rowOf.get(t)!, count: recentCount(t) })),
+    },
+  };
 }
 
+/** マスの濃さの境目 (その週の wipe のうちの割合)。 */
+const SHARE_STEPS = [0.05, 0.1, 0.2, 0.35, 0.6];
+
 /**
- * マスの濃さ (0〜4)。その週の wipe のうちの割合で決める — 週ごとに練習量が
- * 違うので、回数で塗ると長く練習した週だけが濃くなる。
+ * マスの濃さ (0〜6)。その週の wipe のうちの割合で決める — 週ごとに練習量が
+ * 違うので、回数で塗ると長く練習した週だけが濃くなる。技 (5〜30%) と区間の
+ * 合計 (10〜100%) を同じ目盛りで塗るため、上のほうを粗くしてある。
  */
-export function wipeShareLevel(count: number, wipes: number): 0 | 1 | 2 | 3 | 4 {
+export function wipeShareLevel(count: number, wipes: number): number {
   if (count <= 0 || wipes <= 0) return 0;
   const share = count / wipes;
-  if (share < 0.1) return 1;
-  if (share < 0.2) return 2;
-  if (share < 0.35) return 3;
-  return 4;
+  return 1 + SHARE_STEPS.filter((step) => share >= step).length;
 }
