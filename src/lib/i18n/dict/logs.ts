@@ -73,6 +73,7 @@ export const ja = {
     recordAria: "自己ベスト更新",
     showRecentOnly: "直近 10 日だけ表示",
     showRemainingDays: (n: number) => `残り ${n} 日を表示`,
+    pullNotListed: (n: number): string => `#${n} の行は、この練習ログの一覧にありません`,
     // UI-1 (2026-09-08): プル・ボックス列 (1 pull = 1 小箱)。
     pullBoxAria: "この日の pull を 1 つずつ並べた列",
     pullBoxLegendFloor: "数字 = 層 / ✓ = 討伐",
@@ -684,6 +685,7 @@ export const ja = {
     evidence: "根拠の pull",
     /** 練習日が分からないログの見出し。 */
     evidenceLog: (nth: number): string => `ログ ${nth}`,
+    evidenceShowTitle: (fight: number): string => `#${fight} の行を、下の練習ログで見る`,
     evidenceLinkTitle: (code: string, fight: number): string => `FFLogs で開く (${code} の ${fight} 番)`,
     evidenceVideoTitle: (fight: number, name: string, at: string): string =>
       `#${fight} が始まる場面から動画を開く (${name} · ${at})`,
@@ -717,7 +719,9 @@ export const ja = {
     draftsHint:
       "管理者にだけ見えています。項目ごとに採用するかを選び、文を直してから承認できます。自動で公開する設定でも、メンバーの名前が入っているもの、前に却下・取り下げ・削除をした日や週のもの、公開中の文を管理者が直しているものは、ここに残ります。",
     archivedTitle: "公開していないメモ",
-    archivedHint: "却下・取り下げ・新しい版に置き換わったもの。新しい方から 30 件まで、管理者にだけ見えます。",
+    archivedHint: "却下・取り下げたもの。新しい方から 30 件まで、管理者にだけ見えます。",
+    replacedTitle: "置き換わった前の版",
+    replacedHint: "同じ日・週の新しい版が公開されて、入れ替わったもの。新しい方から 30 件まで、管理者にだけ見えます。",
     reasonRejected: "却下",
     reasonWithdrawn: "取り下げ",
     reasonReplaced: "新しい版に置き換え",
@@ -851,6 +855,7 @@ export const en: LogsMessages = {
     recordAria: "New personal best",
     showRecentOnly: "Show only the last 10 days",
     showRemainingDays: (n) => `Show ${n} more ${plural(n, "day", "days")}`,
+    pullNotListed: (n) => `Row #${n} is not in this practice log list`,
     pullBoxAria: "Every pull of this day as one box each",
     pullBoxLegendFloor: "number = floor / ✓ = clear",
     pullBoxLegendPhase: "number = phase / ✓ = clear",
@@ -1384,6 +1389,7 @@ export const en: LogsMessages = {
     previousCount: (hit, of, pct) => `previously ${hit} of ${of} (${pct}%)`,
     evidence: "Evidence pulls",
     evidenceLog: (nth) => `Log ${nth}`,
+    evidenceShowTitle: (fight) => `Show #${fight} in the practice log below`,
     evidenceLinkTitle: (code, fight) => `Open in FFLogs (${code}, fight ${fight})`,
     evidenceVideoTitle: (fight, name, at) => `Open the video where #${fight} starts (${name} · ${at})`,
     searchLabel: "Search past analysis by ability name or other words",
@@ -1413,7 +1419,9 @@ export const en: LogsMessages = {
     draftsHint:
       "Only admins see these. Choose which findings to keep, edit the text, then approve. Even with automatic publishing, memos that contain member names, memos for a day or week whose memo was rejected, withdrawn or deleted before, and memos that would replace text an admin edited stay here.",
     archivedTitle: "Unpublished memos",
-    archivedHint: "Rejected, withdrawn or replaced by a newer version. The latest 30 at most, visible to admins only.",
+    archivedHint: "Rejected or withdrawn. The latest 30 at most, visible to admins only.",
+    replacedTitle: "Previous versions",
+    replacedHint: "Replaced when a newer version for the same day or week was published. The latest 30 at most, visible to admins only.",
     reasonRejected: "Rejected",
     reasonWithdrawn: "Withdrawn",
     reasonReplaced: "Replaced",

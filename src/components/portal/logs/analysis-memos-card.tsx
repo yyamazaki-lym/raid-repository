@@ -73,8 +73,10 @@ export function AnalysisMemosCard({
       </p>
     ) : null;
   }
-  const { approved, drafts, archived, newSince, seenUpTo } = overview;
-  if (approved.weekly.total + approved.daily.total + drafts.length + archived.length === 0) return null;
+  const { approved, drafts, archived, replaced, newSince, seenUpTo } = overview;
+  if (approved.weekly.total + approved.daily.total + drafts.length + archived.length + replaced.length === 0) {
+    return null;
+  }
   const groups = (["weekly", "daily"] as const).map((group) => ({
     group,
     title: group === "weekly" ? t.groupWeekly : t.groupDaily,
@@ -178,7 +180,12 @@ export function AnalysisMemosCard({
           ) : (
             lists
           )}
-          {archived.length > 0 && <ArchivedMemos memos={archived} />}
+          {archived.length > 0 && (
+            <ArchivedMemos title={t.archivedTitle} hint={t.archivedHint} memos={archived} />
+          )}
+          {replaced.length > 0 && (
+            <ArchivedMemos title={t.replacedTitle} hint={t.replacedHint} memos={replaced} />
+          )}
           <button type="button" onClick={closeFromBottom} className={TEXT_BUTTON}>
             {t.close}
           </button>
@@ -274,8 +281,8 @@ function MemoGroup({
   );
 }
 
-/** 公開していないメモ (管理者だけ)。ふだんは見ないので畳んでおく。 */
-function ArchivedMemos({ memos }: { memos: AnalysisMemoMeta[] }) {
+/** 公開していないメモ・置き換わった前の版 (管理者だけ)。ふだんは見ないので畳んでおく。 */
+function ArchivedMemos({ title, hint, memos }: { title: string; hint: string; memos: AnalysisMemoMeta[] }) {
   const t = useMessages().logsAnalysis;
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -289,12 +296,12 @@ function ArchivedMemos({ memos }: { memos: AnalysisMemoMeta[] }) {
         className={cn(HEADING, "inline-flex items-center gap-1.5 self-start text-muted-foreground hover:text-foreground")}
       >
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", !open && "-rotate-90")} aria-hidden />
-        {t.archivedTitle} <span className="tracking-normal normal-case">{t.count(memos.length)}</span>
+        {title} <span className="tracking-normal normal-case">{t.count(memos.length)}</span>
       </button>
       <div id={listId} hidden={!open}>
         {open && (
           <div className="flex flex-col gap-1.5">
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{t.archivedHint}</p>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">{hint}</p>
             <MemoList memos={memos} isAdmin />
           </div>
         )}

@@ -45,3 +45,25 @@ export function onOpenSettings(
   window.addEventListener(OPEN_SETTINGS, listener);
   return () => window.removeEventListener(OPEN_SETTINGS, listener);
 }
+
+/**
+ * 練習ログの pull の行へ飛ぶ合図 (2026-12-24)。「AI の分析」のカードは練習ログの
+ * 一覧 (`logs-view.tsx`) の外にあるので、同じ理由で DOM イベントにする。
+ */
+const SHOW_PULL = "portal:show-pull";
+
+export type ShowPullDetail = { reportCode: string; fightId: number };
+
+/** 練習ログの、その pull の行を開いて見せる。 */
+export function requestShowPull(detail: ShowPullDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(SHOW_PULL, { detail }));
+}
+
+/** 練習ログ側の受け口。戻り値は解除関数。 */
+export function onShowPull(handler: (detail: ShowPullDetail) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const listener = (e: Event) => handler((e as CustomEvent<ShowPullDetail>).detail);
+  window.addEventListener(SHOW_PULL, listener);
+  return () => window.removeEventListener(SHOW_PULL, listener);
+}

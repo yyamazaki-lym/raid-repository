@@ -4,13 +4,14 @@
 "use client";
 
 import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ExternalLink, Film } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Film } from "lucide-react";
 import { countPercent, groupEvidence, type AnalysisFinding } from "@/lib/analysis-memo";
 import { splitAnalysisText, splitByQuery } from "@/lib/analysis-memo-text";
 import { pullKey } from "@/lib/fflogs-duplicate-pulls";
 import { phaseTextToneClass } from "@/lib/fflogs-progress";
 import { buildFflogsReportUrl, formatClock } from "@/lib/fflogs-url";
 import { useMessages } from "@/lib/i18n/client";
+import { requestShowPull } from "@/lib/portal-commands";
 import type { EvidenceVideo } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
 import { pullNoteTagLabel } from "./pull-detail-panel";
@@ -140,8 +141,10 @@ function CountLine({
 }
 
 /**
- * 根拠の pull への FFLogs のリンクと、その pull が始まる場面から動画を開くリンク
- * (動画が登録してある pull だけ。URL はサーバーが、登録してある動画から組んだもの)。
+ * 根拠の pull。番号は同じページの練習ログの行へ飛び (死亡や注釈はそこで見られる)、
+ * 横の印は外で開く: FFLogs と、その pull が始まる場面からの動画 (動画が登録してある
+ * pull だけ。URL はサーバーが、登録してある動画から組んだもの)。印の形と色は、練習ログの
+ * pull の行と同じ。
  *
  * 同じ番号が別のログにもあるので、2 つ以上にまたがるときは練習日ごとに行を分ける
  * (日付は練習ログの狭い画面の見出しと同じ「12-03」)。
@@ -176,19 +179,26 @@ export function FindingEvidence({
               {g.pulls.map((e) => (
                 // pull と動画は、狭い画面でも別の行に分けない。
                 <span key={pullKey(e)} className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => requestShowPull({ reportCode: e.reportCode, fightId: e.fightId })}
+                    title={t.evidenceShowTitle(e.fightId)}
+                    aria-label={t.evidenceShowTitle(e.fightId)}
+                    className="font-mono text-[var(--neon-cyan)] tabular-nums underline underline-offset-2 hover:text-foreground"
+                  >
+                    #{e.fightId}
+                  </button>
                   <a
                     href={buildFflogsReportUrl(e.reportCode, e.fightId)}
                     target="_blank"
                     rel="noopener noreferrer"
                     title={t.evidenceLinkTitle(e.reportCode, e.fightId)}
-                    className="inline-flex items-center gap-0.5 font-mono text-[var(--neon-cyan)] tabular-nums underline underline-offset-2 hover:text-foreground"
+                    aria-label={t.evidenceLinkTitle(e.reportCode, e.fightId)}
+                    className="inline-flex h-[22px] w-5 items-center justify-center rounded-sm border border-amber-400/45 bg-amber-400/10 text-amber-200 transition-colors hover:bg-amber-400/20"
                   >
-                    #{e.fightId}
-                    <ExternalLink className="h-2.5 w-2.5 shrink-0" aria-hidden />
+                    <BarChart3 className="h-2.5 w-2.5" aria-hidden />
                   </a>
-                  {videos[pullKey(e)]?.map((v, _, all) => (
-                    <EvidenceVideoLink key={v.id} video={v} fightId={e.fightId} numbered={all.length > 1} />
-                  ))}
+                  <EvidenceVideos videos={videos[pullKey(e)] ?? []} fightId={e.fightId} />
                 </span>
               ))}
             </span>
@@ -199,32 +209,34 @@ export function FindingEvidence({
   );
 }
 
-/** 色は、練習ログの pull の行の動画と同じ。 */
-function EvidenceVideoLink({
-  video: v,
-  fightId,
-  numbered,
-}: {
-  video: EvidenceVideo;
-  fightId: number;
-  /** 動画が 2 本以上あるときだけ、何本目かを出す。 */
-  numbered: boolean;
-}) {
+/** マークは 1 個だけ置き、右に動画の番号を並べる (練習ログの pull の行と同じ)。 */
+function EvidenceVideos({ videos, fightId }: { videos: readonly EvidenceVideo[]; fightId: number }) {
   const m = useMessages();
-  const name = v.label?.trim() || m.logs.videoNth(v.nth);
-  const label = m.logsAnalysis.evidenceVideoTitle(fightId, name, formatClock(v.seconds));
+  if (videos.length === 0) return null;
   return (
-    <a
-      href={v.href}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={label}
-      aria-label={label}
-      className="inline-flex items-center gap-0.5 rounded-sm border border-violet-400/45 bg-violet-400/10 px-1 py-0.5 font-mono leading-normal text-violet-200 tabular-nums transition-colors hover:bg-violet-400/20"
-    >
-      <Film className="h-2.5 w-2.5 shrink-0" aria-hidden />
-      {numbered ? v.nth : null}
-    </a>
+    <span className="inline-flex h-[22px] items-stretch overflow-hidden rounded-sm border border-violet-400/45 bg-violet-400/10">
+      {/* 14px: 幅 360 で、動画 2 本の pull が 1 行に 2 つ並ぶ大きさ。 */}
+      <span className="inline-flex w-3.5 shrink-0 items-center justify-center text-violet-200/70" aria-hidden>
+        <Film className="h-2.5 w-2.5" />
+      </span>
+      {videos.map((v) => {
+        const name = v.label?.trim() || m.logs.videoNth(v.nth);
+        const label = m.logsAnalysis.evidenceVideoTitle(fightId, name, formatClock(v.seconds));
+        return (
+          <a
+            key={v.id}
+            href={v.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={label}
+            aria-label={label}
+            className="inline-flex w-5 items-center justify-center border-l border-violet-400/35 font-mono leading-none text-violet-200 tabular-nums transition-colors hover:bg-violet-400/20"
+          >
+            {v.nth}
+          </a>
+        );
+      })}
+    </span>
   );
 }
 
