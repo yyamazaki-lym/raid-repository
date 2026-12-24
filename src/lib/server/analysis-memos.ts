@@ -10,7 +10,9 @@ import {
   isAnalysisMemoStatus,
   isCheckableName,
   isErasedMemo,
+  isNewMemo,
   memberNamesIn,
+  newMemosSince,
   parseAnalysisMemoInput,
   readStoredFindings,
   searchAnalysisMemo,
@@ -32,6 +34,7 @@ import { fetchReportVideoLinks } from "@/lib/supabase/fflogs-fights";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { isBeforeVideoStart, videoSecondsForPull } from "@/lib/video-sync";
 import { autoPublishAnalysisMemo } from "./analysis-memo-auto-publish";
+import { lastSeenAt } from "./analysis-memo-views";
 import {
   contentIdBySlug,
   loadContentScope,
@@ -380,6 +383,8 @@ export type AnalysisMemoMeta = {
   /** 管理者が中身を消した (対象の日だけが残っている)。 */
   erased: boolean;
   updatedAt: string;
+  /** 公開した時刻 (公開中のメモだけ)。新着の印に使う。 */
+  publishedAt: string | null;
   /** 公開していないメモだけ (管理者にしか渡さない)。 */
   archivedReason: AnalysisMemoArchivedReason | null;
   reviewNote: string | null;
@@ -400,11 +405,15 @@ export type AnalysisMemoOverview =
       /** 管理者以外には空で渡す。 */
       drafts: AnalysisMemoMeta[];
       archived: AnalysisMemoMeta[];
+      /** この時刻より後に公開したものが、見ている人にとっての新着。null = 印を出さない。 */
+      newSince: string | null;
+      /** カードを開いたら「ここまで見た」と記録する時刻。null = 記録するものが無い。 */
+      seenUpTo: string | null;
     }
   | { ok: false };
 
 const META_COLUMNS =
-  "id, kind, subject_key, status, title, summary, generator, data_as_of, edited, updated_at, archived_reason, review_note, reviewed_by_id";
+  "id, kind, subject_key, status, title, summary, generator, data_as_of, edited, updated_at, archived_reason, review_note, reviewed_by_id, reviewed_at";
 
 function toMeta(r: Row): AnalysisMemoMeta {
   const kind = r.kind as string;
@@ -423,6 +432,7 @@ function toMeta(r: Row): AnalysisMemoMeta {
     autoPublished: isAutoPublished(r),
     erased: isErasedMemo(r),
     updatedAt: r.updated_at as string,
+    publishedAt: r.status === "approved" ? ((r.reviewed_at as string | null) ?? null) : null,
     archivedReason: (r.archived_reason as AnalysisMemoArchivedReason | null) ?? null,
     reviewNote: (r.review_note as string | null) ?? null,
   };
@@ -508,10 +518,12 @@ export async function searchAnalysisMemos(
 /**
  * 練習ログのカードの初期値。**呼ぶ側がコンテンツの閲覧の可否と、管理者かどうかを
  * 確かめてから**渡す (service role で読むので、ここでは絞られない)。
+ * `viewerId` は見ている人の Discord ID (新着の印のため。公開デモのゲストは null)。
  */
 export async function fetchAnalysisMemoOverview(
   categoryId: string,
   isAdmin: boolean,
+  viewerId: string | null = null,
 ): Promise<AnalysisMemoOverview> {
   const supabase = createSupabaseServiceRoleClient();
   const read = (status: "draft" | "archived", limit: number) =>
@@ -525,11 +537,12 @@ export async function fetchAnalysisMemoOverview(
       .order("created_at", { ascending: false })
       .limit(limit);
   try {
-    const [weekly, daily, drafts, archived] = await Promise.all([
+    const [weekly, daily, drafts, archived, seenAt] = await Promise.all([
       approvedPage(categoryId, "weekly", 0),
       approvedPage(categoryId, "daily", 0),
       isAdmin ? read("draft", 200) : null,
       isAdmin ? read("archived", ARCHIVED_LIMIT) : null,
+      viewerId ? lastSeenAt(categoryId, viewerId) : undefined,
     ]);
     const error = drafts?.error ?? archived?.error;
     if (error) {
@@ -537,8 +550,14 @@ export async function fetchAnalysisMemoOverview(
       return { ok: false };
     }
     const list = (data: unknown) => ((data ?? []) as Row[]).map(toMeta);
+    const newest = [...weekly.memos, ...daily.memos].reduce<string | null>(
+      (a, x) => (a === null || isNewMemo(x.publishedAt, a) ? x.publishedAt : a),
+      null,
+    );
     return {
       ok: true,
+      newSince: seenAt === undefined ? null : newMemosSince(seenAt, Date.now()),
+      seenUpTo: seenAt === null || (seenAt !== undefined && isNewMemo(newest, seenAt)) ? newest : null,
       approved: { weekly, daily },
       drafts: list(drafts?.data),
       archived: list(archived?.data),

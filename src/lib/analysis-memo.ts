@@ -122,6 +122,24 @@ export function isErasedMemo(row: Record<string, unknown>): boolean {
   );
 }
 
+// ---- 新着 -------------------------------------------------------------------
+
+/**
+ * まだ一度も「AI の分析」を開いていない人には、この日数以内に公開したものだけを
+ * 新着とする (初めて開くまで、過去の分が全部「新着」にならないように)。
+ */
+export const NEW_MEMO_DAYS = 7;
+
+/** この時刻より後に公開したものが新着。`seenAt` は前に見た分の時刻 (無ければ null)。 */
+export function newMemosSince(seenAt: string | null, nowMs: number): string {
+  return seenAt ?? new Date(nowMs - NEW_MEMO_DAYS * DAY_MS).toISOString();
+}
+
+/** 時刻の書き方 (DB は小数 6 桁) が違っても、ミリ秒で比べる。 */
+export function isNewMemo(publishedAt: string | null, since: string | null): boolean {
+  return publishedAt !== null && since !== null && Date.parse(publishedAt) > Date.parse(since);
+}
+
 // ---- 上限 -------------------------------------------------------------------
 
 /**

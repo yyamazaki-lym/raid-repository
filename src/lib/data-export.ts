@@ -102,6 +102,8 @@ export const EXPORT_PARTS: readonly ExportPart[] = [
       { table: "category_discord_blocklist", order: ["id"] },
       { table: "category_link_reads", order: ["link_id", "discord_user_id"] },
       { table: "category_onboarding_steps", order: ["category_id", "discord_user_id", "step"] },
+      // 2026-12-24: AI の分析をどこまで見たか (新着の印)。
+      { table: "analysis_memo_views", order: ["category_id", "discord_user_id"] },
       { table: "mitigation_phases", order: ["id"] },
       { table: "mitigation_entries", order: ["id"] },
       { table: "strategy_docs", order: ["id"] },
