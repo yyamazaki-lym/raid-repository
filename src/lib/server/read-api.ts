@@ -17,7 +17,6 @@ import {
   asDeathEvents,
   asPhaseTransitions,
   deathAbilityLabel,
-  deathCauseLabel,
   environmentDeathLabel,
   isEnvironmentDeath,
   phaseAt,
