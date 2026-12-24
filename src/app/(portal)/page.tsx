@@ -132,7 +132,7 @@ export default async function SchedulePage() {
           <h1 className="font-display text-xl text-foreground sm:text-2xl">
             Schedule
           </h1>
-          <ScheduleOnboarding />
+          <ScheduleOnboarding canEdit={userIsAdmin(await getAuthorizedUserRoles())} />
         </div>
       );
     }

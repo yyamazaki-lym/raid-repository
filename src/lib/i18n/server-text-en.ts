@@ -650,6 +650,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Header rows: could not identify the ability-name row",
   },
   templates: {
+    "探す語は 1〜${ANALYSIS_MEMO_QUERY_MAX} 文字で入力してください":
+      "Enter 1 to {0} characters to search for",
     "理由は ${ANALYSIS_MEMO_LIMITS.reviewNote} 文字以内で入力してください":
       "Enter a reason of at most {0} characters",
     "${row} 行目: 日時の形式が不正です":

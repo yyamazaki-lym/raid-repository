@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   ANALYSIS_MEMO_APPROVAL_KEY,
   ANALYSIS_MEMO_LIMITS,
+  ANALYSIS_MEMO_QUERY_MAX,
   ERASED_TEXT,
   applyAnalysisMemoReview,
   isAnalysisMemoApproval,
@@ -14,12 +15,15 @@ import { ReadApiInputError } from "@/lib/read-api-input";
 import { readAppSettingStrict } from "@/lib/supabase/app-settings";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { userIsAdmin } from "./admin-roles";
+import { announceAnalysisMemo } from "./analysis-memo-notify";
 import {
   readAnalysisMemoDetail,
   readOlderAnalysisMemos,
   readStoredAnalysisMemo,
+  searchAnalysisMemos,
   type AnalysisMemoDetail,
   type AnalysisMemoGroup,
+  type AnalysisMemoHit,
   type AnalysisMemoPage,
   type StoredAnalysisMemo,
 } from "./analysis-memos";
@@ -96,6 +100,32 @@ export async function fetchOlderAnalysisMemosAction(input: {
   }
 }
 
+export type AnalysisMemoSearchResult =
+  | { ok: true; hits: AnalysisMemoHit[]; total: number }
+  | { ok: false; reason: string };
+
+/** 公開中の分析を、技名などの語で探す。メンバーなら誰でも。 */
+export async function searchAnalysisMemosAction(input: {
+  categoryId: string;
+  query: string;
+}): Promise<AnalysisMemoSearchResult> {
+  const user = await requireDiscordMember();
+  const { categoryId, query: raw } = input ?? {};
+  if (typeof categoryId !== "string" || !UUID_RE.test(categoryId)) return { ok: false, reason: NOT_FOUND };
+  const query = typeof raw === "string" ? raw.trim() : "";
+  if (query === "" || query.length > ANALYSIS_MEMO_QUERY_MAX) {
+    return { ok: false, reason: `探す語は 1〜${ANALYSIS_MEMO_QUERY_MAX} 文字で入力してください` };
+  }
+  const limited = await limitDemoGuest(user, "analysis-memos-search", DEMO_GUEST_LIMIT);
+  if (limited) return { ok: false, reason: limited };
+  try {
+    const found = await searchAnalysisMemos({ categoryId, query }, user.roles);
+    return found ? { ok: true, ...found } : { ok: false, reason: NOT_FOUND };
+  } catch (e) {
+    return { ok: false, reason: dbError("分析メモの読み取り", e) };
+  }
+}
+
 /**
  * 下書きを承認してメンバーに見せる。同じ対象の前の承認済みは引っ込む。
  * `contentHash` は画面で見た下書きの値。確認の間に AI が送り直していたら断る
@@ -135,6 +165,7 @@ export async function approveAnalysisMemoAction(input: {
   });
   if (error) return { ok: false, reason: dbError("分析メモの承認", error) };
   if (data !== "ok") return { ok: false, reason: data === "missing" ? NOT_FOUND : STALE };
+  announceAnalysisMemo(memo.id);
   revalidateQuietly();
   return { ok: true };
 }

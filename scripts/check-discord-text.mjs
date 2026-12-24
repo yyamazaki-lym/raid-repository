@@ -56,6 +56,16 @@ try {
   check("\\ 自体もエスケープ (後ろの記号の打ち消しを作らせない)", m.escapeDiscordMarkdown("\\*"), "\\\\\\*");
   check("普通の記号はそのまま", m.escapeDiscordMarkdown("◯ △ × ? 遅刻"), "◯ △ × ? 遅刻");
 
+  console.log("\n[リンク]");
+  check("URL は押せなくする", m.neutralizeLinks("a https://x.example/y HTTP://z"), `a https:${zwsp}//x.example/y HTTP:${zwsp}//z`);
+  check("招待と discord:// も", m.neutralizeLinks("discord.gg/abc discord.com/invite/x discord://-/a"), `discord.gg${zwsp}/abc discord.com${zwsp}/invite/x discord:${zwsp}//-/a`);
+  check(
+    "  └ 直前に字が続いていても (Discord は途中からリンクにする)",
+    ["1https://x", "xhttp://x", "_https://x", "あhttps://x", "9discord.gg/a", "://://"].filter((s) => /:\/\/|discord\.gg\//.test(m.neutralizeLinks(s))),
+    [],
+  );
+  check("ふつうの文はそのまま", m.neutralizeLinks("P4→P5 30% 3/10"), "P4→P5 30% 3/10");
+
   console.log("\n[1 行に収める]");
   check("改行・タブ・連続空白", m.toSingleLine("  a\n\n b\t\tc \r\n"), "a b c");
   check("制御文字", m.toSingleLine("a" + String.fromCharCode(0) + "b" + String.fromCharCode(0x7f) + "c"), "a b c");

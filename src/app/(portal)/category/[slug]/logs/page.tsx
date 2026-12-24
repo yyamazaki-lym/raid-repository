@@ -9,6 +9,7 @@ import {
   fetchReportVideoLinks,
 } from "@/lib/supabase/fflogs-fights";
 import { resolveProgressModel } from "@/lib/content-model";
+import { unknownAbilityLabel, wipeCauseCounts } from "@/lib/fflogs-fight-detail";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { localizeWipeAbilities } from "@/lib/server/wipe-ability-names";
 import { fetchCategoryManualDays } from "@/lib/supabase/practice-log-manual";
@@ -30,6 +31,9 @@ import { LogsView } from "./logs-view";
  * (`server/wipe-ability-names.ts`)。FFLogs は今も叩かない。
  */
 export const runtime = "nodejs";
+
+/** 「AI の分析」を探す欄に出す技名の候補の数 (全滅の原因に多い順)。 */
+const ABILITY_SUGGESTIONS = 40;
 
 export async function generateMetadata() {
   const m = await getMessages();
@@ -106,6 +110,7 @@ export default async function LogsPage({
     fetchAnalysisMemoOverview(category.id, canEdit),
   ]);
   const codes = Array.from(new Set(fights.map((f) => f.reportCode)));
+  const locale = await getLocale();
   const [videoLinks, failedSyncs, pullNotes] = await Promise.all([
     fetchReportVideoLinks(codes),
     fetchFailedReportSyncs(category.id),
@@ -117,15 +122,23 @@ export default async function LogsPage({
     // 足りているものは触らず、欠けている ID だけ表示言語で埋める (in place)。
     localizeWipeAbilities(
       fights.map((f) => f.wipe),
-      await getLocale(),
+      locale,
     ),
   ]);
+  const abilityNames = wipeCauseCounts(fights.map((f) => f.wipe), ABILITY_SUGGESTIONS, locale)
+    .map((c) => c.ability)
+    .filter((name) => name !== unknownAbilityLabel(locale));
 
   return (
     <>
       {/* empty:hidden: 出すメモが無いときに余白だけ残さない。 */}
       <div className="px-3 pt-3 empty:hidden">
-        <AnalysisMemosCard categoryId={category.id} overview={analysisMemos} isAdmin={canEdit} />
+        <AnalysisMemosCard
+          categoryId={category.id}
+          overview={analysisMemos}
+          abilityNames={abilityNames}
+          isAdmin={canEdit}
+        />
       </div>
       <LogsView
         categoryId={category.id}

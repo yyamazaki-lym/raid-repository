@@ -257,13 +257,14 @@ export async function fetchCategoryFights(
   }
 }
 
-/** report ごとの動画紐づけ + オフセット (A-2)。 */
+/** report ごとの動画紐づけ + オフセット (A-2)。`db` を渡さなければ cookie の client。 */
 export async function fetchReportVideoLinks(
   reportCodes: string[],
+  db?: SupabaseClient,
 ): Promise<Record<string, ReportVideoLink[]>> {
   if (reportCodes.length === 0) return {};
   try {
-    const supabase = await createClient();
+    const supabase = db ?? (await createClient());
     const { data, error } = await supabase
       .from("fflogs_report_videos")
       .select("id, report_code, video_url, offset_seconds, label, sort_order")

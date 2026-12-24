@@ -24,6 +24,19 @@ export function neutralizeMentions(s: string): string {
 }
 
 /**
+ * URL と招待 (`discord.gg/…`) を、押せる形とプレビューにさせない (ゼロ幅スペースを
+ * 挟む)。外の AI が書いた文のように、リンクを載せない決まりの文に使う。
+ *
+ * 直前の字も、名前 (`https` など) も見ない。`1https://…` のように字が続いていても、
+ * Discord は途中からリンクにするので、「語の頭」で探すとすり抜ける。
+ */
+export function neutralizeLinks(s: string): string {
+  return s
+    .replace(/:\/\//g, ":" + ZWSP + "//")
+    .replace(/(discord(?:app)?\.(?:gg|com))\//gi, "$1" + ZWSP + "/");
+}
+
+/**
  * 行の途中に入る文の Markdown を、文字としてそのまま出す。マスクリンク
  * (`[文](URL)`)・強調・取り消し線・スポイラー・コードの記号の前に `\` を
  * 付ける。Discord は `\(` を `(` と描画するので、普通の記号の見た目は

@@ -18,8 +18,12 @@ import { safeAction } from "@/lib/safe-action";
  * Onboarding card shown on the schedule page when no source URL is configured.
  * Same shape as the settings dialog's body, but lives inline so the user can
  * resolve the missing config without opening the gear menu.
+ *
+ * 2026-12-24: 登録できるのは管理者だけ (`setScheduleUrlAction` が断る)。以前は
+ * 権限を見ずにフォームを出していた。`canEdit` が無い人には「まだ登録されていません」の
+ * 案内だけを出す (軽減表・ロット管理の `sheet-url-onboarding.tsx` と同じ)。
  */
-export function ScheduleOnboarding() {
+export function ScheduleOnboarding({ canEdit }: { canEdit: boolean }) {
   const sr = useServerText();
   const m = useMessages();
   // URL の形式エラーを表示言語で出す (2026-12-08 監査 RC-6。省くと "ja" 固定)。
@@ -50,6 +54,26 @@ export function ScheduleOnboarding() {
     toast.success(m.onboarding.toastSaved);
     router.refresh();
   };
+
+  if (!canEdit) {
+    return (
+      <Card className="glass flex flex-col gap-5 p-5 sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border/50 bg-background/40 text-muted-foreground">
+            <Calendar className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="flex flex-col gap-0.5">
+            <h2 className="font-display text-base tracking-[0.16em] uppercase">
+              {m.onboarding.title}
+            </h2>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {m.onboarding.readOnly}
+            </p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card className="glass flex flex-col gap-5 p-5 sm:p-6">

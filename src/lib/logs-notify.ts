@@ -36,13 +36,18 @@ export const LOGS_NOTIFY_KINDS = [
    * (`logs-weekly-summary.ts`)。設定の並びと ON/OFF だけを共有する。
    */
   "weeklySummary",
+  /**
+   * 外部の AI の分析を公開した (2026-12-24)。同期ではなく、公開したときに送る
+   * (`server/analysis-memo-notify.ts`)。設定の並びと ON/OFF だけを共有する。
+   */
+  "analysisMemo",
 ] as const;
 export type LogsNotifyKind = (typeof LOGS_NOTIFY_KINDS)[number];
 
 /**
  * 同期のたびに判定するイベントの種類 (`detectLogsEvents` が出すもの)。
- * 週のまとめは含めない — 含めると、週のまとめだけ ON のときに同期のたびに
- * 到達度の読み取りと状態の書き込みが走る。
+ * 週のまとめと AI の分析は含めない — 含めると、それだけ ON のときにも同期の
+ * たびに到達度の読み取りと状態の書き込みが走る。
  */
 export const LOGS_EVENT_KINDS = [
   "newReport",
@@ -55,6 +60,7 @@ const LOGS_NOTIFY_KEY_SUFFIX: Record<LogsNotifyKind, string> = {
   bestUpdate: "best_update",
   firstClear: "first_clear",
   weeklySummary: "weekly_summary",
+  analysisMemo: "analysis_memo",
 };
 
 export function isLogsNotifyKind(v: unknown): v is LogsNotifyKind {

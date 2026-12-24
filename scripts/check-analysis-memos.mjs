@@ -11,6 +11,7 @@
  *   3. 承認の直しは、文と採否だけ。根拠・数・種類は画面から変えられない
  *   4. 名前の警告・期間・同じ期間の数字
  *   5. 画面: AI の文を文字としてだけ出す・下書きは管理者にだけ渡す・色を付ける所の切り分け
+ *   6. 技名などで探す・Discord に知らせる文と期間 (2026-12-24)
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -37,7 +38,7 @@ try {
   execFileSync(
     process.execPath,
     [
-      "node_modules/typescript/bin/tsc", "src/lib/analysis-memo.ts", "src/lib/analysis-memo-text.ts",
+      "node_modules/typescript/bin/tsc", "src/lib/analysis-memo.ts", "src/lib/analysis-memo-text.ts", "src/lib/analysis-memo-notice.ts",
       "--outDir", outDir, "--rootDir", "src/lib",
       "--target", "es2022", "--module", "commonjs", "--moduleResolution", "node10",
       "--strict",
@@ -237,10 +238,11 @@ try {
   console.log("\n5. 画面");
   {
     const dir = "src/components/portal/logs/";
-    const ui = ["analysis-memos-card.tsx", "analysis-memo-review.tsx", "analysis-memo-parts.tsx"].map((f) => read(dir + f)).join("\n");
+    const ui = ["analysis-memos-card.tsx", "analysis-memo-row.tsx", "analysis-memo-search.tsx", "analysis-memo-review.tsx", "analysis-memo-parts.tsx"].map((f) => read(dir + f)).join("\n");
     check("HTML として出さない・画像を出さない", /dangerouslySetInnerHTML|<img|<Image|iframe/.test(ui), false);
     const hrefs = [...ui.matchAll(/href=\{([^}]*)\}/g)].map((x) => x[1]);
-    check("押せるリンクは、根拠の pull から組み立てる FFLogs だけ", hrefs, ["buildFflogsReportUrl(e.reportCode, e.fightId)"]);
+    // 動画の URL はサーバーが、登録してある動画から組む (check-api-access.mjs の 10 節)。
+    check("押せるリンクは、根拠の pull から組み立てる FFLogs と、登録してある動画だけ", hrefs, ["buildFflogsReportUrl(e.reportCode, e.fightId)", "v.href"]);
     const { splitAnalysisText } = (await import(pathToFileURL(join(outDir, "analysis-memo-text.js")).href)).default;
     const marks = (s) => splitAnalysisText(s).filter((p) => p.phase || p.percent).map((p) => p.text);
     check(
@@ -263,6 +265,37 @@ try {
     const limit = /const ARCHIVED_LIMIT = (\d+);/.exec(store)?.[1];
     const dict = read("src/lib/i18n/dict/logs.ts");
     check("公開していないメモの件数の説明が、読む件数と合う (日本語・英語)", [dict.includes(`新しい方から ${limit} 件まで`), dict.includes(`The latest ${limit} at most`)], [true, true]);
+  }
+
+  console.log("\n6. 探す・Discord に知らせる");
+  {
+    const content = { title: "題名", summary: "要約の塔", findings: [{ ...finding, text: "光の波動で崩れる" }, { ...finding, count: { hit: 1, of: 2, label: "ＨＰ低下" } }], body: "長文の頭割り" };
+    const got = (q) => {
+      const r = memo.searchAnalysisMemo(content, q);
+      return r && [r.findings.map((f) => content.findings.indexOf(f)), r.bodyOnly];
+    };
+    check("語が出てくる項目だけを返す (数の見出しも・全角と半角をそろえる)", [got("波動"), got("hp低下")], [[[0], false], [[1], false]]);
+    check("  └ 題名と要約だけ・長文だけ・どこにも無い・空", [got("塔"), got("頭割り"), got("無い語"), got("  ")], [[[], false], [[], true], null, null]);
+    const { splitByQuery } = (await import(pathToFileURL(join(outDir, "analysis-memo-text.js")).href)).default;
+    const hits = (s, q) => splitByQuery(s, q).filter((p) => p.hit).map((p) => p.text);
+    check("印を付けるのは探した語だけ (大文字と小文字を区別しない)", [hits("波動と波動", " 波動 "), hits("Akh Morn / AKH MORN", "akh morn"), hits("波動", ""), hits("İ波動", "波動")], [["波動", "波動"], ["Akh Morn", "AKH MORN"], [], []]);
+    const texts = [["波動と波動", "波動"], ["a波動b", "波動"], ["", "x"], ["aaa", "aa"], ["P4の波動\n30%", "動\n3"]];
+    check("  └ 切り分けた文を並べると、元の文に戻る", texts.map(([s, q]) => splitByQuery(s, q).map((p) => p.text).join("") === s), texts.map(() => true));
+
+    const { isRecentPeriod, formatAnalysisMemoNotice, NOTICE_MAX_AGE_DAYS } = (await import(pathToFileURL(join(outDir, "analysis-memo-notice.js")).href)).default;
+    const week = (from) => memo.analysisMemoPeriod("weekly", from);
+    check("知らせるのは、終わってから 1 週間までの分 (先週は出し、その前の週は出さない)", [NOTICE_MAX_AGE_DAYS, isRecentPeriod(week("2026-12-15"), "2026-12-28"), isRecentPeriod(week("2026-12-15"), "2026-12-29"), isRecentPeriod(week("2026-12-22"), TODAY)], [7, true, false, true]);
+    const text = formatAnalysisMemoNotice({ categoryName: "絶**もう", weekly: false, period: { from: "2026-12-22", to: "2026-12-22" }, title: "題\n名", summary: "> 引用\n\n-# 小さい\n- 点\ndiscord.gg/abc と <@1>", url: null });
+    check("  └ 見出し・引用・箇条書き・招待・メンションを、文字としてだけ出す", text.replaceAll("\u200b", "<Z>").split("\n"), [
+      "🧭 **絶\\*\\*もう** の AI の分析 (日次 2026-12-22)",
+      "**題 名**",
+      "\\> 引用",
+      "\\-# 小さい",
+      "\\- 点",
+      "discord.gg<Z>/abc と <<Z>@1>",
+    ]);
+    const longest = formatAnalysisMemoNotice({ categoryName: "*".repeat(60), weekly: true, period: week("2026-12-15"), title: "*".repeat(L.title), summary: "*".repeat(L.summary), url: "https://example.com/category/x/logs" });
+    check("  └ いちばん長い文でも、Discord の 2000 字に収まる (リンクが切れない)", longest.length < 2000, true);
   }
 } finally {
   rmSync(outDir, { recursive: true, force: true });

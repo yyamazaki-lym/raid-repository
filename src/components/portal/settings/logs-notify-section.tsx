@@ -74,6 +74,7 @@ export function LogsNotifySection({
     bestUpdate: false,
     firstClear: false,
     weeklySummary: false,
+    analysisMemo: false,
   });
   /** 週のまとめのプレビュー (C-4、2026-10-05)。送らずに文面だけ見る。 */
   const [preview, setPreview] = useState<{

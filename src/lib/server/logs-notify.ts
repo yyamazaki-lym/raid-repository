@@ -32,7 +32,7 @@ import {
  */
 
 /** 通知先チャンネル (native スケジュール通知と共用)。 */
-const NOTIFY_CHANNEL_KEY = "native_schedule_discord_notify_channel_id";
+export const NOTIFY_CHANNEL_KEY = "native_schedule_discord_notify_channel_id";
 
 export type LogsNotifyResult = {
   /** 実際に投稿したメッセージ数。 */
@@ -272,7 +272,7 @@ async function readCategoryMeta(
  * 練習ログのイベントは「見に来る動機」を作るのが目的で、全員を叩き起こす
  * ものではない。催促 (attendance-reminder) とは性質が違う。
  */
-async function postToDiscord(input: {
+export async function postToDiscord(input: {
   botToken: string;
   channelId: string;
   content: string;

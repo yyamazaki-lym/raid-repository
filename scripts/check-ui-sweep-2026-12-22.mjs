@@ -9,7 +9,8 @@
  *      コンテンツの編集・マクロの編集・候補日の追加・リンク (動画)・画像の追加も
  *      同じ形にした
  *   2. 軽減表・ロット管理の「URL を登録」のフォームは、管理者にだけ出す。以前は
- *      権限を見ずに出していて、一般のメンバーや公開デモのゲストが押すと断られた
+ *      権限を見ずに出していて、一般のメンバーや公開デモのゲストが押すと断られた。
+ *      2026-12-24 に、同期式のスケジュールの登録フォーム (TOP) も同じ形にした
  *   3. 404 のページがある (存在しない URL 用とポータルの中用)。文言は辞書から読み、
  *      戻るリンクを持つ。以前は Next の既定の 1 行 (英語・リンク無し) だった
  *   4. 出欠の集計の「未回答」の名前の区切りは表示言語に合わせる
@@ -87,6 +88,17 @@ console.log("2. 「URL を登録」のフォームは管理者にだけ出す");
   }
   const dict = read("src/lib/i18n/dict/content.ts");
   check("案内の文が日本語と英語の両方にある", (dict.match(/^    readOnly: \(/gm) ?? []).length, 2);
+
+  const schedule = read("src/components/portal/schedule-onboarding.tsx");
+  const gate = schedule.indexOf("if (!canEdit) {");
+  const notice = gate < 0 ? "" : schedule.slice(gate, schedule.indexOf("\n  }\n", gate));
+  check("スケジュール: 入力欄より前に分岐があり、案内だけを出す",
+    [gate > 0 && schedule.indexOf("<Input") > gate, notice.includes("m.onboarding.readOnly"), /<Input|<Button|onSave/.test(notice)],
+    [true, true, false]);
+  check("スケジュール: TOP が、管理者かどうかを渡す",
+    read("src/app/(portal)/page.tsx").includes("<ScheduleOnboarding canEdit={userIsAdmin(await getAuthorizedUserRoles())} />"), true);
+  check("スケジュール: 案内の文が日本語と英語の両方にある",
+    (read("src/lib/i18n/dict/core.ts").match(/^    readOnly:$/gm) ?? []).length, 2);
 }
 
 console.log("3. 404 のページ");

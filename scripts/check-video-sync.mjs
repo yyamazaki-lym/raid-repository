@@ -236,9 +236,13 @@ try {
   const seedFnAt = seed.indexOf("async function offsetsFromRecordingTitles(");
   const seedFn = seedFnAt < 0 ? "" : seed.slice(seedFnAt, seed.indexOf("\n}\n", seedFnAt));
   check("サーバー: タイトルを parseRecordingStartFromTitle で読む", /parseRecordingStartFromTitle\(v\.title, APP_UTC_OFFSET_ISO\)/.test(seedFn), true);
-  check("サーバー: 絶は絞らず、零式は層クラスタで絞る (画面と同じ)", /const phases = resolveProgressModel\(model, [^\n]*\) === "phases";\s*const tier = phases \? fights : filterToFloorCluster\(fights, buildFloorMap\(fights\)\);/.test(seedFn), true);
-  check("サーバー: 画面と同じ範囲 (新しい順に MAX_FIGHTS 件) を読む", /\.order\("start_ms", \{ ascending: false \}\)\s*\.order\("fight_id", \{ ascending: false \}\)[\s\S]*?\}, MAX_FIGHTS\);/.test(seedFn), true);
-  check("サーバー: pullSpanByReport と offsetFromRecordingStart で出す", seedFn.includes("pullSpanByReport(tier)") && seedFn.includes("offsetFromRecordingStart("), true);
+  // 2026-12-24: pull #1 の求め方は、分析メモの根拠の動画と共通の 1 か所にした。
+  const starts = readFileSync("src/lib/server/category-pull-starts.ts", "utf8").replace(/\r\n/g, "\n");
+  check("サーバー: 絶は絞らず、零式は層クラスタで絞る (画面と同じ)", /const phases = resolveProgressModel\(model, [^\n]*\) === "phases";\s*const tier = phases \? pulls : filterToFloorCluster\(pulls, buildFloorMap\(pulls\)\);/.test(starts), true);
+  check("サーバー: 画面と同じ範囲 (新しい順に MAX_FIGHTS 件) を読む", /\.order\("start_ms", \{ ascending: false \}\)\s*\.order\("fight_id", \{ ascending: false \}\)[\s\S]*?\}, MAX_FIGHTS\);/.test(starts), true);
+  check("サーバー: pullSpanByReport と offsetFromRecordingStart で出す", [starts.includes("spans: pullSpanByReport(tier)"), seedFn.includes("await readCategoryPullStarts(db, categoryId)"), seedFn.includes("starts.spans.get(t.code)"), seedFn.includes("offsetFromRecordingStart(")], [true, true, true, true]);
+  const memoVideos = readFileSync("src/lib/server/analysis-memos.ts", "utf8").replace(/\r\n/g, "\n");
+  check("分析メモの根拠の動画: 同じ基準と、画面の行と同じ式で出す", [memoVideos.includes("await readCategoryPullStarts(db, categoryId)"), memoVideos.includes("videoSecondsForPull(v.offsetSeconds, start, first)")], [true, true]);
   // 2026-10-10: 1 レポートに複数の候補が来るので、キーは (レポート + 動画 URL)。
   check("サーバー: 出せなければ従来どおり 0", /offset_seconds: offsets\.get\(c\.key\) \?\? 0,/.test(seed), true);
   check("サーバー: 足す行は既存の末尾に付ける (既存の並びを崩さない)", /existing\.get\(c\.code\)\?\.nextOrder/.test(seed), true);

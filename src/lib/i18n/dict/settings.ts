@@ -552,7 +552,9 @@ export const ja = {
           ? "ベスト到達の更新"
           : kind === "weeklySummary"
             ? "週のまとめ"
-            : "初討伐",
+            : kind === "analysisMemo"
+              ? "AI の分析の公開"
+              : "初討伐",
     hint: (kind: string): string =>
       kind === "newReport"
         ? "同期で新しいレポートが入ったときに件数を投稿します (最も頻度が高い通知です)"
@@ -560,7 +562,9 @@ export const ja = {
           ? "到達フェーズが進んだとき、または同じフェーズで残 HP% が下がったときに投稿します"
           : kind === "weeklySummary"
             ? "火曜の朝 (04:00 の同期のあと) に、前の週 (練習日の火〜月) の練習量・最高到達・初突破・討伐をコンテンツごとに 1 通ずつ投稿します。練習の無かったコンテンツには送りません"
-            : "そのコンテンツを初めて討伐したときに 1 回だけ投稿します",
+            : kind === "analysisMemo"
+              ? "外部の AI の分析を公開したとき (届いて自動で公開・管理者が承認) に、題名・要約・練習ログへのリンクを投稿します。同じ日・週の出し直し、1 週間より前の分、見られる人をロールで限ったコンテンツの分は投稿しません"
+              : "そのコンテンツを初めて討伐したときに 1 回だけ投稿します",
     // 2026-10-05 (C-4): 週のまとめのプレビュー (送らない)。
     weeklyPreview: "週のまとめをプレビュー (送りません)",
     weeklyPreviewLoading: "作成中…",
@@ -1623,7 +1627,9 @@ export const en: SettingsMessages = {
           ? "Best progress updated"
           : kind === "weeklySummary"
             ? "Weekly summary"
-            : "First kill",
+            : kind === "analysisMemo"
+              ? "AI analysis published"
+              : "First kill",
     hint: (kind) =>
       kind === "newReport"
         ? "Posts the count when a sync imports new reports (the most frequent notification)"
@@ -1631,7 +1637,9 @@ export const en: SettingsMessages = {
           ? "Posts when the reached phase advances, or when HP left drops within the same phase"
           : kind === "weeklySummary"
             ? "On Tuesday morning (after the 04:00 sync), posts last week's practice (Tue–Mon practice days): volume, best progress, new floors / phases and kills — one message per content. Contents with no practice get nothing. The message is in Japanese"
-            : "Posts once, the first time the content is killed",
+            : kind === "analysisMemo"
+              ? "When an external AI's analysis is published (automatically on arrival, or by an admin), posts its title, summary and a link to the practice log. Updates to a day or week that was already published, periods that ended more than a week ago, and contents limited to certain roles are not posted. The message is in Japanese"
+              : "Posts once, the first time the content is killed",
     weeklyPreview: "Preview the weekly summary (does not post)",
     weeklyPreviewLoading: "Building…",
     weeklyPreviewWeek: (range) => `Week of ${range} (the latest finished week)`,
