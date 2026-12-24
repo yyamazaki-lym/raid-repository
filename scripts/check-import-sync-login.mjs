@@ -10,7 +10,8 @@
  *   2. 練習ログの通知: 送れてから「前回」を進める。「前回」を読めないときは送らない
  *   3. pull を保存できなかったレポートを「済み」にしない (次の同期で取り直す)
  *   3b. 敵の技でない死亡に「最後に受けた技」を添える (2026-12-24)。取れなくても、
- *      死亡の記録と台帳は変わらない
+ *      死亡の記録と台帳は変わらない。前に同期したレポートは 1 回だけ取り直して足し、
+ *      分類・日付・通知・出席は変えない
  *   4. FFLogs の連携の期限は service role で書く (夜の自動処理でも残る)
  *   5. 3 日ぶりに複数のタブを同時に開いても、確かめ直しの結果を待って入れる
  *   6. 使わなかった画像は、管理者の操作のときだけ、使われていないものだけ消す
@@ -109,7 +110,7 @@ const BUILDS = {
       "src/lib/server/xivapi-action-names.ts":
         "export async function attachBothAbilityNames(x) { return x; }\n",
       "src/lib/server/attendance-actuals.ts":
-        "export async function recordAttendanceActuals() { return { matched: 0, unresolved: 0, unresolvedNames: [] }; }\n",
+        "export async function recordAttendanceActuals(...a) { globalThis.__t.attendance?.(a); return { matched: 0, unresolved: 0, unresolvedNames: [] }; }\n",
       "src/lib/server/sync-lease-db.ts":
         'export const FFLOGS_FIGHTS_LEASE_KEY = "lease";\nexport async function withSyncLease(_c, _k, run) { return run(); }\n',
     },
@@ -486,9 +487,8 @@ try {
   console.log("3b. 敵の技でない死亡に、最後に受けた技を添える");
   {
     const S = 43_000;
-    /** 表の返し方だけ替えて 1 回同期し、保存された死亡・台帳・問い合わせを返す。 */
-    const runHits = async (deathsTable, { environment = true } = {}) => {
-      const { db } = fightsWorld({ saveFails: false });
+    /** FFLogs の返事を差し替える。戻り値は Deaths の表の問い合わせ (pull の番号) の記録。 */
+    const answer = (deathsTable, { environment = true, onSummary = () => {}, noDetail = false } = {}) => {
       const queries = [];
       globalThis.fetch = async (_url, init) => {
         const { query } = JSON.parse(init.body);
@@ -501,12 +501,19 @@ try {
           });
         }
         if (query.includes("dataType: Summary")) {
-          const summary = (ability) => ({ data: { totalTime: 30_000, damageDone: [], deathEvents: [{ name: "Alice", icon: "Bard", deathTime: 20_000, ability }] } });
-          return reply({ f1: summary({ name: "アク・モーン", guid: 26814 }), f2: summary(environment ? undefined : { name: "アク・モーン", guid: 26814 }) });
+          onSummary();
+          const summary = (ability) => ({ data: { totalTime: 30_000, damageDone: [{ name: "Alice", type: "Bard", total: 1 }], deathEvents: [{ name: "Alice", icon: "Bard", deathTime: 20_000, ability }] } });
+          return reply({ f1: noDetail ? null : summary({ name: "アク・モーン", guid: 26814 }), f2: summary(environment ? undefined : { name: "アク・モーン", guid: 26814 }) });
         }
         queries.push(query.match(/dataType: Deaths, fightIDs: \[([^\]]*)\]/)?.[1] ?? "?");
         return deathsTable(reply);
       };
+      return queries;
+    };
+    /** 表の返し方だけ替えて 1 回同期し、保存された死亡・台帳・問い合わせを返す。 */
+    const runHits = async (deathsTable, opts) => {
+      const { db } = fightsWorld({ saveFails: false });
+      const queries = answer(deathsTable, opts);
       const r = await sync(fights);
       return {
         queries,
@@ -517,9 +524,10 @@ try {
     const BLOW = [{ t: 20_000, job: "Bard", ability: "アク・モーン", id: 26814 }];
     const PLAIN = [{ t: 20_000, job: "Bard", ability: null }];
     const DIED = 2 * S + 20_000;
-    const good = await runHits((reply) => reply({
+    const TABLE = (reply) => reply({
       table: { data: { entries: [{ name: "Alice", icon: "Bard", type: "Bard", fight: 2, timestamp: DIED, events: [{ timestamp: DIED - 2_100, type: "damage", ability: { name: "光の津波", guid: 40187 } }] }] } },
-    }));
+    });
+    const good = await runHits(TABLE);
     check("敵の技でない死亡のある pull だけを、1 回で問い合わせる", good.queries, ["2"]);
     check("その死亡にだけ付く (名前は保存しない)", good.deaths, [BLOW, [{ ...PLAIN[0], hit: { ability: "光の津波", id: 40187, gap: 2_100 } }]]);
     const none = await runHits(() => { throw new Error("呼ばれないはず"); }, { environment: false });
@@ -534,6 +542,116 @@ try {
     ];
     check("取れなくても、死亡の記録はそのまま入る", bad.map((x) => x.deaths), bad.map(() => [BLOW, PLAIN]));
     check("取れなくても、台帳は「済み」のまま変わらない", bad.map((x) => x.ok), bad.map(() => good.ok));
+
+    // 前に同期したレポート (14 日より前の練習) の、1 回だけの取り直し。
+    const HIT = [{ ...PLAIN[0], hit: { ability: "光の津波", id: 40187, gap: 2_100 } }];
+    const BEFORE = "2026-12-20T00:00:00.000Z";
+    /** 「picked」は URL 取り込みで人が選んだコンテンツ (自動の判定では cat になる)。 */
+    const oldWorld = ({ reason = null, synced_at = BEFORE, OTHER_REF = false, blocked = false } = {}) => {
+      const w = fightsWorld({
+        saveFails: false,
+        ledger: [{ report_code: CODE, ok: true, synced_at, session_date: "2026-03-01", category_id: "picked", zone_name: "z", reason, fight_count: 2 }],
+        pulls: [1, 2].map((id) => ({ report_code: CODE, fight_id: id, category_id: "picked", session_date: "2026-03-01", encounter_id: 1077, death_events: id === 1 ? BLOW : PLAIN })),
+      });
+      w.db.tables.category_links = [];
+      // 日付ログの日付は、後から直されて台帳と食い違うことがある (取り直しでは台帳の日付を保つ)。
+      const log = { id: "l", raw_date: "2026/03/02(月) 21:30~0:00", url: `https://www.fflogs.com/reports/${OTHER_REF ? "ZzYyXxWwVvUuTtSs" : CODE}` };
+      w.db.tables.schedule_past_session_logs = [log];
+      w.db.tables.fflogs_report_blocklist = blocked ? [{ report_code: CODE }] : [];
+      const attendance = [];
+      // 関数は対象が 0 件でも呼ばれるので、渡されたレポートを数える。
+      t.attendance = (a) => attendance.push(...a.flat().filter((x) => x?.participants));
+      return {
+        ...w,
+        attendance,
+        state: () => ({
+          deaths: w.db.tables.fflogs_fights.find((f) => f.fight_id === 2).death_events,
+          kept: [...w.db.tables.fflogs_fights.map((f) => [f.category_id, f.session_date]), [w.db.tables.fflogs_report_syncs[0].category_id, w.db.tables.fflogs_report_syncs[0].session_date]],
+          done: w.db.tables.fflogs_report_syncs[0].synced_at !== synced_at,
+          ledger: [w.db.tables.fflogs_report_syncs[0].ok, w.db.tables.fflogs_report_syncs[0].reason],
+          side: [attendance.length, w.notified.flat().length],
+        }),
+      };
+    };
+    const KEPT = [["picked", "2026-03-01"], ["picked", "2026-03-01"], ["picked", "2026-03-01"]];
+    {
+      const w = oldWorld();
+      const queries = answer(TABLE);
+      await sync(fights);
+      check("前に同期したレポートを取り直して足す。分類・日付・通知・出席は変えない", w.state(), { deaths: HIT, kept: KEPT, done: true, ledger: [true, null], side: [0, 0] });
+      await sync(fights);
+      check("取り直すのは 1 回だけ", queries, ["2"]);
+    }
+    {
+      const w = oldWorld();
+      const queries = answer(() => new Response(JSON.stringify({ errors: [{ message: "no" }] })));
+      const marks = [];
+      for (let i = 0; i < 4; i++) {
+        await sync(fights);
+        marks.push(w.state().ledger[1]);
+      }
+      check("読めなければ済みにせず次の同期で選び直し、3 回で外す", [marks, queries.length, w.state().done, w.state().deaths], [["refetch-failed:1", "refetch-failed:2", "refetch-failed:3", "refetch-failed:3"], 3, false, PLAIN]);
+    }
+    {
+      const w = oldWorld({ reason: "refetch-failed:2" });
+      answer(TABLE);
+      await sync(fights);
+      check("失敗の後でも、読めた回で済みになり印が消える", [w.state().done, w.state().ledger, w.state().deaths], [true, [true, null], HIT]);
+    }
+    {
+      const w = oldWorld();
+      const realNow = Date.now;
+      const queries = answer(TABLE, { onSummary: () => { Date.now = () => realNow() + 600_000; } });
+      try {
+        await sync(fights);
+      } finally {
+        Date.now = realNow;
+      }
+      check("時間切れで読めなかった回は、失敗に数えず次へ回す", [queries.length, w.state().done, w.state().ledger], [0, false, [true, null]]);
+    }
+    {
+      const w = oldWorld();
+      answer(TABLE, { noDetail: true });
+      await sync(fights);
+      check("詳細が一部だけ欠けた回は、普通の取り直しの印 (details-missing) に回さない", [w.state().done, w.state().ledger, w.state().kept], [false, [true, "refetch-failed:1"], KEPT]);
+    }
+    {
+      const w = oldWorld();
+      globalThis.fetch = async () => new Response("down", { status: 503 });
+      await sync(fights);
+      check("レポートごと読めないときも、済みの行を失敗に書き換えない", [w.state().done, w.state().ledger, w.state().deaths], [false, [true, "refetch-failed:1"], PLAIN]);
+    }
+    {
+      const picked = [];
+      for (const seed of [{ reason: "details-archived:2" }, { reason: "via-fallback" }, { reason: "details-missing:1:3" }, { synced_at: "2026-12-24T07:20:00.000Z" }, {}]) {
+        const w = oldWorld(seed);
+        answer(TABLE);
+        await sync(fights);
+        picked.push(w.state().done);
+      }
+      check("保管扱い・代替経路・詳細が欠けたまま・#640 の後に同期した分は選ばない (最後は対照)", picked, [false, false, false, false, true]);
+    }
+    {
+      // URL から取り込んだだけのレポート (動画・日付ログのどこにも無い)。ほかの候補は 1 件ある。
+      const seen = [];
+      for (const blocked of [false, true]) {
+        const w = oldWorld({ OTHER_REF: true, blocked });
+        w.db.tables.fflogs_report_syncs.push({ report_code: "ZzYyXxWwVvUuTtSs", ok: true, synced_at: "2026-12-24T08:00:00.000Z", session_date: "2026-03-02", category_id: "cat", zone_name: "z", reason: null, fight_count: 1 });
+        answer(TABLE);
+        await sync(fights);
+        seen.push([w.state().done, w.state().kept[0], w.state().side]);
+      }
+      check("URL から取り込んだだけの分も台帳から拾い、除外したレポートは拾わない", seen, [[true, KEPT[0], [0, 0]], [false, KEPT[0], [0, 0]]]);
+    }
+    {
+      const old = await build("fights", (s) => s.replace("targets.push({ ...withDate, priority: 1, lastHitsOnly: true });", "targets.push({ ...withDate, priority: 1 });"));
+      const w = oldWorld();
+      answer(TABLE);
+      await sync(old);
+      const s = w.state();
+      check("対照: 前と同じ取り直し方だと、選んだ分類と日付が変わり、出席と通知の判定も動く", [s.kept[0], s.side.map((n) => n > 0)], [["cat", "2026-03-02"], [true, true]]);
+    }
+    t.attendance = undefined;
   }
   globalThis.fetch = realFetch;
 
