@@ -532,6 +532,40 @@ export function sumAnalysisMemoStats(
   };
 }
 
+export type EvidenceGroup = {
+  key: string;
+  /** 練習日 (`YYYY-MM-DD`)。分からなければ null。 */
+  date: string | null;
+  /** 同じ日のログが 2 本以上あるときだけ、何本目か (1 から)。 */
+  nth: number | null;
+  pulls: AnalysisEvidence[];
+};
+
+/**
+ * 根拠の pull を、ログと練習日ごとにまとめる。古い日から並べ、日付の分からないものは
+ * 最後。pull の番号はログの中でしか決まらないので、同じ日の別のログも分ける。
+ */
+export function groupEvidence(
+  evidence: readonly AnalysisEvidence[],
+  dateOf: (e: AnalysisEvidence) => string | null,
+): EvidenceGroup[] {
+  const groups = new Map<string, EvidenceGroup>();
+  for (const e of evidence) {
+    const date = dateOf(e);
+    const key = `${date ?? ""}|${e.reportCode}`;
+    const group = groups.get(key);
+    if (group) group.pulls.push(e);
+    else groups.set(key, { key, date, nth: null, pulls: [e] });
+  }
+  const sorted = [...groups.values()].sort((a, b) =>
+    (a.date ?? "9999").localeCompare(b.date ?? "9999"),
+  );
+  return sorted.map((g) => {
+    const same = sorted.filter((x) => x.date === g.date);
+    return same.length > 1 ? { ...g, nth: same.indexOf(g) + 1 } : g;
+  });
+}
+
 /** 「何回中何回」の割合 (%、四捨五入)。 */
 export function countPercent(c: { hit: number; of: number }): number {
   return Math.round((c.hit / c.of) * 100);

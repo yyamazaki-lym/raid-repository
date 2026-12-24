@@ -682,6 +682,8 @@ export const ja = {
     previousCount: (hit: number, of: number, pct: number): string =>
       `前回 ${of} 回中 ${hit} 回 (${pct}%)`,
     evidence: "根拠の pull",
+    /** 練習日が分からないログの見出し。 */
+    evidenceLog: (nth: number): string => `ログ ${nth}`,
     evidenceLinkTitle: (code: string, fight: number): string => `FFLogs で開く (${code} の ${fight} 番)`,
     evidenceVideoTitle: (fight: number, name: string, at: string): string =>
       `#${fight} が始まる場面から動画を開く (${name} · ${at})`,
@@ -1381,6 +1383,7 @@ export const en: LogsMessages = {
         : `${points > 0 ? "+" : "−"}${Math.abs(points)} ${plural(Math.abs(points), "point", "points")}`,
     previousCount: (hit, of, pct) => `previously ${hit} of ${of} (${pct}%)`,
     evidence: "Evidence pulls",
+    evidenceLog: (nth) => `Log ${nth}`,
     evidenceLinkTitle: (code, fight) => `Open in FFLogs (${code}, fight ${fight})`,
     evidenceVideoTitle: (fight, name, at) => `Open the video where #${fight} starts (${name} · ${at})`,
     searchLabel: "Search past analysis by ability name or other words",

@@ -246,7 +246,7 @@ function MemoContent({ memo, detail }: { memo: AnalysisMemoMeta; detail: Analysi
             <li key={i} className={cn("flex min-w-0 flex-col gap-1", FINDING_FRAME[f.type])}>
               <FindingHeader finding={f} />
               <FindingText text={f.text} />
-              <FindingEvidence finding={f} videos={detail.videos} />
+              <FindingEvidence finding={f} videos={detail.videos} dates={detail.dates} />
             </li>
           ))}
         </ul>

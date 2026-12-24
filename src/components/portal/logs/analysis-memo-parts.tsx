@@ -5,7 +5,7 @@
 
 import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, Film } from "lucide-react";
-import { countPercent, type AnalysisFinding } from "@/lib/analysis-memo";
+import { countPercent, groupEvidence, type AnalysisFinding } from "@/lib/analysis-memo";
 import { splitAnalysisText, splitByQuery } from "@/lib/analysis-memo-text";
 import { pullKey } from "@/lib/fflogs-duplicate-pulls";
 import { phaseTextToneClass } from "@/lib/fflogs-progress";
@@ -142,40 +142,60 @@ function CountLine({
 /**
  * 根拠の pull への FFLogs のリンクと、その pull が始まる場面から動画を開くリンク
  * (動画が登録してある pull だけ。URL はサーバーが、登録してある動画から組んだもの)。
+ *
+ * 同じ番号が別のログにもあるので、2 つ以上にまたがるときは練習日ごとに行を分ける
+ * (日付は練習ログの狭い画面の見出しと同じ「12-03」)。
  */
 export function FindingEvidence({
   finding,
   videos,
+  dates,
 }: {
   finding: AnalysisFinding;
   videos: Record<string, EvidenceVideo[]>;
+  dates: Record<string, string>;
 }) {
   const t = useMessages().logsAnalysis;
   if (finding.evidence.length === 0) return null;
-  // 同じ番号が別のログにもあるので、2 本以上のログにまたがるときだけ頭を付ける。
-  const manyReports = new Set(finding.evidence.map((e) => e.reportCode)).size > 1;
+  const groups = groupEvidence(finding.evidence, (e) => dates[pullKey(e)] ?? null);
+  const many = groups.length > 1;
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-      {t.evidence}:
-      {finding.evidence.map((e) => (
-        // pull と動画は、狭い画面でも別の行に分けない。
-        <span key={pullKey(e)} className="inline-flex items-center gap-1 whitespace-nowrap">
-          <a
-            href={buildFflogsReportUrl(e.reportCode, e.fightId)}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={t.evidenceLinkTitle(e.reportCode, e.fightId)}
-            className="inline-flex items-center gap-0.5 font-mono text-[var(--neon-cyan)] tabular-nums underline underline-offset-2 hover:text-foreground"
-          >
-            {manyReports ? `${e.reportCode.slice(0, 4)}…` : ""}#{e.fightId}
-            <ExternalLink className="h-2.5 w-2.5 shrink-0" aria-hidden />
-          </a>
-          {videos[pullKey(e)]?.map((v, _, all) => (
-            <EvidenceVideoLink key={v.id} video={v} fightId={e.fightId} numbered={all.length > 1} />
-          ))}
-        </span>
-      ))}
-    </p>
+    <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] leading-[23px] text-muted-foreground">
+      <span className="shrink-0">{t.evidence}:</span>
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-1", many && "basis-full sm:basis-0")}>
+        {groups.map((g) => (
+          <div key={g.key} className="flex min-w-0 gap-x-2">
+            {many && (
+              <span className="shrink-0 font-mono text-foreground/80 tabular-nums" title={g.date ?? undefined}>
+                {g.date === null
+                  ? t.evidenceLog(g.nth ?? 1)
+                  : `${g.date.slice(5)}${g.nth === null ? "" : ` (${g.nth})`}`}
+              </span>
+            )}
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {g.pulls.map((e) => (
+                // pull と動画は、狭い画面でも別の行に分けない。
+                <span key={pullKey(e)} className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <a
+                    href={buildFflogsReportUrl(e.reportCode, e.fightId)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={t.evidenceLinkTitle(e.reportCode, e.fightId)}
+                    className="inline-flex items-center gap-0.5 font-mono text-[var(--neon-cyan)] tabular-nums underline underline-offset-2 hover:text-foreground"
+                  >
+                    #{e.fightId}
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0" aria-hidden />
+                  </a>
+                  {videos[pullKey(e)]?.map((v, _, all) => (
+                    <EvidenceVideoLink key={v.id} video={v} fightId={e.fightId} numbered={all.length > 1} />
+                  ))}
+                </span>
+              ))}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -200,7 +220,7 @@ function EvidenceVideoLink({
       rel="noopener noreferrer"
       title={label}
       aria-label={label}
-      className="inline-flex items-center gap-0.5 rounded-sm border border-violet-400/45 bg-violet-400/10 px-1 py-0.5 font-mono text-violet-200 tabular-nums transition-colors hover:bg-violet-400/20"
+      className="inline-flex items-center gap-0.5 rounded-sm border border-violet-400/45 bg-violet-400/10 px-1 py-0.5 font-mono leading-normal text-violet-200 tabular-nums transition-colors hover:bg-violet-400/20"
     >
       <Film className="h-2.5 w-2.5 shrink-0" aria-hidden />
       {numbered ? v.nth : null}

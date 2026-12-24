@@ -267,6 +267,14 @@ try {
     check("公開していないメモの件数の説明が、読む件数と合う (日本語・英語)", [dict.includes(`新しい方から ${limit} 件まで`), dict.includes(`The latest ${limit} at most`)], [true, true]);
   }
 
+  {
+    const ev = (reportCode, fightId) => ({ type: "pull", reportCode, fightId });
+    const days = { A: "2026-12-05", B: "2026-12-03", C: "2026-12-03" };
+    const got = (list) => memo.groupEvidence(list, (e) => days[e.reportCode] ?? null).map((g) => [g.date, g.nth, g.pulls.map((e) => e.reportCode + e.fightId).join(" ")]);
+    check("根拠の pull は、練習日とログごとに古い日から並べる (日付の分からないものは最後)", got([ev("X", 1), ev("A", 4), ev("B", 4), ev("A", 7)]), [["2026-12-03", null, "B4"], ["2026-12-05", null, "A4 A7"], [null, null, "X1"]]);
+    check("  └ 同じ日のログが 2 本あれば、番号で分ける・1 本だけなら 1 つにまとまる", [got([ev("C", 1), ev("B", 1), ev("C", 2)]), got([ev("A", 1), ev("A", 2)])], [[["2026-12-03", 1, "C1 C2"], ["2026-12-03", 2, "B1"]], [["2026-12-05", null, "A1 A2"]]]);
+  }
+
   console.log("\n6. 探す・Discord に知らせる・新着");
   {
     const now = Date.parse("2026-12-24T03:00:00Z");

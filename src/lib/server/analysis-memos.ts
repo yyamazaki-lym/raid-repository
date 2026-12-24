@@ -30,6 +30,7 @@ import { pullKey } from "@/lib/fflogs-duplicate-pulls";
 import { buildVideoTimestampUrl } from "@/lib/fflogs-url";
 import { jstYmdString } from "@/lib/jst-date";
 import { ReadApiInputError, ReadApiScopeError, type PageParams } from "@/lib/read-api-input";
+import { normalizeSessionDate } from "@/lib/session-date";
 import { fetchReportVideoLinks } from "@/lib/supabase/fflogs-fights";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
 import { isBeforeVideoStart, videoSecondsForPull } from "@/lib/video-sync";
@@ -80,18 +81,25 @@ function ownerOf(principal: ApiKeyPrincipal): { discordId: string; label: string
   return { discordId: principal.ownerDiscordId, label: label || AUTHOR_FALLBACK };
 }
 
-/** 根拠の pull のうち、そのコンテンツのログに無いもの (`コード#番号`)。 */
-async function missingEvidence(categoryId: string, findings: readonly AnalysisFinding[]): Promise<string[]> {
+/**
+ * 根拠の pull の練習日 (練習ログの日の見出しと同じ決め方)。鍵は `pullKey`。
+ * そのコンテンツのログに無い pull は入らない。
+ */
+async function evidenceDates(
+  categoryId: string,
+  findings: readonly AnalysisFinding[],
+): Promise<Record<string, string>> {
   const evidence = findings.flatMap((f) => f.evidence);
-  if (evidence.length === 0) return [];
+  if (evidence.length === 0) return {};
   const supabase = createSupabaseServiceRoleClient();
   const fightIds = [...new Set(evidence.map((e) => e.fightId))];
-  const found = new Set<string>();
+  const wanted = new Set(evidence.map(pullKey));
+  const out: Record<string, string> = {};
   for (const codes of chunk([...new Set(evidence.map((e) => e.reportCode))], 50)) {
     const { rows, error } = await fetchAllPages(async (from, to) =>
       supabase
         .from("fflogs_fights")
-        .select("report_code, fight_id")
+        .select("report_code, fight_id, session_date, start_ms")
         .eq("category_id", categoryId)
         .in("report_code", codes)
         .in("fight_id", fightIds)
@@ -100,9 +108,22 @@ async function missingEvidence(categoryId: string, findings: readonly AnalysisFi
         .range(from, to),
     );
     if (error) throw new Error(error.message);
-    for (const r of rows as Row[]) found.add(`${r.report_code}#${r.fight_id}`);
+    for (const r of rows as Row[]) {
+      const key = pullKey({ reportCode: r.report_code as string, fightId: r.fight_id as number });
+      if (!wanted.has(key)) continue;
+      out[key] =
+        normalizeSessionDate(r.session_date as string | null) ??
+        jstYmdString(new Date(Number(r.start_ms)));
+    }
   }
-  return [...new Set(evidence.map((e) => `${e.reportCode}#${e.fightId}`))].filter((k) => !found.has(k));
+  return out;
+}
+
+/** 根拠の pull のうち、そのコンテンツのログに無いもの (`コード#番号`)。 */
+async function missingEvidence(categoryId: string, findings: readonly AnalysisFinding[]): Promise<string[]> {
+  const dates = await evidenceDates(categoryId, findings);
+  const missing = findings.flatMap((f) => f.evidence).filter((e) => !(pullKey(e) in dates));
+  return [...new Set(missing.map((e) => `${e.reportCode}#${e.fightId}`))];
 }
 
 /** 対象の期間の、ポータルの側で数えた数字 (外部連携の日ごとの集計と同じ数え方)。 */
@@ -584,6 +605,8 @@ export type AnalysisMemoDetail = {
   findings: AnalysisFinding[];
   /** 根拠の pull の動画。鍵は `pullKey`。動画の無い pull は入らない。 */
   videos: Record<string, EvidenceVideo[]>;
+  /** 根拠の pull の練習日 (`YYYY-MM-DD`)。鍵は `pullKey`。読めなければ空。 */
+  dates: Record<string, string>;
   body: string | null;
   /** 承認のときに「見た内容」を照合する値。下書きを見る管理者にだけ渡す。 */
   contentHash: string | null;
@@ -686,7 +709,7 @@ export async function readAnalysisMemoDetail(
   const content = contentOf(row);
   const period = storedAnalysisMemoPeriod(row.kind as string, row.subject_key as string);
   const forReview = viewer.isAdmin && row.status === "draft";
-  const [stats, memberNames, videos] = await Promise.all([
+  const [stats, memberNames, videos, dates] = await Promise.all([
     period
       ? periodStats(scope, slug, period).catch((err) => {
           console.warn("[analysis-memos] 期間の数字を数えられない:", err);
@@ -706,10 +729,15 @@ export async function readAnalysisMemoDetail(
       console.warn("[analysis-memos] 根拠の動画を読めない:", err);
       return {};
     }),
+    evidenceDates(row.category_id as string, content.findings).catch((err) => {
+      console.warn("[analysis-memos] 根拠の練習日を読めない:", err);
+      return {};
+    }),
   ]);
   return {
     findings: content.findings,
     videos,
+    dates,
     body: content.body,
     contentHash: forReview ? (row.content_hash as string) : null,
     memberNames,
