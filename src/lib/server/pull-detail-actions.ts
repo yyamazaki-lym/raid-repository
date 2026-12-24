@@ -6,6 +6,7 @@ import {
   asDeathEvents,
   asPhaseTransitions,
   deathAbilityLabel,
+  isEnvironmentDeath,
   phaseAt,
   type StoredDeathEvent,
 } from "@/lib/fflogs-fight-detail";
@@ -47,6 +48,8 @@ export type PullDetailDeath = {
   job: string | null;
   /** 致命技の表示名 (表示言語で解決できたものがあればそれ)。 */
   ability: string | null;
+  /** 敵の技でない死亡 (落下など。`isEnvironmentDeath`)。 */
+  environment: boolean;
   /** その時刻のフェーズ (遷移が取れていれば)。 */
   phase: number | null;
   /**
@@ -114,6 +117,7 @@ export async function fetchPullDetailAction(
       t: e.t,
       job: e.job ?? null,
       ability: deathAbilityLabel(e, locale),
+      environment: isEnvironmentDeath(e),
       phase: phaseAt(transitions, e.t),
       sincePrev: i === 0 ? null : e.t - sorted[i - 1]!.t,
     }),

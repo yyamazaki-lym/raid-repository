@@ -28,9 +28,9 @@ import {
   type LeadUpAura,
   type LeadUpDeath,
 } from "@/lib/logs/death-leadup";
-import { formatMs, jobAbbr } from "@/lib/fflogs-fight-detail";
+import { environmentDeathLabel, formatMs, jobAbbr } from "@/lib/fflogs-fight-detail";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { useMessages } from "@/lib/i18n/client";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
 import { safeAction } from "@/lib/safe-action";
 
@@ -90,6 +90,7 @@ export function PullDetailPanel({
 }) {
   const sr = useServerText();
   const m = useMessages();
+  const locale = useLocale();
   const confirm = useConfirm();
   const [state, setState] = useState<
     | { kind: "loading" }
@@ -181,7 +182,10 @@ export function PullDetailPanel({
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <Skull className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden />
                   <span className="min-w-0">
-                    {d.ability ?? m.logs.pullDetailUnknownAbility}
+                    {d.ability ??
+                      (d.environment
+                        ? environmentDeathLabel(locale)
+                        : m.logs.pullDetailUnknownAbility)}
                   </span>
                 </span>
                 {chained && d.sincePrev !== null && (

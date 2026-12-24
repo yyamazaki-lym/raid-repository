@@ -11,9 +11,9 @@
  * 練習が進むと濃いマスが左上から右下へ動く。回数の順に並べると週が進むたびに
  * 行が入れ替わり、前に見た表と比べられない。
  *
- * 合計の行が要るのは、本番では技名の分からない wipe が 3 割近くあり、最近の週は
- * wipe が 10〜20 回で同じ技が 1〜3 回しか出ないため。技の行だけでは、最近の週の
- * ほとんどが表に出ない (初めの版 #637 がそうなった)。
+ * 合計の行が要るのは、最近の週は wipe が 10〜20 回で、同じ技が 1〜3 回しか
+ * 出ないため。技の行だけでは、最近の週のほとんどが表に出ない (初めの版 #637 が
+ * そうなった)。
  *
  * ## 載せる技
  *
@@ -23,10 +23,15 @@
  *
  * 同じ技でも層 / フェーズが違えば別の行にする。合計の行の内訳として読めるように。
  *
+ * 環境の死亡 (敵の技でない死亡。落下など。`isEnvironmentDeath`) は、技の数の上限とは
+ * 別に、区間ごとに 1 行で最後に置く。本番では wipe の 3 割近くあり、技と同じ枠で
+ * 選ぶと、どの区間でも技が 1 つずつ押し出される。
+ *
  * `@/` を import しない純モジュール (`scripts/check-wipe-cause-weeks.mjs`)。
  */
 import {
-  wipeAbilityLabel,
+  deathCauseLabel,
+  isEnvironmentDeath,
   type FightDetailLocale,
   type WipeSummary,
 } from "./fflogs-fight-detail";
@@ -55,7 +60,10 @@ export type WipeCauseWeek = RaidWeek & {
 };
 
 export type WipeCauseWeekRow = {
+  /** 技名。環境の死亡は「環境 (落下など)」。 */
   ability: string;
+  /** 環境の死亡の行か。 */
+  environment: boolean;
   segment: number | null;
   /** `weeks` と同じ並びの回数。 */
   counts: number[];
@@ -67,7 +75,7 @@ export type WipeCauseWeekRow = {
 export type WipeCauseWeekGroup = {
   /** 層 / フェーズ。分からない wipe は null (最後に置く)。 */
   segment: number | null;
-  /** この区間の wipe 全部 (載せない技・技名の分からない wipe も入る)。 */
+  /** この区間の wipe 全部 (載せない技も入る)。 */
   counts: number[];
   total: number;
   /** 時刻の早い順。載せる技が無ければ空。 */
@@ -81,14 +89,13 @@ export type WipeCauseWeeks = {
   groups: WipeCauseWeekGroup[];
   /** 載せていない技の合計 (区間の無いコンテンツで出す)。無ければ null。 */
   others: number[] | null;
-  /** 技名の分からない wipe (同上)。無ければ null。 */
-  unknown: number[] | null;
-  /** 直近の練習週で 2 回以上の技 (多い順。同数なら戦闘の遅いほうが先)。 */
+  /** 直近の練習週で 2 回以上の技・環境 (多い順。同数なら戦闘の遅いほうが先)。 */
   recent: { start: string; wipes: number; top: { row: WipeCauseWeekRow; count: number }[] };
 };
 
 type Tally = {
   ability: string;
+  environment: boolean;
   segment: number | null;
   counts: number[];
   total: number;
@@ -135,20 +142,16 @@ export function wipeCauseWeeks(
 
   const segments = new Map<number | null, number[]>();
   const tallies = new Map<string, Tally>();
-  const unknown = zeros();
   for (const { week, wipe, segment } of wipes) {
     const i = indexOf.get(week.start)!;
     const counts = segments.get(segment) ?? zeros();
     counts[i]! += 1;
     segments.set(segment, counts);
-    const ability = wipeAbilityLabel(wipe, locale);
-    if (!ability) {
-      unknown[i]! += 1;
-      continue;
-    }
+    const ability = deathCauseLabel(wipe, locale);
     const key = `${segment}/${ability}`;
     const t = tallies.get(key) ?? {
       ability,
+      environment: isEnvironmentDeath(wipe),
       segment,
       counts: zeros(),
       total: 0,
@@ -162,6 +165,7 @@ export function wipeCauseWeeks(
 
   const earlier = (a: Tally, b: Tally) =>
     bySegment(a.segment, b.segment) ||
+    Number(a.environment) - Number(b.environment) ||
     median(a.times) - median(b.times) ||
     a.ability.localeCompare(b.ability, "ja");
   const recentCount = (t: { counts: number[] }) => sum(t.counts.slice(-RECENT_WEEKS));
@@ -176,7 +180,11 @@ export function wipeCauseWeeks(
   const byShare = all
     .filter((t) => peakShare(t) > 0)
     .sort((a, b) => peakShare(b) - peakShare(a) || b.total - a.total || earlier(b, a));
-  const picked = [...new Set([...recentTop, ...byShare])].slice(0, limit);
+  const wanted = [...new Set([...recentTop, ...byShare])];
+  const picked = [
+    ...wanted.filter((t) => !t.environment).slice(0, limit),
+    ...wanted.filter((t) => t.environment),
+  ];
   if (picked.length === 0) return null;
 
   const rowOf = new Map(
@@ -184,6 +192,7 @@ export function wipeCauseWeeks(
       t,
       {
         ability: t.ability,
+        environment: t.environment,
         segment: t.segment,
         counts: t.counts,
         total: t.total,
@@ -205,15 +214,13 @@ export function wipeCauseWeeks(
       }),
     );
   const others = weeks.map(
-    (w, i) => w.wipes - unknown[i]! - sum(picked.map((t) => t.counts[i]!)),
+    (w, i) => w.wipes - sum(picked.map((t) => t.counts[i]!)),
   );
-  const orNull = (counts: number[]) => (counts.some((n) => n > 0) ? counts : null);
   const recentWeeks = weeks.slice(-RECENT_WEEKS);
   return {
     weeks,
     groups,
-    others: orNull(others),
-    unknown: orNull(unknown),
+    others: others.some((n) => n > 0) ? others : null,
     recent: {
       start: recentWeeks[0]!.start,
       wipes: sum(recentWeeks.map((w) => w.wipes)),

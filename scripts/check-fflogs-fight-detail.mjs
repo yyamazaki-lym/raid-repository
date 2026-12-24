@@ -270,19 +270,17 @@ try {
   check("死亡 0 は null", m.summarizeWipe([], null, false), null);
   check("未取得は null", m.summarizeWipe(null, null, false), null);
   check("表示ラベル", m.formatWipeLabel(wipe), "PLD ← アク・モーン +1");
+  // 2026-12-24: 技名も ID も無い死亡は、敵の技でない死亡 (FFLogs の Environment)。
+  // ID だけあるものは名前が引けていないだけなので「不明」のまま。
+  const nameless = (extra = {}) => ({ t: 0, job: "Unknown Job", ability: null, cluster: 1, total: 1, phase: null, ...extra });
   check(
-    "技名不明のラベル",
-    m.formatWipeLabel({ t: 0, job: "Unknown Job", ability: null, cluster: 1, total: 1, phase: null }),
-    "UNK ← 不明",
+    "環境の死亡か (名前も ID も無い / ID だけある / ID が 0 / 名前がある / 片方の言語だけある)",
+    [{}, { id: 26814 }, { id: 0 }, { ability: "Akh Morn" }, { en: "Akh Morn" }].map((x) => m.isEnvironmentDeath(nameless(x))),
+    [true, false, true, false, false],
   );
-  check(
-    "技名不明のラベル (en)",
-    m.formatWipeLabel(
-      { t: 0, job: "Unknown Job", ability: null, cluster: 2, total: 3, phase: null },
-      "en",
-    ),
-    "UNK ← Unknown +1",
-  );
+  check("環境の死亡のラベル", m.formatWipeLabel(nameless()), "UNK ← 環境 (落下など)");
+  check("環境の死亡のラベル (en)", m.formatWipeLabel(nameless({ cluster: 2, total: 3 }), "en"), "UNK ← Environment (falls etc.) +1");
+  check("ID だけある技は不明", [m.formatWipeLabel(nameless({ id: 26814 })), m.deathCauseLabel(nameless({ id: 26814 }), "en")], ["UNK ← 不明", "Unknown"]);
   check("locale 省略時は日本語", m.formatWipeLabel(wipe, "ja"), "PLD ← アク・モーン +1");
 
   console.log("\n[ジョブ略称]");
@@ -298,15 +296,15 @@ try {
     [
       { ability: "B", count: 2 },
       { ability: "A", count: 1 },
-      { ability: "不明", count: 1 },
+      { ability: "環境 (落下など)", count: 1 },
     ],
   );
   check("上限", m.wipeCauseCounts([w("A"), w("B"), w("C")], 2).length, 2);
   check(
-    "技名不明は locale で「Unknown」",
+    "環境の死亡も locale で選ぶ",
     m.wipeCauseCounts([w(null), w(null), w("A")], 5, "en"),
     [
-      { ability: "Unknown", count: 2 },
+      { ability: "Environment (falls etc.)", count: 2 },
       { ability: "A", count: 1 },
     ],
   );

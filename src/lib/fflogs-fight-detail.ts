@@ -462,6 +462,33 @@ export function unknownAbilityLabel(locale: FightDetailLocale = "ja"): string {
   return locale === "en" ? "Unknown" : "不明";
 }
 
+type DeathCause = Pick<WipeSummary, "ability" | "ja" | "en" | "id">;
+
+/**
+ * 敵の技でない死亡 (落下・外周の壁など) か (2026-12-24)。
+ *
+ * 本番では最初の死亡の 27% が「不明」と出ていた。FFLogs の画面で 6 本の pull を
+ * 突き合わせると、技名の無い死亡 26 件は全部、イベントの相手が「Environment」で、
+ * 致命の一撃の欄も空だった。取り込みの漏れではなく、敵の技名が元から無い。
+ * 名前も ID も無いものだけを環境とみなす (ID だけある技は、名前が引けていないだけ)。
+ */
+export function isEnvironmentDeath(d: DeathCause): boolean {
+  return !d.ability && !d.ja && !d.en && !(typeof d.id === "number" && d.id > 0);
+}
+
+/** 敵の技でない死亡の呼び名。 */
+export function environmentDeathLabel(locale: FightDetailLocale = "ja"): string {
+  return locale === "en" ? "Environment (falls etc.)" : "環境 (落下など)";
+}
+
+/** 死因の表示名。技名 → 環境 → 不明の順で、必ず何か返す。 */
+export function deathCauseLabel(d: DeathCause, locale: FightDetailLocale = "ja"): string {
+  return (
+    deathAbilityLabel(d, locale) ??
+    (isEnvironmentDeath(d) ? environmentDeathLabel(locale) : unknownAbilityLabel(locale))
+  );
+}
+
 /** ワイプ原因の技名を表示言語で選ぶ (L-7、2026-09-08)。 */
 export function wipeAbilityLabel(
   w: Pick<WipeSummary, "ability" | "ja" | "en">,
@@ -476,7 +503,7 @@ export function formatWipeLabel(
   locale: FightDetailLocale = "ja",
 ): string {
   const extra = w.cluster > 1 ? ` +${w.cluster - 1}` : "";
-  const ability = wipeAbilityLabel(w, locale) ?? unknownAbilityLabel(locale);
+  const ability = deathCauseLabel(w, locale);
   return `${jobAbbr(w.job)} ← ${ability}${extra}`;
 }
 
@@ -494,7 +521,7 @@ export function wipeCauseCounts(
   const counts = new Map<string, number>();
   for (const w of wipes) {
     if (!w) continue;
-    const key = wipeAbilityLabel(w, locale) ?? unknownAbilityLabel(locale);
+    const key = deathCauseLabel(w, locale);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return [...counts.entries()]

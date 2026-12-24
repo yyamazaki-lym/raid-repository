@@ -125,7 +125,7 @@ export const ja = {
     deleteReportAria: (code: string) => `レポート ${code} を練習ログから削除`,
     deleteReportTitle: "このレポートを練習ログから削除 (以後も取り込まない)",
     dayWipeCausesTitle:
-      "この日の wipe で最初に落ちた人の致命の一撃 (技名) を数えたもの",
+      "この日の wipe で最初に落ちた人の致命の一撃 (技名) を数えたもの。「環境」は敵の技でない死亡 (落下・外周の壁など)",
     wipeCauses: "ワイプ原因",
     // pull 行
     // UI-14 (2026-09-08): pull の構造化リキャップ (展開パネル)。
@@ -267,7 +267,7 @@ export const ja = {
     breakdownTitle: "層 / フェーズごとの pull 数",
     // ワイプ原因カード
     wipeCausesHint:
-      "各 wipe で最初に落ちた人の致命の一撃 (killing blow) を技名で数えています。DoT や遅れて倒れた場合は真因と一致しないことがあります",
+      "各 wipe で最初に落ちた人の致命の一撃 (killing blow) を技名で数えています。DoT や遅れて倒れた場合は真因と一致しないことがあります。「環境」は敵の技でない死亡 (落下・外周の壁など) で、FFLogs にも技名がありません",
     wipeCausesSub: (n: number) => `初死亡の技 / ${n} wipe`,
     shownOnly: " (表示中の分)",
     wipeCausesAria: "ワイプ原因の内訳",
@@ -300,11 +300,10 @@ export const ja = {
     ): string => `${ability} / ${from} 〜 ${to}: ${n} 回 (その週の wipe ${wipes} 回の ${pct}%)`,
     wipeWeeksOthers: "その他",
     wipeWeeksOthersTitle: "上に載せていない技の合計",
-    wipeWeeksUnknownTitle: "ログに技名の無い wipe",
     wipeWeeksTotal: "wipe の数",
     wipeWeeksLegend:
-      "数字は回数、色の濃さはその週の wipe のうちの割合。上から戦闘の早い順。技は 1 週に 2 回以上のものから、割合の高い 8 つまで。",
-    wipeWeeksLegendGroups: "太字の行は、載せていない技と不明も入れた合計。",
+      "数字は回数、色の濃さはその週の wipe のうちの割合。上から戦闘の早い順。技は 1 週に 2 回以上のものから、割合の高い 8 つまで。環境は敵の技でない死亡 (落下・外周の壁など)。",
+    wipeWeeksLegendGroups: "太字の行は、載せていない技も入れた合計。",
     wipeWeeksLevels: ["5% 未満", "5〜10%", "10〜20%", "20〜35%", "35〜60%", "60% 以上"],
     // フェーズ滞在時間カード
     phaseTimeTitle: "フェーズ滞在時間",
@@ -925,7 +924,7 @@ export const en: LogsMessages = {
     deleteReportTitle:
       "Remove this report from practice logs (and skip it in future syncs)",
     dayWipeCausesTitle:
-      "Counts the killing blow (ability) on the first death of each wipe that day",
+      "Counts the killing blow (ability) on the first death of each wipe that day. \"Environment\" is a death not caused by an enemy ability (falls, arena walls)",
     wipeCauses: "Wipe causes",
     pullDetailToggleNth: (n) =>
       `Pull #${n} of the day — click to list its deaths`,
@@ -1043,7 +1042,7 @@ export const en: LogsMessages = {
       "Breakdown of the shown pulls (older pulls not included)",
     breakdownTitle: "Pulls per floor / phase",
     wipeCausesHint:
-      "Counts the killing blow on the first person to die in each wipe, by ability. With DoTs or delayed deaths it may not match the real cause",
+      "Counts the killing blow on the first person to die in each wipe, by ability. With DoTs or delayed deaths it may not match the real cause. \"Environment\" is a death not caused by an enemy ability (falls, arena walls); FFLogs has no ability name for it either",
     wipeCausesSub: (n) => `First-death ability / ${n} ${plural(n, "wipe", "wipes")}`,
     shownOnly: " (shown pulls only)",
     wipeCausesAria: "Wipe cause breakdown",
@@ -1068,11 +1067,10 @@ export const en: LogsMessages = {
       `${ability} / ${from} – ${to}: ${n} (${pct}% of ${wipes} ${plural(wipes, "wipe", "wipes")} that week)`,
     wipeWeeksOthers: "Other",
     wipeWeeksOthersTitle: "Abilities not listed above",
-    wipeWeeksUnknownTitle: "Wipes without an ability name in the log",
     wipeWeeksTotal: "Wipes",
     wipeWeeksLegend:
-      "Numbers are counts; the shade is the share of that week's wipes. Rows follow the order of the fight. Up to 8 abilities with 2 or more in a week, highest share first.",
-    wipeWeeksLegendGroups: " Bold rows are totals, including unlisted and unknown abilities.",
+      "Numbers are counts; the shade is the share of that week's wipes. Rows follow the order of the fight. Up to 8 abilities with 2 or more in a week, highest share first. Environment means deaths not caused by an enemy ability (falls, arena walls).",
+    wipeWeeksLegendGroups: " Bold rows are totals, including unlisted abilities.",
     wipeWeeksLevels: ["under 5%", "5–10%", "10–20%", "20–35%", "35–60%", "60% or more"],
     phaseTimeTitle: "Time in phase",
     phaseTimeTotal: (t) => `Total ${t}`,

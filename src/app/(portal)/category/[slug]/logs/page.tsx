@@ -9,7 +9,11 @@ import {
   fetchReportVideoLinks,
 } from "@/lib/supabase/fflogs-fights";
 import { resolveProgressModel } from "@/lib/content-model";
-import { unknownAbilityLabel, wipeCauseCounts } from "@/lib/fflogs-fight-detail";
+import {
+  environmentDeathLabel,
+  unknownAbilityLabel,
+  wipeCauseCounts,
+} from "@/lib/fflogs-fight-detail";
 import { getLocale, getMessages } from "@/lib/i18n/server";
 import { localizeWipeAbilities } from "@/lib/server/wipe-ability-names";
 import { fetchCategoryManualDays } from "@/lib/supabase/practice-log-manual";
@@ -128,7 +132,7 @@ export default async function LogsPage({
   ]);
   const abilityNames = wipeCauseCounts(fights.map((f) => f.wipe), ABILITY_SUGGESTIONS, locale)
     .map((c) => c.ability)
-    .filter((name) => name !== unknownAbilityLabel(locale));
+    .filter((name) => name !== unknownAbilityLabel(locale) && name !== environmentDeathLabel(locale));
 
   return (
     <>

@@ -17,6 +17,9 @@ import {
   asDeathEvents,
   asPhaseTransitions,
   deathAbilityLabel,
+  deathCauseLabel,
+  environmentDeathLabel,
+  isEnvironmentDeath,
   phaseAt,
   summarizeWipe,
 } from "@/lib/fflogs-fight-detail";
@@ -326,7 +329,7 @@ export async function listPracticeSessions(
   };
 }
 
-type DeathEvent = { job?: unknown; ability?: unknown; ja?: unknown };
+type DeathEvent = { job?: unknown; ability?: unknown; ja?: unknown; id?: unknown };
 
 /**
  * 直近セッション群の死亡イベント集計 (ジョブ別・致命技別)。
@@ -377,7 +380,9 @@ async function recentDeathSummary(
           ? ev.ja
           : typeof ev.ability === "string" && ev.ability
             ? ev.ability
-            : "(unknown)";
+            : typeof ev.id === "number" && ev.id > 0
+              ? "(unknown)"
+              : environmentDeathLabel("ja");
       byAbility.set(ability, (byAbility.get(ability) ?? 0) + 1);
     }
   }
@@ -501,7 +506,14 @@ export type PullRecord = {
   deaths: number | null;
   /** 死亡の時系列。未取得は null、0 件は空の配列。 */
   deathEvents:
-    | { tSeconds: number; job: string | null; ability: string | null; phase: number | null }[]
+    | {
+        tSeconds: number;
+        job: string | null;
+        ability: string | null;
+        /** 敵の技でない死亡 (落下など)。true のとき `ability` は null。 */
+        environment: boolean;
+        phase: number | null;
+      }[]
     | null;
   /** フェーズの切り替わり。取れていない pull は null。 */
   phaseTransitions: { id: number; tSeconds: number }[] | null;
@@ -513,6 +525,8 @@ export type PullRecord = {
     tSeconds: number;
     job: string | null;
     ability: string | null;
+    /** 最初の死亡が、敵の技でない死亡 (落下など) か。 */
+    environment: boolean;
     cluster: number;
     total: number;
     phase: number | null;
@@ -813,6 +827,7 @@ export async function listPulls(input: {
                 // 技名は日本語の名前が解決済みならそれ、無ければ FFLogs が返した名前
                 // (`progress-summary` の recentDeaths と同じ選び方)。
                 ability: deathAbilityLabel(d, "ja"),
+                environment: isEnvironmentDeath(d),
                 phase: phaseAt(transitions, d.t),
               })),
       phaseTransitions: transitions
@@ -823,6 +838,7 @@ export async function listPulls(input: {
             tSeconds: msToSeconds(wipe.t),
             job: wipe.job,
             ability: deathAbilityLabel(wipe, "ja"),
+            environment: isEnvironmentDeath(wipe),
             cluster: wipe.cluster,
             total: wipe.total,
             phase: wipe.phase,
