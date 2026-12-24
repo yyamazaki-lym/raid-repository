@@ -65,6 +65,13 @@ function utcMsToYmd(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** 練習日 (`YYYY-MM-DD`) が属する週 (火〜月)。 */
+export function raidWeekOf(ymd: string): RaidWeek {
+  const day = ymdToUtcMs(ymd);
+  const start = day - ((new Date(day).getUTCDay() - TUESDAY + 7) % 7) * DAY_MS;
+  return { start: utcMsToYmd(start), end: utcMsToYmd(start + 6 * DAY_MS) };
+}
+
 /**
  * `todayJst` (JST の暦日) より前に終わった、直近の週 (火〜月)。
  * 火曜なら前日の月曜で終わる週、水曜なら 2 日前の月曜で終わる週。
