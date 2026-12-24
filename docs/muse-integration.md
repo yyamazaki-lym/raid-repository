@@ -132,12 +132,17 @@ MCP に書き込みツールは出さない。
   - `startedAt`（開始、ISO 8601 の UTC）/ `durationSeconds`
   - `kill` / `lastPhase` / `fightPercentage`（終了時点の残り HP、0〜100）
   - `partyDps`（PT 合計。個人の内訳は持たない）/ `deaths`
-  - `deathEvents`: 死亡の時系列 `{ tSeconds, job, ability, environment, phase }`。
+  - `deathEvents`: 死亡の時系列
+    `{ tSeconds, job, ability, environment, lastHit, phase }`。
     `ability` は致命の一撃の技名（日本語の名前が解決済みならそれ）。
     `environment` が `true` の死亡は、敵の技でない死亡（落下・外周の壁など。
     FFLogs では相手が「Environment」）で、`ability` は `null`（2026-12-24 追加）。
     `wipe` にも同じ欄がある。`recentDeaths` の `byAbility` では
-    「環境 (落下など)」に数える
+    「環境 (落下など)」に数える。
+    `lastHit` は、`environment` の死亡の直前 10 秒以内に最後に受けた敵の技
+    （2026-12-24 追加。`wipe` にもある）。**死因ではなく**、どの場面で落ちたかの
+    推定の手がかりなので、文に書くときは「推定」と付ける。分からなければ `null`。
+    この欄ができる前に取り込んだ pull は、取り直すまで `null` のまま
     未取得の pull は `null`、死亡 0 件は空の配列
   - `phaseTransitions`: フェーズの切り替わり `{ id, tSeconds }`
   - `wipe`: ワイプ原因の要約（画面の「崩れ方」と同じ決め方。最初の死亡と、

@@ -9,6 +9,7 @@ import {
   isEnvironmentDeath,
   phaseAt,
   type StoredDeathEvent,
+  type StoredLastHit,
 } from "@/lib/fflogs-fight-detail";
 import { getLocale } from "@/lib/i18n/server";
 import { attachAbilityNames } from "./xivapi-action-names";
@@ -50,6 +51,8 @@ export type PullDetailDeath = {
   ability: string | null;
   /** 敵の技でない死亡 (落下など。`isEnvironmentDeath`)。 */
   environment: boolean;
+  /** 敵の技でない死亡の直前に受けた技 (推定の手がかり。死因ではない)。 */
+  lastHit: StoredLastHit | null;
   /** その時刻のフェーズ (遷移が取れていれば)。 */
   phase: number | null;
   /**
@@ -111,13 +114,17 @@ export async function fetchPullDetailAction(
   // L-7: 表示言語の名前が欠けているぶんだけ XIVAPI に引く (in place)。
   // 失敗しても元の名前で表示は続くので、戻り値は見ない。
   const locale = await getLocale();
-  await attachAbilityNames(sorted, locale);
+  await attachAbilityNames(
+    [...sorted, ...sorted.flatMap((e) => (e.hit ? [e.hit] : []))],
+    locale,
+  );
   const deaths: PullDetailDeath[] = sorted.map(
     (e: StoredDeathEvent, i: number) => ({
       t: e.t,
       job: e.job ?? null,
       ability: deathAbilityLabel(e, locale),
       environment: isEnvironmentDeath(e),
+      lastHit: isEnvironmentDeath(e) ? (e.hit ?? null) : null,
       phase: phaseAt(transitions, e.t),
       sincePrev: i === 0 ? null : e.t - sorted[i - 1]!.t,
     }),

@@ -231,6 +231,18 @@ export const ja = {
     pullNoteHoverMore: (n: number): string => `ほか ${n} 件`,
     pullDetailUnknownAbility: "技名不明",
     pullDetailSincePrev: (sec: number): string => `+${sec}s`,
+    // 2026-12-24: 敵の技でない死亡に添える、最後に受けた技。
+    lastHitHint:
+      "「推定」は、落ちる前の 10 秒以内に最後に受けた敵の技です。死因ではなく、どの場面で落ちたかの手がかりです (通常攻撃と継続ダメージは飛ばします)",
+    lastHitGap: (sec: number): string => ` (${sec} 秒前)`,
+    lastHitBreakdown: (
+      hits: Array<{ ability: string; count: number }>,
+      rest: number,
+      none: number,
+    ): string =>
+      `推定: ${hits.map((h) => `${h.ability} ×${h.count}`).join("・")}` +
+      (rest > 0 ? `・ほか ×${rest}` : "") +
+      (none > 0 ? ` (手がかりなし ×${none})` : ""),
     startTimeTitle: "戦闘開始時刻 (JST)",
     durationTitle: "戦闘時間",
     partyDpsTitle: "PT 合計 DPS (個人の内訳は保存していません)",
@@ -267,7 +279,7 @@ export const ja = {
     breakdownTitle: "層 / フェーズごとの pull 数",
     // ワイプ原因カード
     wipeCausesHint:
-      "各 wipe で最初に落ちた人の致命の一撃 (killing blow) を技名で数えています。DoT や遅れて倒れた場合は真因と一致しないことがあります。「環境」は敵の技でない死亡 (落下・外周の壁など) で、FFLogs にも技名がありません",
+      "各 wipe で最初に落ちた人の致命の一撃 (killing blow) を技名で数えています。DoT や遅れて倒れた場合は真因と一致しないことがあります。「環境」は敵の技でない死亡 (落下・外周の壁など) で、FFLogs にも技名がありません。「推定」はその直前に受けた技で、死因ではありません",
     wipeCausesSub: (n: number) => `初死亡の技 / ${n} wipe`,
     shownOnly: " (表示中の分)",
     wipeCausesAria: "ワイプ原因の内訳",
@@ -1012,6 +1024,13 @@ export const en: LogsMessages = {
     pullNoteHoverMore: (n) => `and ${n} more`,
     pullDetailUnknownAbility: "Unknown ability",
     pullDetailSincePrev: (sec) => `+${sec}s`,
+    lastHitHint:
+      "\"Last hit\" is the last enemy ability taken within 10 seconds before the death. It is not the cause of death, only a hint about where in the fight it happened (auto-attacks and damage over time are skipped)",
+    lastHitGap: (sec) => ` (${sec} s before)`,
+    lastHitBreakdown: (hits, rest, none) =>
+      `Last hit: ${hits.map((h) => `${h.ability} ×${h.count}`).join(", ")}` +
+      (rest > 0 ? `, others ×${rest}` : "") +
+      (none > 0 ? ` (no hint ×${none})` : ""),
     startTimeTitle: "Start time (JST)",
     durationTitle: "Combat time",
     partyDpsTitle: "Party DPS (individual breakdown is not stored)",
@@ -1042,7 +1061,7 @@ export const en: LogsMessages = {
       "Breakdown of the shown pulls (older pulls not included)",
     breakdownTitle: "Pulls per floor / phase",
     wipeCausesHint:
-      "Counts the killing blow on the first person to die in each wipe, by ability. With DoTs or delayed deaths it may not match the real cause. \"Environment\" is a death not caused by an enemy ability (falls, arena walls); FFLogs has no ability name for it either",
+      "Counts the killing blow on the first person to die in each wipe, by ability. With DoTs or delayed deaths it may not match the real cause. \"Environment\" is a death not caused by an enemy ability (falls, arena walls); FFLogs has no ability name for it either. \"Last hit\" is the ability taken just before, not the cause",
     wipeCausesSub: (n) => `First-death ability / ${n} ${plural(n, "wipe", "wipes")}`,
     shownOnly: " (shown pulls only)",
     wipeCausesAria: "Wipe cause breakdown",

@@ -79,7 +79,19 @@ function makeFight(i, ultimate) {
     wipe: {
       t: 60000 + (i % 600) * 1000,
       job: JOBS[i % JOBS.length],
-      ability: ABILITIES[i % ABILITIES.length],
+      // 2026-12-24: 本番では最初の死亡の 27% が敵の技でない死亡。多めに 3 本に 1 本とし、
+      // 全部に「最後に受けた技」(日英の名前つき) が付いた形で量る。
+      ...(i % 3 === 0
+        ? {
+            ability: null,
+            hit: {
+              ability: ABILITIES[(i * 7) % ABILITIES.length],
+              id: 40000 + ((i * 7) % ABILITIES.length),
+              ja: "最後に受けた技の日本語名",
+              gap: (i * 37) % 10000,
+            },
+          }
+        : { ability: ABILITIES[i % ABILITIES.length] }),
       cluster: 1 + (i % 4),
       total: 1 + (i % 8),
       phase: ultimate ? phases : null,

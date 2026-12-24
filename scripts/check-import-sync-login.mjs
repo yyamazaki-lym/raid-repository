@@ -9,6 +9,8 @@
  *      除外リストを読めない回は取り込まない
  *   2. 練習ログの通知: 送れてから「前回」を進める。「前回」を読めないときは送らない
  *   3. pull を保存できなかったレポートを「済み」にしない (次の同期で取り直す)
+ *   3b. 敵の技でない死亡に「最後に受けた技」を添える (2026-12-24)。取れなくても、
+ *      死亡の記録と台帳は変わらない
  *   4. FFLogs の連携の期限は service role で書く (夜の自動処理でも残る)
  *   5. 3 日ぶりに複数のタブを同時に開いても、確かめ直しの結果を待って入れる
  *   6. 使わなかった画像は、管理者の操作のときだけ、使われていないものだけ消す
@@ -479,6 +481,60 @@ try {
     ],
     [true, true, true],
   );
+
+  // ==== 3b. 最後に受けた技 =====================================================
+  console.log("3b. 敵の技でない死亡に、最後に受けた技を添える");
+  {
+    const S = 43_000;
+    /** 表の返し方だけ替えて 1 回同期し、保存された死亡・台帳・問い合わせを返す。 */
+    const runHits = async (deathsTable, { environment = true } = {}) => {
+      const { db } = fightsWorld({ saveFails: false });
+      const queries = [];
+      globalThis.fetch = async (_url, init) => {
+        const { query } = JSON.parse(init.body);
+        const reply = (report) => new Response(JSON.stringify({ data: { reportData: { report } } }));
+        if (query.includes("rateLimitData")) return new Response("{}", { status: 500 });
+        if (query.includes("fights {")) {
+          return reply({
+            title: "TOP", startTime: START, zone: { id: 53, name: "The Omega Protocol" },
+            fights: [1, 2].map((id) => ({ id, name: "The Omega Protocol", kill: false, difficulty: 100, encounterID: 1077, fightPercentage: 50, lastPhase: 2, startTime: id * S, endTime: id * S + 30_000, phaseTransitions: [] })),
+          });
+        }
+        if (query.includes("dataType: Summary")) {
+          const summary = (ability) => ({ data: { totalTime: 30_000, damageDone: [], deathEvents: [{ name: "Alice", icon: "Bard", deathTime: 20_000, ability }] } });
+          return reply({ f1: summary({ name: "アク・モーン", guid: 26814 }), f2: summary(environment ? undefined : { name: "アク・モーン", guid: 26814 }) });
+        }
+        queries.push(query.match(/dataType: Deaths, fightIDs: \[([^\]]*)\]/)?.[1] ?? "?");
+        return deathsTable(reply);
+      };
+      const r = await sync(fights);
+      return {
+        queries,
+        ok: [r.ok, r.saveFailed, ledgerOf(db)],
+        deaths: db.tables.fflogs_fights.sort((a, b) => a.fight_id - b.fight_id).map((f) => f.death_events),
+      };
+    };
+    const BLOW = [{ t: 20_000, job: "Bard", ability: "アク・モーン", id: 26814 }];
+    const PLAIN = [{ t: 20_000, job: "Bard", ability: null }];
+    const DIED = 2 * S + 20_000;
+    const good = await runHits((reply) => reply({
+      table: { data: { entries: [{ name: "Alice", icon: "Bard", type: "Bard", fight: 2, timestamp: DIED, events: [{ timestamp: DIED - 2_100, type: "damage", ability: { name: "光の津波", guid: 40187 } }] }] } },
+    }));
+    check("敵の技でない死亡のある pull だけを、1 回で問い合わせる", good.queries, ["2"]);
+    check("その死亡にだけ付く (名前は保存しない)", good.deaths, [BLOW, [{ ...PLAIN[0], hit: { ability: "光の津波", id: 40187, gap: 2_100 } }]]);
+    const none = await runHits(() => { throw new Error("呼ばれないはず"); }, { environment: false });
+    check("敵の技の死亡だけなら問い合わせない", [none.queries, none.deaths], [[], [BLOW, BLOW]]);
+    const bad = [
+      await runHits(() => new Response("busy", { status: 429 })),
+      await runHits(() => new Response(JSON.stringify({ errors: [{ message: "no" }] }))),
+      await runHits(() => { throw new Error("切れた"); }),
+      await runHits(() => new Response("<html>")),
+      await runHits((reply) => reply(null)),
+      await runHits((reply) => reply({ table: { data: { entries: [] } } })),
+    ];
+    check("取れなくても、死亡の記録はそのまま入る", bad.map((x) => x.deaths), bad.map(() => [BLOW, PLAIN]));
+    check("取れなくても、台帳は「済み」のまま変わらない", bad.map((x) => x.ok), bad.map(() => good.ok));
+  }
   globalThis.fetch = realFetch;
 
   // ==== 4. FFLogs の連携の期限 ================================================

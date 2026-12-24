@@ -28,6 +28,9 @@ export const XIVAPI_ACTION_SHEET_URL = "https://v2.xivapi.com/api/sheet/Action";
 /** 1 リクエストで引く行数の上限 (URL 長と応答サイズの妥協点)。 */
 export const XIVAPI_ROWS_PER_REQUEST = 50;
 
+/** 名前を引く対象 (死亡の致命技と、最後の被弾が同じ形を持つ)。 */
+export type NamedAbility = Pick<StoredDeathEvent, "id" | "ability" | "ja" | "en">;
+
 /** 解決する言語。表示言語 (`@/lib/i18n`) と同じ 2 値。 */
 export type ActionNameLang = "ja" | "en";
 
@@ -86,7 +89,7 @@ export function parseActionSheetRows(json: unknown): Map<number, string> {
 
 /** その言語の名前を引くべき死亡イベントの action ID (重複除去、出現順)。 */
 export function collectLookupIds(
-  events: ReadonlyArray<Pick<StoredDeathEvent, "id" | "ability" | "ja" | "en">>,
+  events: ReadonlyArray<NamedAbility>,
   lang: ActionNameLang = "ja",
 ): number[] {
   const seen = new Set<number>();
@@ -151,7 +154,7 @@ export function chunk<T>(items: readonly T[], size: number): T[][] {
  * 元の名前と同じ文字列は入れない (保存を無駄に太らせないため)。
  */
 export function applyResolvedNames(
-  events: Array<Pick<StoredDeathEvent, "id" | "ability" | "ja" | "en">>,
+  events: NamedAbility[],
   names: ReadonlyMap<number, string>,
   lang: ActionNameLang = "ja",
 ): number {

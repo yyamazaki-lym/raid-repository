@@ -28,7 +28,12 @@ import {
   type LeadUpAura,
   type LeadUpDeath,
 } from "@/lib/logs/death-leadup";
-import { environmentDeathLabel, formatMs, jobAbbr } from "@/lib/fflogs-fight-detail";
+import {
+  environmentDeathLabel,
+  formatMs,
+  jobAbbr,
+  lastHitNote,
+} from "@/lib/fflogs-fight-detail";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
@@ -186,6 +191,13 @@ export function PullDetailPanel({
                       (d.environment
                         ? environmentDeathLabel(locale)
                         : m.logs.pullDetailUnknownAbility)}
+                    {/* 死因ではないので、色を分けて何秒前の被弾かも出す。 */}
+                    {d.lastHit && (
+                      <span className="text-muted-foreground" title={m.logs.lastHitHint}>
+                        {lastHitNote(d.lastHit, locale)}
+                        {m.logs.lastHitGap(Math.round(d.lastHit.gap / 100) / 10)}
+                      </span>
+                    )}
                   </span>
                 </span>
                 {chained && d.sincePrev !== null && (

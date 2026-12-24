@@ -2,7 +2,7 @@ import "server-only";
 
 import type { Locale } from "@/lib/i18n/locales";
 import type { WipeSummary } from "@/lib/fflogs-fight-detail";
-import { needsLookup } from "@/lib/xivapi-actions";
+import { needsLookup, type NamedAbility } from "@/lib/xivapi-actions";
 import { resolveActionNames } from "./xivapi-action-names";
 
 /**
@@ -38,10 +38,10 @@ export async function localizeWipeAbilities(
   wipes: Array<WipeSummary | null | undefined>,
   locale: Locale,
 ): Promise<void> {
-  const targets: WipeSummary[] = [];
+  const targets: NamedAbility[] = [];
   const ids = new Set<number>();
-  for (const w of wipes) {
-    if (!w) continue;
+  // 敵の技でない死亡は、最後の被弾 (hit) の名前を同じように埋める (2026-12-24)。
+  for (const w of wipes.flatMap((x): NamedAbility[] => (x ? (x.hit ? [x, x.hit] : [x]) : []))) {
     const already = locale === "ja" ? w.ja : w.en;
     if (already) continue;
     if (typeof w.id !== "number" || w.id <= 0) continue;

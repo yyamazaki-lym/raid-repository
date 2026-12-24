@@ -16,6 +16,25 @@ import { phaseTextToneClass } from "@/lib/fflogs-progress";
 import { useMessages } from "@/lib/i18n/client";
 import { PERF_BAR, PERF_TEXT } from "@/lib/perf-tone";
 
+/** 環境の行に添える「最後に受けた技」の数。残りは「ほか」にまとめる。 */
+const LAST_HITS_SHOWN = 3;
+
+/**
+ * 敵の技でない死亡 (落下など) の、最後に受けた技の内訳 (2026-12-24)。
+ * 死因ではないので、上の行の件数とは別の文にして「推定」と付ける。
+ */
+function LastHits({ hits, count }: { hits: NonNullable<WipeCauseCount["hits"]>; count: number }) {
+  const m = useMessages();
+  const shown = hits.slice(0, LAST_HITS_SHOWN);
+  const rest = hits.slice(LAST_HITS_SHOWN).reduce((acc, h) => acc + h.count, 0);
+  const none = count - hits.reduce((acc, h) => acc + h.count, 0);
+  return (
+    <p className="pl-2 leading-snug text-muted-foreground" title={m.logs.lastHitHint}>
+      {m.logs.lastHitBreakdown(shown, rest, none)}
+    </p>
+  );
+}
+
 /**
  * ワイプ原因の内訳カード (2026-09-06 W-1)。「初死亡の致命技」を技名で数え、
  * 多い順に並べる。絶ではどのフェーズで崩れたかも添える。
@@ -58,25 +77,25 @@ export function WipeCausesCard({
       )}
       <ul className="flex flex-col gap-0.5" aria-label={m.logs.wipeCausesAria}>
         {causes.map((c) => (
-          <li
-            key={c.ability}
-            className="flex items-center gap-2 font-mono text-[11px] tabular-nums"
-          >
-            <span className={"min-w-0 flex-1 truncate " + PERF_TEXT.bad} title={c.ability}>
-              {c.ability}
-            </span>
-            <span className="relative h-1.5 w-20 shrink-0 overflow-hidden rounded-sm bg-secondary/50">
-              <span
-                className={"absolute inset-y-0 left-0 rounded-sm " + PERF_BAR.bad}
-                style={{
-                  width: `${Math.max(4, Math.round((c.count / Math.max(1, wipeCount)) * 100))}%`,
-                }}
-                aria-hidden
-              />
-            </span>
-            <span className="w-8 shrink-0 text-right text-muted-foreground">
-              ×{c.count}
-            </span>
+          <li key={c.ability} className="font-mono text-[11px] tabular-nums">
+            <div className="flex items-center gap-2">
+              <span className={"min-w-0 flex-1 truncate " + PERF_TEXT.bad} title={c.ability}>
+                {c.ability}
+              </span>
+              <span className="relative h-1.5 w-20 shrink-0 overflow-hidden rounded-sm bg-secondary/50">
+                <span
+                  className={"absolute inset-y-0 left-0 rounded-sm " + PERF_BAR.bad}
+                  style={{
+                    width: `${Math.max(4, Math.round((c.count / Math.max(1, wipeCount)) * 100))}%`,
+                  }}
+                  aria-hidden
+                />
+              </span>
+              <span className="w-8 shrink-0 text-right text-muted-foreground">
+                ×{c.count}
+              </span>
+            </div>
+            {c.hits && <LastHits hits={c.hits} count={c.count} />}
           </li>
         ))}
       </ul>

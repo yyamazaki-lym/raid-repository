@@ -37,6 +37,27 @@ export type StoredDeathEvent = {
    * ときに使う。解決できなかった / 元から英語なら省略。
    */
   en?: string | null;
+  /**
+   * 敵の技でない死亡 (`isEnvironmentDeath`) の直前に受けた技 (2026-12-24)。
+   * **死因ではない** (`StoredLastHit` の注記)。取れなければ省略。
+   */
+  hit?: StoredLastHit;
+};
+
+/**
+ * 敵の技でない死亡の直前に、最後に受けた技 (2026-12-24)。
+ *
+ * ⚠ **致命の一撃ではない。** 落ちた人の HP が残っていることも多く、「どの場面で
+ * 落ちたか」の手がかりとして出すだけ。死因の欄 (`ability`) に写したり、死因の
+ * 集計の名前に混ぜたりしないこと。画面では必ず「推定」と付ける。
+ */
+export type StoredLastHit = {
+  ability: string;
+  id?: number;
+  ja?: string | null;
+  en?: string | null;
+  /** 死亡の記録の何 ms 前に受けたか。 */
+  gap: number;
 };
 
 /**
@@ -88,6 +109,8 @@ export type WipeSummary = {
   ja?: string | null;
   /** 致命技の英語名 (解決済みのときだけ)。L-7 (2026-09-08)。 */
   en?: string | null;
+  /** 最初の死亡が敵の技でないとき、直前に受けた技 (推定の手がかり)。 */
+  hit?: StoredLastHit;
   /** 最初の死亡から CLUSTER_WINDOW_MS 以内の死亡数 (最初の 1 人を含む)。 */
   cluster: number;
   /** その pull の死亡総数 (ワイプコール後の巻き添え込み)。 */
@@ -278,6 +301,7 @@ export function asDeathEvents(v: unknown): StoredDeathEvent[] | null {
     const t = numberOrNull(o.t);
     if (t === null) continue;
     const id = numberOrNull(o.id);
+    const hit = asLastHit(o.hit);
     out.push({
       t,
       job: typeof o.job === "string" ? o.job : null,
@@ -285,9 +309,186 @@ export function asDeathEvents(v: unknown): StoredDeathEvent[] | null {
       ...(id !== null ? { id } : {}),
       ...(typeof o.ja === "string" && o.ja !== "" ? { ja: o.ja } : {}),
       ...(typeof o.en === "string" && o.en !== "" ? { en: o.en } : {}),
+      ...(hit ? { hit } : {}),
     });
   }
   return out;
+}
+
+/** jsonb の `hit` の防御的パース。名前と時刻がそろわなければ捨てる。 */
+function asLastHit(v: unknown): StoredLastHit | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const ability = stringOrNull(o.ability);
+  const gap = numberOrNull(o.gap);
+  if (ability === null || gap === null) return null;
+  const id = numberOrNull(o.id);
+  return {
+    ability,
+    ...(id !== null && id > 0 ? { id } : {}),
+    ...(typeof o.ja === "string" && o.ja !== "" ? { ja: o.ja } : {}),
+    ...(typeof o.en === "string" && o.en !== "" ? { en: o.en } : {}),
+    gap,
+  };
+}
+
+/**
+ * 最後の被弾を場面の手がかりとして使う窓 (ms)。これより前の被弾は、別の場面の
+ * ものとみなして出さない。
+ */
+export const LAST_HIT_WINDOW_MS = 10_000;
+/** Summary の表と Deaths の表の、同じ死亡とみなす時刻の差 (ms)。 */
+const DEATH_MATCH_TOLERANCE_MS = 3_000;
+/** 通常攻撃 (FFLogs の guid)。場面の手がかりにならないので飛ばす。 */
+const AUTO_ATTACK_IDS = new Set([7, 8]);
+const AUTO_ATTACK_NAMES = new Set(["攻撃", "attack"]);
+
+/** `attachLastHits` に渡す pull 1 本。`deaths` はその場で書き換える。 */
+export type LastHitPull = {
+  id: number;
+  /** fight のレポート相対の開始・終了 (ms)。 */
+  startMs: number;
+  endMs: number;
+  deaths: StoredDeathEvent[];
+};
+
+/** 突き合わせの結果 (件数だけ。名前は入れない)。 */
+export type LastHitStats = {
+  /** 敵の技でない死亡の数。 */
+  environment: number;
+  /** Deaths の表の行の数。 */
+  entries: number;
+  /** 同じ死亡の行が見つかった数。 */
+  matched: number;
+  /** 最後の被弾を付けられた数。 */
+  hinted: number;
+};
+
+/**
+ * Deaths の表 (`table(dataType: Deaths, fightIDs: [...])`) から、敵の技でない
+ * 死亡の「最後に受けた技」を付ける (in place、2026-12-24)。
+ *
+ * 1 回の問い合わせで複数の pull の死亡がまとめて返るので、pull・時刻・ジョブで
+ * 突き合わせる。形は公開されている実装の型から取ったもので、実物の応答と違えば
+ * 何も付かない (死亡の記録はそのまま残る)。
+ *
+ * ⚠ 入力の行には**プレイヤー名が入っている**。ここから外に出すのは技名だけ。
+ */
+export function attachLastHits(pulls: readonly LastHitPull[], raw: unknown): LastHitStats {
+  const entries = deathTableEntries(raw);
+  const stats: LastHitStats = { environment: 0, entries: entries.length, matched: 0, hinted: 0 };
+  const used = new Set<number>();
+  for (const pull of pulls) {
+    for (const death of pull.deaths) {
+      if (!isEnvironmentDeath(death)) continue;
+      stats.environment += 1;
+      let best = -1;
+      let bestDiff = Number.POSITIVE_INFINITY;
+      for (const [i, entry] of entries.entries()) {
+        if (used.has(i)) continue;
+        const diff = deathTimeDiff(entry, pull, death);
+        if (diff === null || diff >= bestDiff) continue;
+        best = i;
+        bestDiff = diff;
+      }
+      if (best < 0) continue;
+      used.add(best);
+      stats.matched += 1;
+      const hit = lastHitOf(entries[best]!);
+      if (!hit) continue;
+      death.hit = hit;
+      stats.hinted += 1;
+    }
+  }
+  return stats;
+}
+
+function deathTableEntries(raw: unknown): Array<Record<string, unknown>> {
+  if (!raw || typeof raw !== "object") return [];
+  const root = raw as Record<string, unknown>;
+  const inner = root["data"];
+  const data = inner && typeof inner === "object" ? (inner as Record<string, unknown>) : root;
+  const list = data["entries"];
+  if (!Array.isArray(list)) return [];
+  return list.filter((e): e is Record<string, unknown> => !!e && typeof e === "object");
+}
+
+/**
+ * Deaths の表の形をログに残すための短い文 (欄の**名前だけ**)。1 件も付かなかった
+ * ときに、想定と何が違うかを見るため。値はプレイヤー名を含むので出さない。
+ */
+export function describeDeathTable(raw: unknown): string {
+  const keys = (v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.keys(v as object).slice(0, 30).join(",")
+      : Array.isArray(v)
+        ? `array(${v.length})`
+        : v === null
+          ? "null"
+          : typeof v;
+  const first = deathTableEntries(raw)[0];
+  if (!first) return `table ${keys(raw)}`;
+  const events = first["events"];
+  const event = Array.isArray(events) ? events[0] : undefined;
+  return `entry ${keys(first)} / events ${keys(events)}${event ? ` ${keys(event)}` : ""}`;
+}
+
+/** 同じ死亡とみなせるなら時刻の差 (ms)、みなせなければ null。 */
+function deathTimeDiff(
+  entry: Record<string, unknown>,
+  pull: LastHitPull,
+  death: StoredDeathEvent,
+): number | null {
+  const fight = numberOrNull(entry["fight"]);
+  if (fight !== null && fight !== pull.id) return null;
+  const job = stringOrNull(entry["icon"]) ?? stringOrNull(entry["type"]);
+  if (job !== null && death.job !== null && jobKey(job) !== jobKey(death.job)) return null;
+  const ts = numberOrNull(entry["timestamp"]);
+  if (ts === null) return null;
+  // events と同じレポート相対のはず。pull 相対で返る形は、どの pull の行かが
+  // 書いてあるときだけ受ける (書いていないと、別の pull の行に当たる)。
+  const diffs = [Math.abs(ts - pull.startMs - death.t)];
+  if (fight !== null) diffs.push(Math.abs(ts - death.t));
+  const diff = Math.min(...diffs);
+  return diff <= DEATH_MATCH_TOLERANCE_MS ? diff : null;
+}
+
+/** ジョブ名の比べ方 (空白・大文字小文字の違いを無視)。 */
+function jobKey(job: string): string {
+  return job.replace(/[\s_-]/g, "").toLowerCase();
+}
+
+/** Deaths の表の 1 行から、場面の手がかりになる最後の被弾を選ぶ。 */
+function lastHitOf(entry: Record<string, unknown>): StoredLastHit | null {
+  // 致命の一撃の名前がある行は、敵の技の死亡。手がかりで上書きしない。
+  const blow = entry["killingBlow"];
+  if (blow && typeof blow === "object" && stringOrNull((blow as Record<string, unknown>)["name"])) {
+    return null;
+  }
+  const diedAt = numberOrNull(entry["timestamp"]);
+  const events = entry["events"];
+  if (diedAt === null || !Array.isArray(events)) return null;
+  let best: StoredLastHit | null = null;
+  for (const rawEvent of events) {
+    if (!rawEvent || typeof rawEvent !== "object") continue;
+    const e = rawEvent as Record<string, unknown>;
+    const type = stringOrNull(e["type"]);
+    if (type !== null && type.toLowerCase() !== "damage") continue;
+    // 継続ダメージと味方からの被弾は、敵のどの場面かを示さない。
+    if (e["tick"] === true || e["sourceIsFriendly"] === true) continue;
+    const at = numberOrNull(e["timestamp"]);
+    if (at === null) continue;
+    const gap = Math.round(diedAt - at);
+    if (gap < 0 || gap > LAST_HIT_WINDOW_MS || (best && gap >= best.gap)) continue;
+    const abilityRaw = e["ability"];
+    if (!abilityRaw || typeof abilityRaw !== "object") continue;
+    const ability = stringOrNull((abilityRaw as Record<string, unknown>)["name"]);
+    const id = numberOrNull((abilityRaw as Record<string, unknown>)["guid"]);
+    if (ability === null || AUTO_ATTACK_NAMES.has(ability.toLowerCase())) continue;
+    if (id !== null && AUTO_ATTACK_IDS.has(id)) continue;
+    best = { ability, ...(id !== null && id > 0 ? { id } : {}), gap };
+  }
+  return best;
 }
 
 /** jsonb `phase_transitions` の防御的パース (0 件は null)。 */
@@ -445,6 +646,8 @@ export function summarizeWipe(
     ...(typeof first.id === "number" ? { id: first.id } : {}),
     ...(first.ja ? { ja: first.ja } : {}),
     ...(first.en ? { en: first.en } : {}),
+    // 死因が敵の技でないときだけ (技の死亡に付いていても出さない)。
+    ...(first.hit && isEnvironmentDeath(first) ? { hit: first.hit } : {}),
     cluster,
     total: sorted.length,
     phase: phaseAt(transitions, first.t),
@@ -489,6 +692,21 @@ export function deathCauseLabel(d: DeathCause, locale: FightDetailLocale = "ja")
   );
 }
 
+/**
+ * 最後の被弾を添える文 (無ければ空文字)。死因の名前とは必ず分けて出す。
+ * 日本語は「・推定: 光の津波」。英語は「推定」と書くと死因の推定に読めるので
+ * 「last hit」(最後の被弾) とする。
+ */
+export function lastHitNote(
+  hit: StoredLastHit | null | undefined,
+  locale: FightDetailLocale = "ja",
+): string {
+  if (!hit) return "";
+  const name = deathAbilityLabel(hit, locale);
+  if (!name) return "";
+  return locale === "en" ? ` · last hit: ${name}` : `・推定: ${name}`;
+}
+
 /** ワイプ原因の技名を表示言語で選ぶ (L-7、2026-09-08)。 */
 export function wipeAbilityLabel(
   w: Pick<WipeSummary, "ability" | "ja" | "en">,
@@ -497,17 +715,28 @@ export function wipeAbilityLabel(
   return deathAbilityLabel(w, locale);
 }
 
-/** ワイプ原因の表示ラベル (`WHM ← 技名 +2` の形)。 */
+/**
+ * ワイプ原因の表示ラベル (`WHM ← 技名 +2` の形)。敵の技でない死亡には、最後の
+ * 被弾を添える (`BRD ← 環境 (落下など)・推定: 光の津波 +2`)。
+ */
 export function formatWipeLabel(
   w: WipeSummary,
   locale: FightDetailLocale = "ja",
 ): string {
   const extra = w.cluster > 1 ? ` +${w.cluster - 1}` : "";
-  const ability = deathCauseLabel(w, locale);
+  const ability = deathCauseLabel(w, locale) + lastHitNote(w.hit, locale);
   return `${jobAbbr(w.job)} ← ${ability}${extra}`;
 }
 
-export type WipeCauseCount = { ability: string; count: number };
+export type WipeCauseCount = {
+  ability: string;
+  count: number;
+  /**
+   * 敵の技でない死亡の行だけ: 最後の被弾の内訳 (多い順、同数は名前順)。
+   * 被弾が分からないものは入らないので、合計は `count` より小さいことがある。
+   */
+  hits?: Array<{ ability: string; count: number }>;
+};
 
 /**
  * 複数 pull のワイプ原因を技名で集計する (多い順、同数は名前順)。
@@ -519,15 +748,23 @@ export function wipeCauseCounts(
   locale: FightDetailLocale = "ja",
 ): WipeCauseCount[] {
   const counts = new Map<string, number>();
+  const hitCounts = new Map<string, number>();
   for (const w of wipes) {
     if (!w) continue;
     const key = deathCauseLabel(w, locale);
     counts.set(key, (counts.get(key) ?? 0) + 1);
+    const hit = w.hit ? deathAbilityLabel(w.hit, locale) : null;
+    if (hit) hitCounts.set(hit, (hitCounts.get(hit) ?? 0) + 1);
   }
-  return [...counts.entries()]
-    .map(([ability, count]) => ({ ability, count }))
-    .sort((a, b) => b.count - a.count || a.ability.localeCompare(b.ability, "ja"))
-    .slice(0, limit);
+  const rank = (m: Map<string, number>) =>
+    [...m.entries()]
+      .map(([ability, count]) => ({ ability, count }))
+      .sort((a, b) => b.count - a.count || a.ability.localeCompare(b.ability, "ja"));
+  const hits = rank(hitCounts);
+  const environment = environmentDeathLabel(locale);
+  return rank(counts)
+    .slice(0, limit)
+    .map((c) => (hits.length > 0 && c.ability === environment ? { ...c, hits } : c));
 }
 
 export type PhaseTimeTotal = { id: number; ms: number; share: number };

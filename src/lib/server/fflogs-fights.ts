@@ -11,7 +11,7 @@ import {
 } from "@/lib/video-jst-date";
 import { buildFflogsReportUrl } from "@/lib/fflogs-url";
 import { getSecretValue } from "./secret-store";
-import { fetchAllPages } from "@/lib/fetch-all-pages";
+import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
 import { buildFflogsXhrHeaders } from "./fflogs-scrape-request";
 import { fetchErrorReason } from "@/lib/fetch-error-reason";
 import { parseFflogsReportCode } from "@/lib/fflogs-url";
@@ -64,9 +64,14 @@ import {
   V1_PRIVATE_ERROR_RE,
 } from "@/lib/fflogs-sync-reason";
 import {
+  attachLastHits,
+  describeDeathTable,
   extractDeathEvents,
   extractPlayerNames,
+  isEnvironmentDeath,
   normalizePhaseTransitions,
+  type LastHitPull,
+  type LastHitStats,
   type StoredDeathEvent,
   type StoredPhaseTransition,
 } from "@/lib/fflogs-fight-detail";
@@ -312,6 +317,13 @@ export type FightDetail = {
  * 1 回のレスポンスが大きすぎないところで区切る。
  */
 const DETAIL_BATCH_SIZE = 8;
+
+/**
+ * Deaths の表を 1 回で引く pull の数 (2026-12-24)。`fightIDs` に並べると 1 つの表に
+ * まとめて返るので alias では束ねない。1 件に被弾と回復の内訳が付いて重いので、
+ * 応答が大きくなりすぎないところで区切る。
+ */
+const LAST_HIT_BATCH_SIZE = 16;
 
 /**
  * pull 取り込み (下の `syncFflogsFightsUnlocked`) を、同時に 2 本走らないよう
@@ -2177,17 +2189,102 @@ async function fetchFightDetails(
   // 2026-10-06: 期限・HTTP・GraphQL・例外で途中のバッチで打ち切ったか。
   // pull ごとに詳細が無い (parseSummaryTable が null) のは打ち切りではない。
   const truncated = fetchedUpTo < fights.length;
+  // 2026-12-24: 敵の技でない死亡に、最後に受けた技を添える (技名の解決より前)。
+  await fetchLastHits(token, code, fights, out, deadlineAtMs);
   // 2026-09-06: 致命技の名前を XIVAPI で解決する (ワイプ原因の表示 / 集計)。
   // L-7 (2026-09-08): **ja と en の両方**を入れる — 表示言語を切り替えた
   // ときに片方の言語しか無いと、もう片方で元の名前 (FFLogs のクライアント
   // 言語) が出てしまう。失敗しても元の名前のまま保存されるだけ。
   if (out.size > 0 && Date.now() <= deadlineAtMs) {
+    const deaths = [...out.values()].flatMap((d) => d.deathEvents ?? []);
     await attachBothAbilityNames(
-      [...out.values()].flatMap((d) => d.deathEvents ?? []),
+      [...deaths, ...deaths.flatMap((d) => (d.hit ? [d.hit] : []))],
       deadlineAtMs,
     );
   }
   return { details: out, archived, truncated };
+}
+
+/**
+ * 敵の技でない死亡 (落下など) の「最後に受けた技」を Deaths の表から付ける
+ * (in place、2026-12-24)。
+ *
+ * Summary の表には致命の一撃しか無く、敵の技でない死亡は技名が空になる。Deaths の
+ * 表には 1 件ごとに最後の数回の被弾が付くので、場面の手がかりとして添える。対象は
+ * そういう死亡のある pull だけで、1 レポートにつき 1〜2 回の問い合わせになる。
+ *
+ * **best-effort**: 期限・HTTP・GraphQL のエラーでは何も付けずに戻る。死亡の記録は
+ * そのまま保存される (直近 14 日のレポートは毎晩取り直すので、次の回で埋まる)。
+ * 詳細の打ち切り (`truncated`) や台帳の印には数えない。
+ *
+ * ⚠ 応答にはプレイヤー名が入っている。ログに出すのは件数と欄の名前だけにする。
+ */
+async function fetchLastHits(
+  token: string,
+  code: string,
+  fights: FightPayload[],
+  details: Map<number, FightDetail>,
+  deadlineAtMs: number,
+): Promise<void> {
+  const pulls: LastHitPull[] = fights.flatMap((f) => {
+    const deaths = details.get(f.id)?.deathEvents;
+    return deaths?.some(isEnvironmentDeath)
+      ? [{ id: f.id, startMs: f.startTime, endMs: f.endTime, deaths }]
+      : [];
+  });
+  const total: LastHitStats = { environment: 0, entries: 0, matched: 0, hinted: 0 };
+  let shape: string | null = null;
+  for (const batch of chunk(pulls, LAST_HIT_BATCH_SIZE)) {
+    const remainingMs = deadlineAtMs - Date.now();
+    if (remainingMs <= 0) return;
+    try {
+      const res = await fetch(FFLOGS_GRAPHQL_URL, {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          query: `query ($code: String!) {
+            reportData {
+              report(code: $code) {
+                table(dataType: Deaths, fightIDs: [${batch.map((p) => Math.trunc(p.id)).join(", ")}])
+              }
+            }
+          }`,
+          variables: { code },
+        }),
+        signal: AbortSignal.timeout(Math.min(FETCH_TIMEOUT_MS, remainingMs)),
+      });
+      if (!res.ok) {
+        console.warn(`[fflogs-fights] deaths table ${res.status} for ${code} — 最後の被弾は付けません`);
+        return;
+      }
+      const json = (await res.json()) as {
+        errors?: Array<{ message?: string }>;
+        data?: { reportData?: { report?: { table?: unknown } | null } | null };
+      };
+      if (json.errors?.length) {
+        console.warn(`[fflogs-fights] deaths table rejected for ${code}:`, json.errors[0]?.message);
+        return;
+      }
+      const table = json.data?.reportData?.report?.table;
+      const stats = attachLastHits(batch, table);
+      for (const key of Object.keys(total) as Array<keyof LastHitStats>) total[key] += stats[key];
+      if (stats.hinted === 0) shape ??= describeDeathTable(table);
+    } catch (e) {
+      console.warn(`[fflogs-fights] deaths table fetch failed for ${code}:`, fetchErrorReason(e));
+      return;
+    }
+  }
+  if (total.environment > 0) {
+    console.info(
+      `[fflogs-fights] last hits for ${code}: 環境死 ${total.environment} / 表の行 ${total.entries} / 一致 ${total.matched} / 付いた ${total.hinted}` +
+        (shape ? ` / 欄 ${shape}` : ""),
+    );
+  }
 }
 
 /**
