@@ -348,7 +348,7 @@ const NIGHT_FIGHTS = [
     deaths: 3,
     death_events: [
       { t: 100000, job: "Scholar", ability: "Dark Water III", ja: "ダークウォタガ" },
-      { t: 104000, job: "Dragoon", ability: null },
+      { t: 104000, job: "Dragoon", ability: null, hit: { ability: "Burnout", id: 40150, ja: "バーンアウト", gap: 2100 } },
       { t: 130000, job: "Ninja", ability: "Akh Morn", ja: "アク・モーン" },
     ],
     phase_transitions: [
@@ -554,14 +554,14 @@ try {
     partyDps: 150000,
     deaths: 2,
     deathEvents: [
-      { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", environment: false, phase: 2 },
-      { tSeconds: 65.4, job: "WhiteMage", ability: "サイクロニックブレイク", environment: false, phase: 2 },
+      { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", environment: false, lastHit: null, phase: 2 },
+      { tSeconds: 65.4, job: "WhiteMage", ability: "サイクロニックブレイク", environment: false, lastHit: null, phase: 2 },
     ],
     phaseTransitions: [
       { id: 1, tSeconds: 0 },
       { id: 2, tSeconds: 60 },
     ],
-    wipe: { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", environment: false, cluster: 2, total: 2, phase: 2 },
+    wipe: { tSeconds: 61, job: "Paladin", ability: "Fulgent Blade", environment: false, lastHit: null, cluster: 2, total: 2, phase: 2 },
     teamNotes: [
       { tag: "mit-missing", note: "バリア忘れ" },
       { tag: "discard", note: null },
@@ -575,17 +575,18 @@ try {
     job: "Scholar",
     ability: "ダークウォタガ",
     environment: false,
+    lastHit: null,
     cluster: 2,
     total: 3,
     phase: 2,
   });
   check(
-    "4 本目: 死亡ごとのフェーズ (技名が無い死亡は null で、環境の印が付く)",
-    p1.get(`${A}:4`).deathEvents.map((d) => [d.tSeconds, d.ability, d.environment, d.phase]),
+    "4 本目: 死亡ごとのフェーズ (技名が無い死亡は null で、環境の印と、最後に受けた技が別の欄に付く)",
+    p1.get(`${A}:4`).deathEvents.map((d) => [d.tSeconds, d.ability, d.environment, d.lastHit, d.phase]),
     [
-      [100, "ダークウォタガ", false, 2],
-      [104, null, true, 2],
-      [130, "アク・モーン", false, 3],
+      [100, "ダークウォタガ", false, null, 2],
+      [104, null, true, "バーンアウト", 2],
+      [130, "アク・モーン", false, null, 3],
     ],
   );
   check(

@@ -3,7 +3,6 @@ import { createRedisSwr, type SwrFetched } from "./redis-swr";
 import { hashArg, nextSwrDeps } from "./redis-swr-next";
 import { SWR_NAMESPACE } from "./redis-swr-store";
 import { safeFetch } from "./safe-fetch";
-import type { StoredDeathEvent } from "@/lib/fflogs-fight-detail";
 import {
   XIVAPI_MAX_MISSING_RETRIES,
   XIVAPI_ROWS_PER_REQUEST,
@@ -14,6 +13,7 @@ import {
   parseActionSheetRows,
   parseMissingRowId,
   type ActionNameLang,
+  type NamedAbility,
 } from "@/lib/xivapi-actions";
 
 /**
@@ -198,11 +198,11 @@ export async function resolveActionNames(
 }
 
 /**
- * 死亡イベント列の致命技に、その言語の名前を付ける (in place)。
+ * 技の列 (死亡の致命技・最後の被弾) に、その言語の名前を付ける (in place)。
  * 既に入っている / ID 無し / 解決失敗はそのまま。
  */
 export async function attachAbilityNames(
-  events: StoredDeathEvent[],
+  events: NamedAbility[],
   lang: ActionNameLang = "ja",
   deadlineAtMs: number = Number.POSITIVE_INFINITY,
 ): Promise<number> {
@@ -220,7 +220,7 @@ export async function attachAbilityNames(
  * ときに残るのが日本語側になるようにしたい (この固定の既定言語)。
  */
 export async function attachBothAbilityNames(
-  events: StoredDeathEvent[],
+  events: NamedAbility[],
   deadlineAtMs: number = Number.POSITIVE_INFINITY,
 ): Promise<number> {
   const ja = await attachAbilityNames(events, "ja", deadlineAtMs);

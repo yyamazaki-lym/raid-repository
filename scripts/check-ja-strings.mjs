@@ -61,6 +61,7 @@ const BASELINE = [
   ["src/lib/loot-weekly.ts", 3, "A", "LOOT_WEEKLY_STATUSES = DB に入る値 (未消化 / 消化済 / 辞退)"],
   ["src/components/portal/loot-extras.tsx", 3, "A", "同じ値との比較 (アイコン / 未消化人数の集計)"],
   ["src/lib/supabase/loot-extras.ts", 3, "A", "同じ値の既定値 + ロスター外メンバーの表示名フォールバック"],
+  ["src/lib/fflogs-fight-detail.ts", 1, "A", "FFLogs が返す通常攻撃の名前 '攻撃' との突き合わせ (最後に受けた技を選ぶときに飛ばす)"],
   ["src/lib/clear-detection.ts", 5, "A", "シートのタイトル / 層名の解析パターン"],
   ["src/lib/sheet-csv.ts", 5, "A", "Google Sheets の列見出しとの突き合わせ"],
   ["src/lib/schedule/parse.ts", 3, "A", "character-sheets の出力書式の解析 ('■コメント' 等)"],

@@ -283,6 +283,125 @@ try {
   check("ID だけある技は不明", [m.formatWipeLabel(nameless({ id: 26814 })), m.deathCauseLabel(nameless({ id: 26814 }), "en")], ["UNK ← 不明", "Unknown"]);
   check("locale 省略時は日本語", m.formatWipeLabel(wipe, "ja"), "PLD ← アク・モーン +1");
 
+  // 2026-12-24: 敵の技でない死亡の「最後に受けた技」。Deaths の表の形は公開実装の型
+  // から取ったもの (実物の応答は本番の同期で確かめる)。
+  console.log("\n[最後に受けた技 (推定)]");
+  {
+    const env = (t, job) => ({ t, job, ability: null });
+    const ev = (timestamp, name, guid, extra = {}) => ({ timestamp, type: "damage", ability: { name, guid, type: 1024 }, amount: 90887, ...extra });
+    const row = (fight, timestamp, icon, events, extra = {}) => ({ name: "Alice", id: 3, type: icon, icon, fight, timestamp, events, ...extra });
+    const run = (deaths, entries, { id = 8, start = START, end = END } = {}) => {
+      const list = deaths.map((d) => ({ ...d }));
+      const stats = m.attachLastHits([{ id, startMs: start, endMs: end, deaths: list }], { data: { entries } });
+      return { hits: list.map((d) => d.hit ?? null), stats };
+    };
+    const one = (events, extra) => run([env(200_000, "Bard")], [row(8, START + 200_000, "Bard", events, extra)]).hits[0];
+    const AT = START + 200_000;
+
+    check("いちばん新しい被弾を採る (並びは新しい順でも古い順でもよい)", [
+      one([ev(AT - 2_100, "光の津波", 40187), ev(AT - 6_000, "光の波動", 40186)]),
+      one([ev(AT - 6_000, "光の波動", 40186), ev(AT - 2_100, "光の津波", 40187)]),
+    ], [
+      { ability: "光の津波", id: 40187, gap: 2_100 },
+      { ability: "光の津波", id: 40187, gap: 2_100 },
+    ]);
+    check("通常攻撃・継続ダメージ・味方から・回復は飛ばして、その前の技を採る", [
+      one([ev(AT - 500, "攻撃", 40099), ev(AT - 3_000, "バーンアウト", 40150)])?.ability,
+      one([ev(AT - 500, "Attack", 7), ev(AT - 3_000, "Burnout", 40150)])?.ability,
+      one([ev(AT - 500, "ペイン", 1000001, { tick: true }), ev(AT - 3_000, "バーンアウト", 40150)])?.ability,
+      one([ev(AT - 500, "何か", 5, { sourceIsFriendly: true }), ev(AT - 3_000, "バーンアウト", 40150)])?.ability,
+      one([ev(AT - 500, "ケアルラ", 135, { type: "heal" }), ev(AT - 3_000, "バーンアウト", 40150)])?.ability,
+    ], ["バーンアウト", "Burnout", "バーンアウト", "バーンアウト", "バーンアウト"]);
+    check("10 秒より前の被弾・死亡より後の被弾・被弾なしは付けない", [
+      one([ev(AT - 10_000, "ぎりぎり", 9)])?.gap,
+      one([ev(AT - 10_001, "前の場面", 9)]),
+      one([ev(AT + 1, "後", 9)]),
+      one([]),
+      one(undefined),
+    ], [10_000, null, null, null, null]);
+    check("致命の一撃の名前がある行には付けない (空の欄は「無い」と同じ)", [
+      one([ev(AT - 1_000, "光の津波", 1)], { killingBlow: { name: "アク・モーン", guid: 2 } }),
+      one([ev(AT - 1_000, "光の津波", 1)], { killingBlow: {} })?.ability,
+      one([ev(AT - 1_000, "光の津波", 1)], { killingBlow: null })?.ability,
+    ], [null, "光の津波", "光の津波"]);
+    check(
+      "同じ pull・近い時刻・同じジョブの行だけに当てる",
+      [
+        run([env(200_000, "Bard")], [row(9, AT, "Bard", [ev(AT - 1, "別の pull", 1)])]).stats.matched,
+        run([env(200_000, "Bard")], [row(8, AT, "Dancer", [ev(AT - 1, "別の人", 1)])]).stats.matched,
+        run([env(200_000, "Bard")], [row(8, AT + 3_001, "Bard", [ev(AT, "離れた時刻", 1)])]).stats.matched,
+        run([env(200_000, "Dark Knight")], [row(8, AT + 2_000, "DarkKnight", [ev(AT, "同じ死亡", 1)])]).stats.matched,
+      ],
+      [0, 0, 0, 1],
+    );
+    check(
+      "同じジョブが続けて落ちても、1 行は 1 つの死亡にだけ使う",
+      run(
+        [env(200_000, "Bard"), env(201_000, "Bard")],
+        [row(8, AT + 1_000, "Bard", [ev(AT, "後の技", 2)]), row(8, AT, "Bard", [ev(AT - 1_000, "先の技", 1)])],
+      ).hits.map((h) => h?.ability),
+      ["先の技", "後の技"],
+    );
+    check(
+      "敵の技の死亡には付けない (数にも入れない)",
+      run([{ t: 200_000, job: "Bard", ability: "アク・モーン" }, { t: 200_000, job: "Bard", ability: null, id: 26814 }], [row(8, AT, "Bard", [ev(AT - 1, "光の津波", 1)])]),
+      { hits: [null, null], stats: { environment: 0, entries: 1, matched: 0, hinted: 0 } },
+    );
+    // 1 本目の pull (開始 43 秒) で、行が pull 相対で返っても、レポート相対で返っても当たる。
+    const first = { id: 1, start: 43_000, end: 560_000 };
+    check(
+      "時刻がレポート相対でも pull 相対でも当たる (pull 相対は fight の番号があるときだけ)",
+      [
+        run([env(100_000, "Bard")], [row(1, 143_000, "Bard", [ev(142_000, "A", 1)])], first).hits[0]?.gap,
+        run([env(100_000, "Bard")], [row(1, 100_000, "Bard", [ev(99_000, "A", 1)])], first).hits[0]?.gap,
+        run([env(100_000, "Bard")], [row(undefined, 143_000, "Bard", [ev(142_000, "A", 1)])], first).hits[0]?.gap,
+        run([env(100_000, "Bard")], [row(undefined, 100_000, "Bard", [ev(99_000, "A", 1)])], first).stats.matched,
+      ],
+      [1_000, 1_000, 1_000, 0],
+    );
+    check(
+      "形が違う応答では何も付けず、落ちない",
+      [null, "x", {}, { data: null }, { data: { entries: {} } }, { data: { entries: [null, 3, {}] } }].map(
+        (raw) => m.attachLastHits([{ id: 8, startMs: START, endMs: END, deaths: [env(1, "Bard")] }], raw).hinted,
+      ),
+      [0, 0, 0, 0, 0, 0],
+    );
+    const shape = m.describeDeathTable({ data: { entries: [row(8, AT, "Bard", [ev(AT - 1, "光の津波", 1)])] } });
+    check(
+      "ログに残す形の文は欄の名前だけ (プレイヤー名と技名は出ない)",
+      [shape, /Alice|光の津波/.test(shape), m.describeDeathTable(null), m.describeDeathTable({ data: { entries: [] } })],
+      ["entry name,id,type,icon,fight,timestamp,events / events array(1) timestamp,type,ability,amount", false, "table null", "table data"],
+    );
+
+    const hit = { ability: "Luminous Hammer", id: 40187, ja: "光の津波", gap: 2_100 };
+    const saved = m.asDeathEvents(JSON.parse(JSON.stringify([
+      { t: 200_000, job: "Bard", ability: null, hit },
+      { t: 201_000, job: "Bard", ability: null, hit: { ability: "", gap: 1 } },
+      { t: 202_000, job: "Bard", ability: null, hit: { ability: "x" } },
+      { t: 203_000, job: "Bard", ability: null, hit: "x" },
+    ])));
+    check("保存した形を読み戻せる (欠けた形は捨てる)", saved.map((d) => d.hit ?? null), [hit, null, null, null]);
+    const w1 = m.summarizeWipe(saved, null, false);
+    check("ワイプ要約に入る / 敵の技の死亡に付いていても出さない", [
+      w1.hit ?? null,
+      m.summarizeWipe([{ t: 1, job: "Bard", ability: "A", hit }], null, false).hit ?? null,
+    ], [hit, null]);
+    check("ラベルは死因と分けて添える (日英)", [m.formatWipeLabel(w1), m.formatWipeLabel(w1, "en"), m.lastHitNote(null)], [
+      "BRD ← 環境 (落下など)・推定: 光の津波 +3",
+      "BRD ← Environment (falls etc.) · last hit: Luminous Hammer +3",
+      "",
+    ]);
+    const c = (ability, h) => ({ t: 0, job: null, ability, cluster: 1, total: 1, phase: null, ...(h ? { hit: { ability: h, gap: 1 } } : {}) });
+    check(
+      "集計の名前と件数は「環境」のまま変えず、内訳を別に添える",
+      m.wipeCauseCounts([c(null, "光の津波"), c(null, "バーンアウト"), c(null, "光の津波"), c(null), c("アク・モーン")]),
+      [
+        { ability: "環境 (落下など)", count: 4, hits: [{ ability: "光の津波", count: 2 }, { ability: "バーンアウト", count: 1 }] },
+        { ability: "アク・モーン", count: 1 },
+      ],
+    );
+  }
+
   console.log("\n[ジョブ略称]");
   check("既知", m.jobAbbr("Pictomancer"), "PCT");
   check("スペース入り", m.jobAbbr("Dark Knight"), "DRK");

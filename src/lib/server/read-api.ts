@@ -511,6 +511,11 @@ export type PullRecord = {
         ability: string | null;
         /** 敵の技でない死亡 (落下など)。true のとき `ability` は null。 */
         environment: boolean;
+        /**
+         * `environment` の死亡の直前に受けた技 (日本語優先)。**死因ではなく**、
+         * どの場面で落ちたかの推定の手がかり。分からなければ null。
+         */
+        lastHit: string | null;
         phase: number | null;
       }[]
     | null;
@@ -526,6 +531,8 @@ export type PullRecord = {
     ability: string | null;
     /** 最初の死亡が、敵の技でない死亡 (落下など) か。 */
     environment: boolean;
+    /** `environment` のとき、直前に受けた技 (推定の手がかり)。 */
+    lastHit: string | null;
     cluster: number;
     total: number;
     phase: number | null;
@@ -827,6 +834,7 @@ export async function listPulls(input: {
                 // (`progress-summary` の recentDeaths と同じ選び方)。
                 ability: deathAbilityLabel(d, "ja"),
                 environment: isEnvironmentDeath(d),
+                lastHit: d.hit && isEnvironmentDeath(d) ? deathAbilityLabel(d.hit, "ja") : null,
                 phase: phaseAt(transitions, d.t),
               })),
       phaseTransitions: transitions
@@ -838,6 +846,7 @@ export async function listPulls(input: {
             job: wipe.job,
             ability: deathAbilityLabel(wipe, "ja"),
             environment: isEnvironmentDeath(wipe),
+            lastHit: wipe.hit ? deathAbilityLabel(wipe.hit, "ja") : null,
             cluster: wipe.cluster,
             total: wipe.total,
             phase: wipe.phase,

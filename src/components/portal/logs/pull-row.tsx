@@ -62,6 +62,7 @@ import {
   formatWipeLabel,
   jobAbbr,
   deathCauseLabel,
+  lastHitNote,
 } from "@/lib/fflogs-fight-detail";
 import {
   type FightRow,
@@ -393,7 +394,7 @@ export function PullRow({
         // L-7 (2026-09-08): 技名は表示言語で選ぶ (`ja` / `en` が入っていれば
         // それ、無ければ FFLogs が返した名前)。
         const wipeAbility = fight.wipe
-          ? deathCauseLabel(fight.wipe, locale)
+          ? deathCauseLabel(fight.wipe, locale) + lastHitNote(fight.wipe.hit, locale)
           : null;
         const wipeChip = fight.wipe ? (
           <span
@@ -411,7 +412,8 @@ export function PullRow({
               ` / ${jobAbbr(fight.wipe.job)}` +
               (wipeAbility ? ` ← ${wipeAbility}` : "") +
               (fight.wipe.cluster > 1 ? m.logs.wipeCluster(fight.wipe.cluster) : "") +
-              m.logs.wipeDeaths(fight.wipe.total)
+              m.logs.wipeDeaths(fight.wipe.total) +
+              (fight.wipe.hit ? `\n${m.logs.lastHitHint}` : "")
             }
           >
             <Skull className="h-2.5 w-2.5 shrink-0 opacity-80" aria-hidden />
