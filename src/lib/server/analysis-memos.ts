@@ -13,6 +13,7 @@ import {
   memberNamesIn,
   parseAnalysisMemoInput,
   readStoredFindings,
+  searchAnalysisMemo,
   storedAnalysisMemoPeriod,
   sumAnalysisMemoStats,
   type AnalysisFinding,
@@ -23,9 +24,13 @@ import {
   type AnalysisMemoStatus,
 } from "@/lib/analysis-memo";
 import { chunk, fetchAllPages } from "@/lib/fetch-all-pages";
+import { pullKey } from "@/lib/fflogs-duplicate-pulls";
+import { buildVideoTimestampUrl } from "@/lib/fflogs-url";
 import { jstYmdString } from "@/lib/jst-date";
 import { ReadApiInputError, ReadApiScopeError, type PageParams } from "@/lib/read-api-input";
+import { fetchReportVideoLinks } from "@/lib/supabase/fflogs-fights";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { isBeforeVideoStart, videoSecondsForPull } from "@/lib/video-sync";
 import { autoPublishAnalysisMemo } from "./analysis-memo-auto-publish";
 import {
   contentIdBySlug,
@@ -34,6 +39,7 @@ import {
   type ContentScope,
 } from "./api-content-scope";
 import type { ApiKeyPrincipal } from "./api-keys";
+import { readCategoryPullStarts } from "./category-pull-starts";
 import { listPracticeSessions, readPage } from "./read-api";
 
 /**
@@ -58,6 +64,8 @@ const NAME_WARNING_MAX = 10;
 const APPROVED_PAGE = 30;
 /** 管理者に出す、公開していないメモの数 (新しい順)。 */
 const ARCHIVED_LIMIT = 30;
+/** 探した結果に出す数 (新しい対象の順)。 */
+const SEARCH_LIMIT = 50;
 
 type Row = Record<string, unknown>;
 
@@ -458,6 +466,45 @@ export async function readOlderAnalysisMemos(
   return approvedPage(input.categoryId, input.group, input.offset);
 }
 
+/** 探した語が出てくる分析。`findings` は、その語が出てくる項目だけ。 */
+export type AnalysisMemoHit = {
+  memo: AnalysisMemoMeta;
+  findings: AnalysisFinding[];
+  /** 補足の長文にだけ出てくる (題名・要約・項目には無い)。 */
+  bodyOnly: boolean;
+};
+
+/**
+ * 公開中のメモを、技名などの語で探す (週次と日次をまぜて、新しい対象の順)。
+ * 見ている人のロールでは見られないコンテンツなら null。
+ */
+export async function searchAnalysisMemos(
+  input: { categoryId: string; query: string },
+  viewerRoles: readonly string[],
+): Promise<{ hits: AnalysisMemoHit[]; total: number } | null> {
+  const scope = await loadContentScope(viewerRoles);
+  if (!scope.visible.some((c) => c.id === input.categoryId)) return null;
+  const supabase = createSupabaseServiceRoleClient();
+  // 項目 (jsonb の中の文) も探すので、読んでから当てる (外部連携の `q` と同じ)。
+  const { rows, error } = await fetchAllPages(async (from, to) =>
+    supabase
+      .from(TABLE)
+      .select(`${META_COLUMNS}, findings, body`)
+      .eq("category_id", input.categoryId)
+      .eq("status", "approved")
+      .order("subject_key", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  if (error) throw new Error(error.message);
+  const hits = (rows as unknown as Row[]).flatMap((row) => {
+    const hit = searchAnalysisMemo(contentOf(row), input.query);
+    return hit ? [{ memo: toMeta(row), ...hit }] : [];
+  });
+  return { hits: hits.slice(0, SEARCH_LIMIT), total: hits.length };
+}
+
 /**
  * 練習ログのカードの初期値。**呼ぶ側がコンテンツの閲覧の可否と、管理者かどうかを
  * 確かめてから**渡す (service role で読むので、ここでは絞られない)。
@@ -502,8 +549,22 @@ export async function fetchAnalysisMemoOverview(
   }
 }
 
+/** 根拠の pull が始まる場面から、動画を開くリンク。 */
+export type EvidenceVideo = {
+  id: string;
+  href: string;
+  /** 表示名 (無ければ、画面が「動画 1」のように番号で出す)。 */
+  label: string | null;
+  /** そのログに紐づいた動画の何本目か (練習ログの行と同じ番号)。 */
+  nth: number;
+  /** 動画の中の時刻 (秒)。 */
+  seconds: number;
+};
+
 export type AnalysisMemoDetail = {
   findings: AnalysisFinding[];
+  /** 根拠の pull の動画。鍵は `pullKey`。動画の無い pull は入らない。 */
+  videos: Record<string, EvidenceVideo[]>;
   body: string | null;
   /** 承認のときに「見た内容」を照合する値。下書きを見る管理者にだけ渡す。 */
   contentHash: string | null;
@@ -559,6 +620,42 @@ export async function readStoredAnalysisMemo(
   };
 }
 
+/**
+ * 根拠の pull から、その場面の動画へのリンクを作る。秒数は練習ログの行
+ * (`pull-row.tsx`) と同じ式で、**URL は練習ログに登録してある動画だけ**から組む (AI の
+ * 文に URL があっても使わない)。録画が始まる前の pull は、押してもその場面が出ない
+ * ので載せない。
+ *
+ * 補助なので、読めなければ動画なしで返す。
+ */
+async function evidenceVideos(
+  categoryId: string,
+  findings: readonly AnalysisFinding[],
+): Promise<Record<string, EvidenceVideo[]>> {
+  const evidence = findings.flatMap((f) => f.evidence);
+  if (evidence.length === 0) return {};
+  const db = createSupabaseServiceRoleClient();
+  const links = await fetchReportVideoLinks([...new Set(evidence.map((e) => e.reportCode))], db);
+  // 動画の無いログだけなら、pull の一覧は読まない。
+  if (Object.keys(links).length === 0) return {};
+  const starts = await readCategoryPullStarts(db, categoryId);
+  if (!starts) throw new Error("pull start times unreadable");
+  const startOf = new Map(starts.pulls.map((p) => [pullKey(p), p.startMs]));
+  const out: Record<string, EvidenceVideo[]> = {};
+  for (const e of evidence) {
+    const start = startOf.get(pullKey(e));
+    const first = starts.spans.get(e.reportCode)?.firstStartMs;
+    if (start === undefined || first === undefined) continue;
+    const videos = (links[e.reportCode] ?? []).flatMap((v, i) => {
+      const seconds = videoSecondsForPull(v.offsetSeconds, start, first);
+      const href = isBeforeVideoStart(seconds) ? null : buildVideoTimestampUrl(v.videoUrl, seconds);
+      return href ? [{ id: v.id, href, label: v.label, nth: i + 1, seconds }] : [];
+    });
+    if (videos.length > 0) out[pullKey(e)] = videos;
+  }
+  return out;
+}
+
 /** 開いたときに読む中身。見られないときは null。 */
 export async function readAnalysisMemoDetail(
   id: string,
@@ -570,7 +667,7 @@ export async function readAnalysisMemoDetail(
   const content = contentOf(row);
   const period = storedAnalysisMemoPeriod(row.kind as string, row.subject_key as string);
   const forReview = viewer.isAdmin && row.status === "draft";
-  const [stats, memberNames] = await Promise.all([
+  const [stats, memberNames, videos] = await Promise.all([
     period
       ? periodStats(scope, slug, period).catch((err) => {
           console.warn("[analysis-memos] 期間の数字を数えられない:", err);
@@ -586,9 +683,14 @@ export async function readAnalysisMemoDetail(
           },
         )
       : [],
+    evidenceVideos(row.category_id as string, content.findings).catch((err) => {
+      console.warn("[analysis-memos] 根拠の動画を読めない:", err);
+      return {};
+    }),
   ]);
   return {
     findings: content.findings,
+    videos,
     body: content.body,
     contentHash: forReview ? (row.content_hash as string) : null,
     memberNames,

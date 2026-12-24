@@ -79,6 +79,7 @@ const BASELINE = [
 
   // ── C. Discord に送る文 ─────────────────────────────────────────────
   ["src/lib/logs-notify.ts", 6, "C", "練習ログのイベント通知。送信先は日本語コミュニティの Discord"],
+  ["src/lib/analysis-memo-notice.ts", 3, "C", "AI の分析を公開したときの Discord 投稿 (2026-12-24)。Discord 投稿は日本語固定の運用で、本文 (題名・要約) も AI が書いた日本語"],
   ["src/lib/logs-weekly-summary.ts", 27, "C", "練習ログの週のまとめ (C-4)。Discord 投稿は日本語固定の運用 (cron-status.ts と同じ)。設定のプレビューも同じ文面を見せる"],
   ["src/app/api/discord/interactions/route.ts", 3, "C", "Discord の回答ボタン (W-21) を押した本人への返事。Discord 投稿は日本語固定の運用"],
   ["src/lib/discord-interactions.ts", 1, "A", "出欠の記号 '〇' (○ の異体)。ボタンの色を決める突き合わせ"],

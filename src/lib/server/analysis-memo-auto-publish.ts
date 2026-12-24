@@ -7,6 +7,7 @@ import {
 } from "@/lib/analysis-memo";
 import { readAppSettingStrict } from "@/lib/supabase/app-settings";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/server";
+import { announceAnalysisMemo } from "./analysis-memo-notify";
 
 /**
  * 届いた分析メモの自動の公開 (2026-12-23)。
@@ -69,6 +70,7 @@ export async function autoPublishAnalysisMemo(input: {
       p_reviewer_id: AUTO_PUBLISH_REVIEWER,
     });
     if (error || data !== "ok") throw new Error(error?.message ?? `approve_analysis_memo: ${String(data)}`);
+    announceAnalysisMemo(input.id);
     return { published: true, heldBecause: null };
   } catch (err) {
     console.warn("[analysis-memos] 自動で公開できない (下書きのまま残す):", err);

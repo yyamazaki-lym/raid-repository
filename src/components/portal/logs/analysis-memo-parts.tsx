@@ -3,13 +3,15 @@
  */
 "use client";
 
-import { useState } from "react";
-import { ArrowDown, ArrowUp, ExternalLink } from "lucide-react";
+import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ExternalLink, Film } from "lucide-react";
 import { countPercent, type AnalysisFinding } from "@/lib/analysis-memo";
-import { splitAnalysisText } from "@/lib/analysis-memo-text";
+import { splitAnalysisText, splitByQuery } from "@/lib/analysis-memo-text";
+import { pullKey } from "@/lib/fflogs-duplicate-pulls";
 import { phaseTextToneClass } from "@/lib/fflogs-progress";
-import { buildFflogsReportUrl } from "@/lib/fflogs-url";
+import { buildFflogsReportUrl, formatClock } from "@/lib/fflogs-url";
 import { useMessages } from "@/lib/i18n/client";
+import type { EvidenceVideo } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
 import { pullNoteTagLabel } from "./pull-detail-panel";
 
@@ -29,11 +31,31 @@ export const FINDING_FRAME: Record<AnalysisFinding["type"], string> = {
   next: "border-l-2 border-sky-400/60 pl-2.5",
 };
 
+const QueryContext = createContext("");
+
+/** この中の AI の文で、探した語に印を付ける。 */
+export function MarkedQuery({ value, children }: { value: string; children: ReactNode }) {
+  return <QueryContext value={value}>{children}</QueryContext>;
+}
+
 /**
  * AI の文。フェーズに練習ログと同じ色を、割合に太さを付ける。**文字としてだけ**出す
  * (HTML・Markdown・URL は解釈しない。切り分けは `analysis-memo-text.ts`)。
  */
 export function AnalysisText({ text }: { text: string }) {
+  const query = useContext(QueryContext);
+  return splitByQuery(text, query).map((s, i) =>
+    s.hit ? (
+      <mark key={i} className="rounded-[2px] bg-amber-300/25 px-0.5 text-inherit">
+        {s.text}
+      </mark>
+    ) : (
+      <Fragment key={i}>{coloredParts(s.text)}</Fragment>
+    ),
+  );
+}
+
+function coloredParts(text: string) {
   return splitAnalysisText(text).map((p, i) =>
     p.phase !== undefined ? (
       <span key={i} className={cn("font-semibold", phaseTextToneClass(p.phase))}>
@@ -113,8 +135,17 @@ function CountLine({
   );
 }
 
-/** 根拠の pull への FFLogs のリンク。 */
-export function FindingEvidence({ finding }: { finding: AnalysisFinding }) {
+/**
+ * 根拠の pull への FFLogs のリンクと、その pull が始まる場面から動画を開くリンク
+ * (動画が登録してある pull だけ。URL はサーバーが、登録してある動画から組んだもの)。
+ */
+export function FindingEvidence({
+  finding,
+  videos,
+}: {
+  finding: AnalysisFinding;
+  videos: Record<string, EvidenceVideo[]>;
+}) {
   const t = useMessages().logsAnalysis;
   if (finding.evidence.length === 0) return null;
   // 同じ番号が別のログにもあるので、2 本以上のログにまたがるときだけ頭を付ける。
@@ -123,19 +154,53 @@ export function FindingEvidence({ finding }: { finding: AnalysisFinding }) {
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
       {t.evidence}:
       {finding.evidence.map((e) => (
-        <a
-          key={`${e.reportCode}:${e.fightId}`}
-          href={buildFflogsReportUrl(e.reportCode, e.fightId)}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={t.evidenceLinkTitle(e.reportCode, e.fightId)}
-          className="inline-flex items-center gap-0.5 font-mono text-[var(--neon-cyan)] tabular-nums underline underline-offset-2 hover:text-foreground"
-        >
-          {manyReports ? `${e.reportCode.slice(0, 4)}…` : ""}#{e.fightId}
-          <ExternalLink className="h-2.5 w-2.5 shrink-0" aria-hidden />
-        </a>
+        // pull と動画は、狭い画面でも別の行に分けない。
+        <span key={pullKey(e)} className="inline-flex items-center gap-1 whitespace-nowrap">
+          <a
+            href={buildFflogsReportUrl(e.reportCode, e.fightId)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t.evidenceLinkTitle(e.reportCode, e.fightId)}
+            className="inline-flex items-center gap-0.5 font-mono text-[var(--neon-cyan)] tabular-nums underline underline-offset-2 hover:text-foreground"
+          >
+            {manyReports ? `${e.reportCode.slice(0, 4)}…` : ""}#{e.fightId}
+            <ExternalLink className="h-2.5 w-2.5 shrink-0" aria-hidden />
+          </a>
+          {videos[pullKey(e)]?.map((v, _, all) => (
+            <EvidenceVideoLink key={v.id} video={v} fightId={e.fightId} numbered={all.length > 1} />
+          ))}
+        </span>
       ))}
     </p>
+  );
+}
+
+/** 色は、練習ログの pull の行の動画と同じ。 */
+function EvidenceVideoLink({
+  video: v,
+  fightId,
+  numbered,
+}: {
+  video: EvidenceVideo;
+  fightId: number;
+  /** 動画が 2 本以上あるときだけ、何本目かを出す。 */
+  numbered: boolean;
+}) {
+  const m = useMessages();
+  const name = v.label?.trim() || m.logs.videoNth(v.nth);
+  const label = m.logsAnalysis.evidenceVideoTitle(fightId, name, formatClock(v.seconds));
+  return (
+    <a
+      href={v.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={label}
+      aria-label={label}
+      className="inline-flex items-center gap-0.5 rounded-sm border border-violet-400/45 bg-violet-400/10 px-1 py-0.5 font-mono text-violet-200 tabular-nums transition-colors hover:bg-violet-400/20"
+    >
+      <Film className="h-2.5 w-2.5 shrink-0" aria-hidden />
+      {numbered ? v.nth : null}
+    </a>
   );
 }
 

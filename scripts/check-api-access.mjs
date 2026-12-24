@@ -17,6 +17,7 @@
  *   9. 日付メモは、スケジュールにある日だけ・画面と同じ上限
  *  10. 分析メモは、下書きで受ける。根拠の pull が無ければ断り、下書きは自分の分だけ
  *      読める。公開は、ポータルの設定が自動で確かめを通ったときか、管理者の画面の操作だけ
+ *      (根拠の動画・技名で探す・Discord への投稿は 10 節の後ろ)
  *  11. 対照: 直した所を元に戻した写しで、上の結果が変わる
  *  12. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
  *      動きは PGlite で実際の schema.sql を流して確かめた (PR に結果を残した)
@@ -50,8 +51,11 @@ const STUBS = {
     'export async function createClient() { throw new Error("cookie の client は使わない"); }',
     "",
   ].join("\n"),
-  "src/lib/supabase/app-settings.ts":
-    "export async function readAppSettingStrict(key) { return globalThis.__api.setting(key); }\n",
+  "src/lib/supabase/app-settings.ts": [
+    "export async function readAppSettingStrict(key) { return globalThis.__api.setting(key); }",
+    'export async function fetchAppSettings() { throw new Error("使わない"); }',
+    "",
+  ].join("\n"),
   "src/lib/rate-limit.ts":
     "export async function checkRateLimit(...a) { return globalThis.__api.rateLimit(...a); }\n",
   "src/lib/schedule/next-session.ts":
@@ -92,6 +96,7 @@ const ENTRIES = {
   analysis: "src/app/api/v1/analysis-memos/route.ts",
   memoActions: "src/lib/server/analysis-memo-actions.ts",
   memoStore: "src/lib/server/analysis-memos.ts",
+  memoNotify: "src/lib/server/analysis-memo-notify.ts",
 };
 
 /** 口から import をたどって JS を出し、読み込む。`patches` は { パス: 書き換える関数 }。 */
@@ -1136,6 +1141,161 @@ try {
     );
   }
 
+  // 根拠の pull の動画。秒数 = オフセット + (その pull の開始 − ログの最初の pull の開始)。
+  const CODE = "OPEN0000000000001";
+  const videoRow = (id, over) => ({ id, report_code: CODE, video_url: "https://youtu.be/open", offset_seconds: 0, label: null, sort_order: 0, updated_at: ago(1), ...over });
+  const videoTables = (over = {}) => memoTables({
+    fflogs_fights: [
+      fight(CODE, "c-open", { start_ms: 100_000, end_ms: 160_000 }),
+      fight(CODE, "c-open", { fight_id: 2, start_ms: 400_500, end_ms: 460_000 }),
+      // 同じログに先に入っていた、別のコンテンツの pull (基準にしない)。
+      fight(CODE, "c-other", { fight_id: 9, start_ms: 1_000, end_ms: 61_000 }),
+    ],
+    analysis_memos: [memoRow(MEMO.approved, { findings: [{ ...FINDING, text: "https://evil.example/x を見て", evidence: [{ type: "pull", reportCode: CODE, fightId: 1 }, { type: "pull", reportCode: CODE, fightId: 2 }] }] })],
+    fflogs_report_videos: [
+      videoRow("v1", { offset_seconds: 30, label: "前半" }),
+      videoRow("v2", { video_url: "https://youtu.be/late", offset_seconds: -200, sort_order: 1 }),
+      videoRow("v3", { video_url: "javascript:alert(1)", sort_order: 2 }),
+      videoRow("v4", { report_code: "ELSE0000000000001", video_url: "https://youtu.be/else" }),
+    ],
+    ...over,
+  });
+  const videosOf = async (mods, tables, over = {}) => {
+    const { db } = stage(tables, { ...NOT_ADMIN, ...over });
+    const r = await mods.memoActions.fetchAnalysisMemoDetailAction(MEMO.approved);
+    return { ok: r.ok, videos: r.detail?.videos, read: db.log.map((q) => q.table) };
+  };
+  {
+    const got = await videosOf(real, videoTables());
+    const short = (list) => (list ?? []).map((v) => [v.href, v.nth, v.label, v.seconds]);
+    check("根拠の pull に、始まる場面からの動画を付ける (練習ログの行と同じ秒数)", [short(got.videos[`${CODE}:1`]), short(got.videos[`${CODE}:2`])], [
+      [["https://youtu.be/open?t=30s", 1, "前半", 30]],
+      [["https://youtu.be/open?t=330s", 1, "前半", 330.5], ["https://youtu.be/late?t=100s", 2, null, 100.5]],
+    ]);
+    check("  └ 録画が始まる前の pull・http でない URL・ほかのログの動画・AI の文の URL は出さない", /late.*OPEN0000000000001:2|javascript|else|evil/.test(JSON.stringify(got.videos)), false);
+    const none = await videosOf(real, videoTables({ fflogs_report_videos: [] }));
+    check("  └ 動画の無いログなら、空で返す", [none.ok, none.videos], [true, {}]);
+    const broken = await videosOf(real, videoTables(), { db: { fail: (q) => q.table === "fflogs_report_videos" } });
+    check("  └ 動画を読めなくても、分析は読める", [broken.ok, broken.videos], [true, {}]);
+  }
+
+  // 技名などで探す。
+  const find = async (mods, query, over = {}) => {
+    const { db } = stage(backfill(), over);
+    db.tables.analysis_memos.push(
+      memoRow("ability", { category_id: OPEN, subject_key: "2026-12-15", findings: [{ ...FINDING, text: "光の波動で崩れる" }, FINDING] }),
+      memoRow("body", { category_id: OPEN, kind: "session-review", subject_key: "2026-12-16", body: "補足: 光の波動の後" }),
+      memoRow("wait", { category_id: OPEN, status: "draft", subject_key: "2026-12-17", title: "光の波動" }),
+      memoRow("gone", { category_id: OPEN, status: "archived", archived_reason: "withdrawn", subject_key: "2026-12-08", title: "光の波動" }),
+      memoRow("secret2", { category_id: CLOSED, title: "光の波動" }),
+    );
+    const r = await mods.memoActions.searchAnalysisMemosAction({ categoryId: OPEN, query, ...over.input });
+    return { r, queries: db.log.length };
+  };
+  {
+    const hit = (await find(real, " 光の波動 ", NOT_ADMIN)).r;
+    check(
+      "探すと、公開中の分析だけを新しい順に、語が出てくる項目だけつきで返す",
+      [hit.total, hit.hits?.map((h) => [h.memo.id, h.findings.map((f) => f.text), h.bodyOnly])],
+      [2, [["body", [], true], ["ability", ["光の波動で崩れる"], false]]],
+    );
+    const many = (await find(real, "塔の順", NOT_ADMIN)).r;
+    check("  └ 出すのは 50 件まで (総数は全部)", [many.hits?.length, many.total], [50, 106]);
+    const refused = {};
+    for (const [name, query, over] of [
+      ["空", "  "],
+      ["長すぎる", "あ".repeat(61)],
+      ["文字列でない", { a: 1 }],
+      ["ロール限定のコンテンツ", "光の波動", { input: { categoryId: CLOSED } }],
+      ["形の違うコンテンツ", "光の波動", { input: { categoryId: "x" } }],
+      ["デモのゲストの回数", "光の波動", { guest: () => "待ってください" }],
+    ]) {
+      const x = await find(real, query, { ...NOT_ADMIN, ...over });
+      refused[name] = [x.r.ok, name === "ロール限定のコンテンツ" || x.queries === 0];
+    }
+    check("  └ 断るもの (範囲を確かめる前の断りは、DB を読まない)", refused, Object.fromEntries(Object.keys(refused).map((k) => [k, [false, true]])));
+  }
+
+  // 公開したときの Discord への投稿。
+  const ON = { logs_notify_analysis_memo: "true", native_schedule_discord_notify_channel_id: "123" };
+  const NOTICE_ID = MEMO.approved;
+  const notify = async (mods, memos, { settings = ON, over = {}, status = 200 } = {}) => {
+    const sent = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      sent.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response("{}", { status });
+    };
+    process.env.DISCORD_BOT_TOKEN = "test-token";
+    process.env.NEXT_PUBLIC_SITE_URL = "https://portal.example/";
+    try {
+      stage(memoTables({ analysis_memos: memos }), { setting: (key) => ({ ok: true, value: settings[key] ?? null }), ...over });
+      return { result: await mods.memoNotify.postAnalysisMemoNotice(NOTICE_ID), sent };
+    } finally {
+      globalThis.fetch = realFetch;
+      delete process.env.DISCORD_BOT_TOKEN;
+      delete process.env.NEXT_PUBLIC_SITE_URL;
+    }
+  };
+  const PRIOR = (reason) => [memoRow(NOTICE_ID), memoRow("past", { status: "archived", archived_reason: reason })];
+  {
+    const ok = await notify(real, [memoRow(NOTICE_ID, { title: "[P4](https://evil.example) @everyone", summary: "一行目\n# 二行目" })]);
+    check("ON なら、題名・要約・練習ログへのリンクを 1 通だけ送る (メンションは飛ばさない)", [ok.result, ok.sent.length, ok.sent[0]?.url, ok.sent[0]?.body.allowed_mentions], ["posted", 1, "https://discord.com/api/v10/channels/123/messages", { parse: [] }]);
+    const lines = (ok.sent[0]?.body.content ?? "").replaceAll("\u200b", "<Z>").split("\n");
+    check("  └ AI の文は文字としてだけ・押せるのはポータルの URL だけ・項目の文は載せない", lines, [
+      "🧭 **コンテンツ c-open** の AI の分析 (週次 2026-12-15〜2026-12-21)",
+      "**\\[P4\\]\\(https:<Z>//evil.example\\) @<Z>everyone**",
+      "一行目",
+      "\\# 二行目",
+      "https://portal.example/category/open/logs",
+    ]);
+    const quiet = {
+      未設定: await notify(real, [memoRow(NOTICE_ID)], { settings: {} }),
+      設定を読めない: await notify(real, [memoRow(NOTICE_ID)], { over: { setting: () => ({ ok: false }) } }),
+      投稿先が無い: await notify(real, [memoRow(NOTICE_ID)], { settings: { logs_notify_analysis_memo: "true" } }),
+      出し直し: await notify(real, PRIOR("replaced")),
+      取り下げた後の公開: await notify(real, PRIOR("withdrawn")),
+      "1 週間より前の週": await notify(real, [memoRow(NOTICE_ID, { subject_key: "2026-12-08" })]),
+      ロール限定のコンテンツ: await notify(real, [memoRow(NOTICE_ID, { category_id: "c-hidden" })]),
+      もう取り下げた: await notify(real, [memoRow(NOTICE_ID, { status: "archived", archived_reason: "withdrawn" })]),
+      前の公開を読めない: await notify(real, [memoRow(NOTICE_ID)], { over: { db: { fail: (q) => q.table === "analysis_memos" && q.limit === 1 } } }),
+    };
+    check("送らないもの", Object.fromEntries(Object.entries(quiet).map(([k, v]) => [k, [v.result, v.sent.length]])), {
+      未設定: ["off", 0],
+      設定を読めない: ["failed", 0],
+      投稿先が無い: ["no_channel", 0],
+      出し直し: ["republished", 0],
+      取り下げた後の公開: ["republished", 0],
+      "1 週間より前の週": ["old", 0],
+      ロール限定のコンテンツ: ["restricted", 0],
+      もう取り下げた: ["not_published", 0],
+      前の公開を読めない: ["failed", 0],
+    });
+    check("  └ 前に却下しただけなら送る・Discord が断っても投げない", [(await notify(real, PRIOR("rejected"))).result, (await notify(real, [memoRow(NOTICE_ID)], { status: 403 })).result], ["posted", "failed"]);
+
+    // 呼ぶ所: 公開できたときだけ、その 1 件を知らせる。
+    const wired = await build(join(outDir, "wired"), {
+      "src/lib/server/analysis-memo-notify.ts": (s) => s.replace("after(() => postAnalysisMemoNotice(id));", "(globalThis.__announced ??= []).push(id);"),
+    });
+    const announced = async (run) => {
+      globalThis.__announced = [];
+      await run();
+      return globalThis.__announced;
+    };
+    check(
+      "知らせるのは、自動の公開と管理者の承認のとき (下書き・公開の失敗・却下では知らせない)",
+      [
+        await announced(() => publish(wired, INPUT)),
+        await announced(() => act(wired, "approveAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, review: REVIEW })),
+        await announced(() => send(wired, INPUT)),
+        await announced(() => publish(wired, INPUT, { rpc: rpcOf({ data: "changed", error: null }) })),
+        await announced(() => act(wired, "approveAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, review: REVIEW }, { rpc: () => ({ data: "changed", error: null }) })),
+        await announced(() => act(wired, "rejectAnalysisMemoAction", { id: MEMO.draft, contentHash: HASH, note: "" })),
+      ],
+      [[MEMO.draft], [MEMO.draft], [], [], [], []],
+    );
+  }
+
   // ---- 11. 対照 ----
   console.log("\n11. 対照 (直した所を元に戻した写し)");
   {
@@ -1214,6 +1374,25 @@ try {
     });
     stage(backfill());
     check("対象の日で並べない写しは、届いた順になる", (await byArrival.memoStore.fetchAnalysisMemoOverview(OPEN, false)).approved.weekly.memos[0].subject, WEEKS[0]);
+    const notice = "src/lib/server/analysis-memo-notify.ts";
+    const loud = await build(join(outDir, "loud"), {
+      [notice]: (s) => s.replace('if ((before.data ?? []).length > 0) return "republished";', "").replace('.length > 0) return "restricted";', '.length > 99) return "restricted";').replace("|| !isRecentPeriod(period, jstYmdString(new Date()))", ""),
+    });
+    check(
+      "確かめを外した写しは、出し直し・ロール限定・昔の週も投稿する",
+      [(await notify(loud, PRIOR("replaced"))).result, (await notify(loud, [memoRow(NOTICE_ID, { category_id: "c-hidden" })])).result, (await notify(loud, [memoRow(NOTICE_ID, { subject_key: "2026-12-08" })])).result],
+      ["posted", "posted", "posted"],
+    );
+    const anyFind = await build(join(outDir, "any-find"), {
+      [store]: (s) => s.replace("if (!scope.visible.some((c) => c.id === input.categoryId)) return null;\n  const supabase", "const supabase").replace('.eq("category_id", input.categoryId)\n      .eq("status", "approved")', '.eq("category_id", input.categoryId)'),
+    });
+    check(
+      "範囲と状態を見ない写しは、ロール限定と下書きの分析も探せてしまう",
+      [(await find(anyFind, "光の波動", { ...NOT_ADMIN, input: { categoryId: CLOSED } })).r.total, (await find(anyFind, "光の波動", NOT_ADMIN)).r.total],
+      [1, 4],
+    );
+    const early = await build(join(outDir, "early"), { [store]: cut("isBeforeVideoStart(seconds) ? null : ", "") });
+    check("録画の前かを見ない写しは、映っていない動画も出す", (await videosOf(early, videoTables())).videos[`${CODE}:1`].length, 2);
     const noHash = await build(join(outDir, "no-hash"), {
       "src/lib/server/analysis-memo-actions.ts": cut(' || memo.contentHash !== input.contentHash', ""),
     });

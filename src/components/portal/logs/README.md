@@ -40,6 +40,8 @@
 | `pull-notes-card.tsx` | ミス注釈の集計カード (タグ別の件数とまとめのコピー) |
 | `missing-days-card.tsx` | ログが欠けている日のカード (予定があったのにログも手動の記録も無い日。「記録する」「中止だった」の入口) |
 | `analysis-memos-card.tsx` | 外部の AI が作った分析メモのカード (2026-12-23)。`logs-view.tsx` ではなく `page.tsx` から出す |
+| `analysis-memo-row.tsx` | 分析メモの 1 件 (一覧・承認待ち・探した結果で共通。中身は開いたときに読む) |
+| `analysis-memo-search.tsx` | 分析メモを技名などで探す欄 (2026-12-24) |
 | `analysis-memo-review.tsx` | 分析メモの管理者の操作 (承認・却下・取り下げ・完全な削除) |
 | `analysis-memo-parts.tsx` | 分析メモの、見る画面と承認の画面で共通の部品 |
 | `manual-day-dialog.tsx` | 練習ログの手動の記録の追加・編集・削除のダイアログ (#499) |
@@ -49,9 +51,11 @@
 ```
 page.tsx
   └── analysis-memos-card
-        ├── analysis-memo-parts
-        └── analysis-memo-review
-              └── analysis-memo-parts
+        ├── analysis-memo-search
+        │     └── analysis-memo-row
+        └── analysis-memo-row
+              └── analysis-memo-review
+  (4 つとも analysis-memo-parts を共有)
 logs-view.tsx
   ├── stat-card / wipe-causes-card / phase-time-card / floor-clear-card
   │   / team-badges-card / trend-card / failed-list / segment-filter

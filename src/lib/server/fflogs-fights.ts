@@ -72,17 +72,11 @@ import {
 } from "@/lib/fflogs-fight-detail";
 import { attachBothAbilityNames } from "./xivapi-action-names";
 import { APP_UTC_OFFSET_ISO } from "@/lib/app-timezone";
-import {
-  buildFloorMap,
-  filterToFloorCluster,
-  pullSpanByReport,
-} from "@/lib/fflogs-progress";
-import { isProgressModel, resolveProgressModel } from "@/lib/content-model";
+import { readCategoryPullStarts } from "./category-pull-starts";
 import {
   offsetFromRecordingStart,
   parseRecordingStartFromTitle,
 } from "@/lib/video-sync";
-import { MAX_FIGHTS } from "@/lib/supabase/fflogs-fights";
 import {
   recordAttendanceActuals,
   type ReportParticipants,
@@ -2472,11 +2466,7 @@ export async function seedReportVideosFromLinks(db: Db): Promise<number> {
  * `key` (レポート + 動画 URL)。同じレポートの動画は同じ pull #1 を基準にし、
  * 録画開始の時刻だけが動画ごとに違う。
  *
- * pull #1 は練習ログ画面と **同じ定義** にする — 層クラスタ内の最も早い
- * pull (絶はフェーズ管理なので絞らない)。画面と同じ範囲 (カテゴリの pull を
- * 新しい順に `MAX_FIGHTS` 件) を読み、同じ関数 (`buildFloorMap` →
- * `filterToFloorCluster` → `pullSpanByReport`) に通す。同じレポートに別の
- * コンテンツの戦闘が先に入っていても、画面のリンクと秒数がずれない。
+ * pull #1 は練習ログ画面と **同じ定義** にする (`readCategoryPullStarts`)。
  */
 async function offsetsFromRecordingTitles(
   db: Db,
@@ -2503,40 +2493,10 @@ async function offsetsFromRecordingTitles(
   }
 
   for (const [categoryId, targets] of pending) {
-    const { data: cat, error: catErr } = await db
-      .from("categories")
-      .select("name, progress_model")
-      .eq("id", categoryId)
-      .maybeSingle();
-    if (catErr || !cat) continue;
-    const page = await fetchAllPages(async (from, to) => {
-      const { data, error } = await db
-        .from("fflogs_fights")
-        .select("report_code, encounter_id, start_ms")
-        .eq("category_id", categoryId)
-        .order("start_ms", { ascending: false })
-        .order("fight_id", { ascending: false })
-        .range(from, to);
-      return { data, error };
-    }, MAX_FIGHTS);
-    if (page.error) continue;
-    const fights = (
-      page.rows as Array<{
-        report_code: string;
-        encounter_id: number | string | null;
-        start_ms: number | string;
-      }>
-    ).map((r) => ({
-      reportCode: r.report_code,
-      encounterId: r.encounter_id === null ? null : Number(r.encounter_id),
-      startMs: Number(r.start_ms),
-    }));
-    const model = isProgressModel(cat.progress_model) ? cat.progress_model : null;
-    const phases = resolveProgressModel(model, (cat.name as string) ?? "") === "phases";
-    const tier = phases ? fights : filterToFloorCluster(fights, buildFloorMap(fights));
-    const spans = pullSpanByReport(tier);
+    const starts = await readCategoryPullStarts(db, categoryId);
+    if (!starts) continue;
     for (const t of targets) {
-      const span = spans.get(t.code);
+      const span = starts.spans.get(t.code);
       if (!span) continue;
       const seconds = offsetFromRecordingStart(
         t.recordingStartMs,

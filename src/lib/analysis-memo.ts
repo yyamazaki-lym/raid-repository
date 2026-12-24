@@ -414,6 +414,29 @@ export function applyAnalysisMemoReview(
   return { content, edited };
 }
 
+// ---- 文を探す ---------------------------------------------------------------
+
+/** 文を探すときの入力の長さ (技名は長くても 30 字ほど)。 */
+export const ANALYSIS_MEMO_QUERY_MAX = 60;
+
+/**
+ * `query` (技名など) が出てくるか。出てくる項目だけを `findings` で返す。題名・
+ * 要約・長文にだけ出てくるときは空で、どこにも無ければ null。
+ * 全角と半角・大文字と小文字の違いはそろえてから比べる (名前の確かめと同じ)。
+ */
+export function searchAnalysisMemo(
+  content: AnalysisMemoContent,
+  query: string,
+): { findings: AnalysisFinding[]; bodyOnly: boolean } | null {
+  const needle = foldText(query);
+  if (needle === "") return null;
+  const has = (s: string) => foldText(s).includes(needle);
+  const findings = content.findings.filter((f) => has(f.text) || has(f.count?.label ?? ""));
+  const inHead = has(content.title) || has(content.summary);
+  if (findings.length === 0 && !inHead && !has(content.body ?? "")) return null;
+  return { findings, bodyOnly: findings.length === 0 && !inHead };
+}
+
 // ---- 名前の警告 -------------------------------------------------------------
 
 /** 名前を探す対象の文を 1 本につなぐ。 */
@@ -434,21 +457,22 @@ export function analysisMemoText(content: AnalysisMemoContent): string {
  * `extra` は、中身のほかにメンバーに見せる文 (出力元の名前)。
  */
 export function memberNamesIn(content: AnalysisMemoContent, names: readonly string[], extra = ""): string[] {
-  const haystack = foldForNames(`${analysisMemoText(content)}\n${extra}`);
+  const haystack = foldText(`${analysisMemoText(content)}\n${extra}`);
   const out = new Set<string>();
   for (const name of names) {
-    if (isCheckableName(name) && haystack.includes(foldForNames(name))) out.add(name.trim());
+    if (isCheckableName(name) && haystack.includes(foldText(name))) out.add(name.trim());
   }
   return [...out];
 }
 
-function foldForNames(s: string): string {
+/** 全角と半角・大文字と小文字・見えない文字の違いをそろえる。 */
+function foldText(s: string): string {
   return s.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase().trim();
 }
 
 /** 文の中から探せる名前か (2 文字以上)。 */
 export function isCheckableName(name: string): boolean {
-  return foldForNames(name).length >= 2;
+  return foldText(name).length >= 2;
 }
 
 // ---- 同じ期間の数字 ---------------------------------------------------------

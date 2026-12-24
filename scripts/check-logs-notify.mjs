@@ -61,9 +61,10 @@ try {
   } = await import(pathToFileURL(join(outDir, "logs-notify.js")).href);
 
   console.log("種類と設定キー");
-  // 2026-10-05 (C-4): 4 つ目に週のまとめ。同期ごとのイベントは 3 つのまま。
-  check("種類は 4 つ", LOGS_NOTIFY_KINDS.length, 4);
-  check("同期ごとのイベントは 3 つ (週のまとめを含めない)", [...LOGS_EVENT_KINDS], ["newReport", "bestUpdate", "firstClear"]);
+  // 2026-10-05 (C-4): 4 つ目に週のまとめ、2026-12-24: 5 つ目に AI の分析の公開。
+  // 同期ごとのイベントは 3 つのまま。
+  check("種類は 5 つ", LOGS_NOTIFY_KINDS.length, 5);
+  check("同期ごとのイベントは 3 つ (週のまとめ・AI の分析を含めない)", [...LOGS_EVENT_KINDS], ["newReport", "bestUpdate", "firstClear"]);
   check("newReport は有効", isLogsNotifyKind("newReport"), true);
   check("weeklySummary は有効", isLogsNotifyKind("weeklySummary"), true);
   check("未知の種類は無効", isLogsNotifyKind("macroUpdate"), false);
@@ -71,6 +72,7 @@ try {
   check("設定キー (bestUpdate)", logsNotifyKey("bestUpdate"), "logs_notify_best_update");
   check("設定キー (firstClear)", logsNotifyKey("firstClear"), "logs_notify_first_clear");
   check("設定キー (weeklySummary)", logsNotifyKey("weeklySummary"), "logs_notify_weekly_summary");
+  check("設定キー (analysisMemo)", logsNotifyKey("analysisMemo"), "logs_notify_analysis_memo");
 
   console.log("\n通知は既定 OFF");
   check("未設定は OFF", parseLogsNotifyEnabled(null), false);

@@ -675,6 +675,9 @@ export const ja = {
     descLine2Prefix: "登録した URL は",
     descLine2Strong: "固定の全員に共有",
     descLine2Suffix: "されます。",
+    // 2026-12-24: 登録できない人 (管理者でない人) に出す案内。
+    readOnly:
+      "スケジュールはまだ登録されていません。管理者が外部スケジュールサイトの URL を登録すると、ここに日程一覧と次回開催日が表示されます。",
     urlLabel: "スケジュールページの URL",
     helpPrefix: "character-sheets.appspot.com の",
     helpSuffix: "形式のURLを指定してください。",
@@ -1351,6 +1354,8 @@ export const en: CoreMessages = {
     descLine2Prefix: "The registered URL is ",
     descLine2Strong: "shared with everyone in the static",
     descLine2Suffix: ".",
+    readOnly:
+      "The schedule has not been set up yet. Once an admin registers the URL of the external schedule site, the session list and the next session will be shown here.",
     urlLabel: "Schedule page URL",
     helpPrefix: "Use a character-sheets.appspot.com URL of the form",
     helpSuffix: ".",

@@ -10,6 +10,26 @@
  * `@/` を import しない純モジュール (scripts/check-analysis-memos.mjs が動かす)。
  */
 
+/**
+ * 探した語の所で切り分ける (大文字と小文字は区別しない)。並べると元の文に戻る。
+ * 全角と半角の違いだけで当たった語は、印を付けられないのでそのまま返す。
+ */
+export function splitByQuery(text: string, query: string): Array<{ text: string; hit: boolean }> {
+  const needle = query.trim().toLowerCase();
+  const lower = text.toLowerCase();
+  // 小文字にすると長さが変わる字があると、位置を戻せない。
+  if (needle === "" || lower.length !== text.length) return [{ text, hit: false }];
+  const out: Array<{ text: string; hit: boolean }> = [];
+  let from = 0;
+  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, from)) {
+    if (at > from) out.push({ text: text.slice(from, at), hit: false });
+    from = at + needle.length;
+    out.push({ text: text.slice(at, from), hit: true });
+  }
+  if (from < text.length) out.push({ text: text.slice(from), hit: false });
+  return out;
+}
+
 export type AnalysisTextPart = { text: string; phase?: number; percent?: true };
 
 /**
