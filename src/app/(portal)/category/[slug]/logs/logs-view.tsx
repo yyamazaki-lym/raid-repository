@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, useTransition } from "react";
 import { discardedPullKeys, type PullNote } from "@/lib/logs/pull-note-tags";
 import { useRouter } from "next/navigation";
 import {
@@ -98,6 +98,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { DayRow } from "@/components/portal/logs/day-row";
+import { pullAnchorId } from "@/components/portal/logs/pull-row";
+import { onShowPull, type ShowPullDetail } from "@/lib/portal-commands";
 import { FailedList } from "@/components/portal/logs/failed-list";
 import { OffsetDialog } from "@/components/portal/logs/offset-dialog";
 import { type VideoSyncAnchor } from "@/lib/video-sync";
@@ -663,7 +665,8 @@ export function LogsView({
   // 2026-08-30 実機要望「日時クリックで該当日のセッション振り返りに飛びたい」。
   // 対象日と「何回目の要求か」を持ち、DayRow 側は nonce の変化を見て開く
   // (同じ日を続けて押しても再度開ける)。
-  const [jump, setJump] = useState<{ date: string; nonce: number } | null>(
+  // 2026-12-24: `pull` は、その日の中で光らせる pull (`pullKey`)。日だけなら null。
+  const [jump, setJump] = useState<{ date: string; nonce: number; pull: string | null } | null>(
     null,
   );
 
@@ -894,23 +897,38 @@ export function LogsView({
     syncFilterUrl(null, null);
   };
 
-  const jumpToDay = (date: string) => {
-    // 折りたたみ中 / フィルタで隠れている日にも飛べるようにする。
+  const jumpToDay = (date: string, pull: ShowPullDetail | null = null) => {
+    const key = pull && pullKey(pull);
+    // 折りたたみ中 / フィルタで隠れている日 (と pull) にも飛べるようにする。
     setShowAllDays(true);
     if (segmentFilter !== null) {
-      const stillVisible = filteredDays.some((d) => d.date === date);
+      const stillVisible = filteredDays.some(
+        (d) => d.date === date && (key === null || d.fights.some((f) => pullKey(f) === key)),
+      );
       if (!stillVisible) clearSegmentFilter();
     }
-    setJump((cur) => ({ date, nonce: (cur?.nonce ?? 0) + 1 }));
+    setJump((cur) => ({ date, nonce: (cur?.nonce ?? 0) + 1, pull: key }));
     // 展開後にレイアウトが決まってからスクロールする。
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        document
-          .getElementById(`log-day-${date}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        const target = document.getElementById(
+          pull ? pullAnchorId(pull.reportCode, pull.fightId) : `log-day-${date}`,
+        );
+        target?.scrollIntoView({ behavior: "smooth", block: pull ? "center" : "start" });
+        // 離れた所から飛んで来るので、キーボードでも続きからたどれるようにする。
+        if (pull) target?.querySelector("button")?.focus({ preventScroll: true });
+        // 済んだ合図は消す (絞り込みなどで行が作り直されたときに、閉じた日を開き直さない)。
+        setJump(null);
       });
     });
   };
+  // 2026-12-24: 「AI の分析」の根拠の pull から飛んで来る。
+  const showPull = useEffectEvent((pull: ShowPullDetail) => {
+    const day = summary.days.find((d) => d.fights.some((f) => pullKey(f) === pullKey(pull)));
+    if (day) jumpToDay(day.date, pull);
+    else toast.error(m.logs.pullNotListed(pull.fightId));
+  });
+  useEffect(() => onShowPull((pull) => showPull(pull)), []);
 
   const runSync = () => {
     startSync(async () => {
@@ -1980,6 +1998,7 @@ export function LogsView({
               day={day}
               categoryId={categoryId}
               jumpNonce={jump?.date === day.date ? jump.nonce : null}
+              jumpPull={jump?.date === day.date ? jump.pull : null}
               onDeleteReport={canEdit ? onDeleteReport : undefined}
               deletingCode={deletingCode}
               videoLinks={videoLinks}

@@ -50,6 +50,7 @@ export function DayRow({
   day,
   categoryId,
   jumpNonce,
+  jumpPull,
   onDeleteReport,
   deletingCode,
   videoLinks,
@@ -76,6 +77,8 @@ export function DayRow({
    * (自分の日でなければ null)。値が変わったら開く。
    */
   jumpNonce: number | null;
+  /** 飛んできた先の pull (`pullKey`)。日だけなら null (2026-12-24)。 */
+  jumpPull: string | null;
   /** admin のみ: このレポートを練習ログから削除する。 */
   onDeleteReport?: (reportCode: string) => void;
   deletingCode: string | null;
@@ -156,20 +159,27 @@ export function DayRow({
     }
   };
   const [open, setOpen] = useState(false);
-  // jumpNonce の変化で開く。effect で setState するとカスケードレンダー
-  // (react-hooks/set-state-in-effect) になるため、React 公式の
-  // 「レンダー中に前回値と比較して調整する」形にする。
-  const [lastJump, setLastJump] = useState<number | null>(jumpNonce);
-  if (jumpNonce !== lastJump) {
-    setLastJump(jumpNonce);
-    if (jumpNonce !== null && !open) setOpen(true);
-  }
   // L-5 ③ (2026-09-08): プル・ボックス列から飛んだ pull を短くハイライト
   // する。`nonce` は「何回目の選択か」で、同じ pull を続けて選んでも
   // アニメを出し直せるようにするためのもの (`pull-row.tsx` の docstring)。
   const [flash, setFlash] = useState<{ key: string; nonce: number } | null>(
     null,
   );
+  const flashPull = (key: string) =>
+    setFlash((prev) => ({ key, nonce: (prev?.nonce ?? 0) + 1 }));
+  // jumpNonce の変化で開く。effect で setState するとカスケードレンダー
+  // (react-hooks/set-state-in-effect) になるため、React 公式の
+  // 「レンダー中に前回値と比較して調整する」形にする。
+  // 2026-12-24: 初期値は null。畳んでいて出ていなかった日 (11 日目以降) は、飛ぶ合図と
+  // 同時に現れるので、合図の値から始めると開かなかった。
+  const [lastJump, setLastJump] = useState<number | null>(null);
+  if (jumpNonce !== lastJump) {
+    setLastJump(jumpNonce);
+    if (jumpNonce !== null) {
+      if (!open) setOpen(true);
+      if (jumpPull !== null) flashPull(jumpPull);
+    }
+  }
   const codes = Array.from(new Set(day.fights.map((f) => f.reportCode)));
   // その日の死亡数の合計 (2026-09-03)。1 pull も取得できていない日は出さない。
   // 2026-10-07 C-3: 集計 (死亡数・ワイプ原因・サマリー・プル箱) は数える pull から。
@@ -367,10 +377,7 @@ export function DayRow({
           setOpen(true);
           // L-5 ③ (2026-09-08): 飛んだ先を短く光らせる。nonce を進めるので
           // **同じ箱を続けて押しても**光り直す (真偽値だと 2 回目が無反応)。
-          setFlash((prev) => ({
-            key: `${reportCode}:${fightId}`,
-            nonce: (prev?.nonce ?? 0) + 1,
-          }));
+          flashPull(`${reportCode}:${fightId}`);
           // 展開後にレイアウトが決まってからスクロールする
           // (`logs-view.tsx` の日付ジャンプと同じ 2 段 rAF)。
           requestAnimationFrame(() => {

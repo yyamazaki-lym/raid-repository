@@ -1113,6 +1113,14 @@ try {
     const shown = (await real.memoStore.fetchAnalysisMemoOverview("c-open", true)).archived.map((x) => [x.id, x.erased, "findings" in x]);
     await real.memoActions.deleteAnalysisMemoAction(MEMO.approved);
     check("  └ 題名と要約を - にして送ったメモは、消した行とみなさない (消すと、断った印が残る)", [shown, fake.tables.analysis_memos.find((r) => r.id === MEMO.approved)?.findings], [[[MEMO.approved, false, false], ["blank", true, false]], []]);
+    const past = (id, reason, h) => memoRow(id, { status: "archived", archived_reason: reason, updated_at: ago(h * HOUR) });
+    const many = () => stage(memoTables({ analysis_memos: [...Array.from({ length: 35 }, (_, i) => past(`r${i}`, "replaced", i + 1)), past("no", "rejected", 99), past("back", "withdrawn", 98)] }));
+    const split = async (mods, isAdmin = true) => {
+      many();
+      const o = await mods.memoStore.fetchAnalysisMemoOverview("c-open", isAdmin);
+      return [o.archived.map((x) => x.id), o.replaced.length, o.replaced[0]?.id];
+    };
+    check("置き換わった版は分けて渡す (送り直しがいくら増えても、却下と取り下げが押し出されない)", [await split(real), await split(real, false)], [[["back", "no"], 30, "r0"], [[], 0, undefined]]);
     stage(memoTables({ analysis_memos: [memoRow(MEMO.draft, { status: "draft", generator: "たろうの Muse" })] }));
     check("承認の画面にも、出力元の名前に入った名前を渡す", (await real.memoActions.fetchAnalysisMemoDetailAction(MEMO.draft)).detail?.memberNames, ["たろう"]);
     const denied = [];
@@ -1453,6 +1461,9 @@ try {
       [(await find(anyFind, "光の波動", { ...NOT_ADMIN, input: { categoryId: CLOSED } })).r.total, (await find(anyFind, "光の波動", NOT_ADMIN)).r.total],
       [1, 4],
     );
+    const unsplit = await build(join(outDir, "unsplit"), { [store]: cut('query.neq("archived_reason", "replaced")', "query") });
+    stage(memoTables({ analysis_memos: [...Array.from({ length: 35 }, (_, i) => memoRow(`r${i}`, { status: "archived", archived_reason: "replaced", updated_at: ago((i + 1) * HOUR) })), memoRow("no", { status: "archived", archived_reason: "rejected", updated_at: ago(99 * HOUR) })] }));
+    check("分けない写しは、置き換わった版に却下が押し出される", (await unsplit.memoStore.fetchAnalysisMemoOverview("c-open", true)).archived.some((x) => x.id === "no"), false);
     const views = "src/lib/server/analysis-memo-views.ts";
     const backwards = await build(join(outDir, "backwards"), { [views]: cut('.lt("seen_at", input.upTo)', "") });
     check("前後を見ない写しは、古い画面から開くと見た時刻が戻る", (await mark(backwards, { categoryId: OPEN, upTo: ago(9 * HOUR) }))[1], [["自分", ago(9 * HOUR)]]);

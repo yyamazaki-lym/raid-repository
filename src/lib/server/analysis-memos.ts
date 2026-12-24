@@ -66,7 +66,7 @@ const AUTHOR_LABEL_MAX = 100;
 const NAME_WARNING_MAX = 10;
 /** 承認済みを 1 回に読む数 (見出しごと・新しい対象の順)。残りは「もっと読む」で開く。 */
 const APPROVED_PAGE = 30;
-/** 管理者に出す、公開していないメモの数 (新しい順)。 */
+/** 管理者に出す、公開していないメモの数 (新しい順。断ったものと、置き換わった版のそれぞれ)。 */
 const ARCHIVED_LIMIT = 30;
 /** 探した結果に出す数 (新しい対象の順)。 */
 const SEARCH_LIMIT = 50;
@@ -425,7 +425,10 @@ export type AnalysisMemoOverview =
       approved: Record<AnalysisMemoGroup, AnalysisMemoPage>;
       /** 管理者以外には空で渡す。 */
       drafts: AnalysisMemoMeta[];
+      /** 却下・取り下げたもの。 */
       archived: AnalysisMemoMeta[];
+      /** 同じ対象の新しい版に置き換わったもの (送り直しのたびに増えるので分ける)。 */
+      replaced: AnalysisMemoMeta[];
       /** この時刻より後に公開したものが、見ている人にとっての新着。null = 印を出さない。 */
       newSince: string | null;
       /** カードを開いたら「ここまで見た」と記録する時刻。null = 記録するものが無い。 */
@@ -547,25 +550,34 @@ export async function fetchAnalysisMemoOverview(
   viewerId: string | null = null,
 ): Promise<AnalysisMemoOverview> {
   const supabase = createSupabaseServiceRoleClient();
-  const read = (status: "draft" | "archived", limit: number) =>
-    supabase
+  const read = (status: "draft" | "archived", limit: number, replaced = false) => {
+    const query = supabase
       .from(TABLE)
       // 中身を消した行かは、項目が空かで見分ける (画面には渡さない)。
       .select(status === "archived" ? `${META_COLUMNS}, findings` : META_COLUMNS)
       .eq("category_id", categoryId)
-      .eq("status", status)
+      .eq("status", status);
+    const rows =
+      status === "draft"
+        ? query
+        : replaced
+          ? query.eq("archived_reason", "replaced")
+          : query.neq("archived_reason", "replaced");
+    return rows
       .order(status === "archived" ? "updated_at" : "subject_key", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(limit);
+  };
   try {
-    const [weekly, daily, drafts, archived, seenAt] = await Promise.all([
+    const [weekly, daily, drafts, archived, replaced, seenAt] = await Promise.all([
       approvedPage(categoryId, "weekly", 0),
       approvedPage(categoryId, "daily", 0),
       isAdmin ? read("draft", 200) : null,
       isAdmin ? read("archived", ARCHIVED_LIMIT) : null,
+      isAdmin ? read("archived", ARCHIVED_LIMIT, true) : null,
       viewerId ? lastSeenAt(categoryId, viewerId) : undefined,
     ]);
-    const error = drafts?.error ?? archived?.error;
+    const error = drafts?.error ?? archived?.error ?? replaced?.error;
     if (error) {
       console.warn("[analysis-memos] 一覧を読めない:", error.message);
       return { ok: false };
@@ -582,6 +594,7 @@ export async function fetchAnalysisMemoOverview(
       approved: { weekly, daily },
       drafts: list(drafts?.data),
       archived: list(archived?.data),
+      replaced: list(replaced?.data),
     };
   } catch (err) {
     console.warn("[analysis-memos] 一覧を読めない:", err);

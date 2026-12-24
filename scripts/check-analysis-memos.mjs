@@ -259,19 +259,29 @@ try {
     const store = read("src/lib/server/analysis-memos.ts");
     check(
       "一覧は、下書きと公開していないメモを管理者にだけ渡す",
-      [/isAdmin \? read\("draft", \d+\) : null/.test(store), /isAdmin \? read\("archived", ARCHIVED_LIMIT\) : null/.test(store)],
-      [true, true],
+      [/isAdmin \? read\("draft", \d+\) : null/.test(store), /isAdmin \? read\("archived", ARCHIVED_LIMIT\) : null/.test(store), /isAdmin \? read\("archived", ARCHIVED_LIMIT, true\) : null/.test(store)],
+      [true, true, true],
     );
     const limit = /const ARCHIVED_LIMIT = (\d+);/.exec(store)?.[1];
     const dict = read("src/lib/i18n/dict/logs.ts");
-    check("公開していないメモの件数の説明が、読む件数と合う (日本語・英語)", [dict.includes(`新しい方から ${limit} 件まで`), dict.includes(`The latest ${limit} at most`)], [true, true]);
+    check("公開していないメモの件数の説明が、読む件数と合う (日本語・英語)", [dict.split(`新しい方から ${limit} 件まで`).length - 1, dict.split(`The latest ${limit} at most`).length - 1], [2, 2]);
+    // 根拠の番号 → 練習ログの行。カードは一覧の外にあるので、合図 (portal-commands) でつなぐ。
+    const parts = read("src/components/portal/logs/analysis-memo-parts.tsx");
+    const view = read("src/app/(portal)/category/[slug]/logs/logs-view.tsx");
+    const dayRow = read("src/components/portal/logs/day-row.tsx");
+    check(
+      "根拠の番号は練習ログの行へ飛ぶ (送る側・受ける側・その日の pull を光らせる)",
+      [parts.includes("requestShowPull({ reportCode: e.reportCode, fightId: e.fightId })"), view.includes("useEffect(() => onShowPull((pull) => showPull(pull)), []);"), view.includes("jumpPull={jump?.date === day.date ? jump.pull : null}")],
+      [true, true, true],
+    );
+    check("  └ 畳んでいて出ていなかった日も、飛んだら開く (合図の値から始めない)", [/const \[lastJump, setLastJump\] = useState<number \| null>\(null\);/.test(dayRow), dayRow.includes("useState<number | null>(jumpNonce)")], [true, false]);
   }
 
   {
     const ev = (reportCode, fightId) => ({ type: "pull", reportCode, fightId });
     const days = { A: "2026-12-05", B: "2026-12-03", C: "2026-12-03" };
     const got = (list) => memo.groupEvidence(list, (e) => days[e.reportCode] ?? null).map((g) => [g.date, g.nth, g.pulls.map((e) => e.reportCode + e.fightId).join(" ")]);
-    check("根拠の pull は、練習日とログごとに古い日から並べる (日付の分からないものは最後)", got([ev("X", 1), ev("A", 4), ev("B", 4), ev("A", 7)]), [["2026-12-03", null, "B4"], ["2026-12-05", null, "A4 A7"], [null, null, "X1"]]);
+    check("根拠の pull は、練習日とログごとに古い日から、日の中は番号順に並べる (日付の分からないものは最後)", got([ev("X", 1), ev("A", 12), ev("B", 4), ev("A", 7)]), [["2026-12-03", null, "B4"], ["2026-12-05", null, "A7 A12"], [null, null, "X1"]]);
     check("  └ 同じ日のログが 2 本あれば、番号で分ける・1 本だけなら 1 つにまとまる", [got([ev("C", 1), ev("B", 1), ev("C", 2)]), got([ev("A", 1), ev("A", 2)])], [[["2026-12-03", 1, "C1 C2"], ["2026-12-03", 2, "B1"]], [["2026-12-05", null, "A1 A2"]]]);
   }
 

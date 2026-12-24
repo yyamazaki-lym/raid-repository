@@ -542,8 +542,8 @@ export type EvidenceGroup = {
 };
 
 /**
- * 根拠の pull を、ログと練習日ごとにまとめる。古い日から並べ、日付の分からないものは
- * 最後。pull の番号はログの中でしか決まらないので、同じ日の別のログも分ける。
+ * 根拠の pull を、ログと練習日ごとにまとめる。古い日から、日の中は番号順に並べ、日付の
+ * 分からないものは最後。pull の番号はログの中でしか決まらないので、同じ日の別のログも分ける。
  */
 export function groupEvidence(
   evidence: readonly AnalysisEvidence[],
@@ -562,7 +562,11 @@ export function groupEvidence(
   );
   return sorted.map((g) => {
     const same = sorted.filter((x) => x.date === g.date);
-    return same.length > 1 ? { ...g, nth: same.indexOf(g) + 1 } : g;
+    return {
+      ...g,
+      nth: same.length > 1 ? same.indexOf(g) + 1 : null,
+      pulls: [...g.pulls].sort((a, b) => a.fightId - b.fightId),
+    };
   });
 }
 
