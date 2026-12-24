@@ -181,7 +181,7 @@ check(
   const syncSrc = read("src/lib/server/fflogs-fights.ts");
   check(
     "取り直しの失敗: 取り込み済み (ok) の行に回数の印だけを書く (他の印は上書きしない)",
-    /if \(prevLedger\?\.ok && reportSpecificFailure\) \{\s*const mark = nextRefetchFailedReason\(prevLedger\.reason\);\s*if \(mark\) \{\s*await db\s*\.from\("fflogs_report_syncs"\)\s*\.update\(\{ reason: mark \}\)\s*\.eq\("report_code", ref\.code\);/.test(syncSrc),
+    /if \(prevLedger\?\.ok && \(reportSpecificFailure \|\| ref\.lastHitsOnly\)\) \{\s*const mark = nextRefetchFailedReason\(prevLedger\.reason\);\s*if \(mark\) \{\s*await db\s*\.from\("fflogs_report_syncs"\)\s*\.update\(\{ reason: mark \}\)\s*\.eq\("report_code", ref\.code\);/.test(syncSrc),
     true,
   );
   // マージ前レビュー: 全体の障害 (401・5xx・タイムアウト・429) や限定公開の代替経路の
@@ -205,7 +205,7 @@ check(
     /fetchedUpTo = i \+ batch\.length;/.test(syncSrc) &&
       /const truncated = fetchedUpTo < fights\.length;/.test(syncSrc) &&
       /detailsTruncatedHere = fetchedDetails\.truncated;/.test(syncSrc) &&
-      /if \(details\.size > 0 && !detailsTruncatedHere\) \{/.test(syncSrc),
+      /if \(details\.size > 0 && !detailsTruncatedHere && !ref\.lastHitsOnly\) \{/.test(syncSrc),
     true,
   );
 }
@@ -243,9 +243,9 @@ check(
 );
 check(
   "失敗: 「既存を保つ」では private が確定したときだけ台帳に書く (v1 の一時的な失敗を非公開にしない)",
-  /if \(opts\?\.preserveExisting && savedReason !== CONFIRMED_PRIVATE_REASON\) \{\s*\/\/[^\n]*\n\s*console\.warn\([\s\S]{0,160}?\);[\s\S]{0,800}?\n\s{8}return;\s*\}\s*await db\.from\("fflogs_report_syncs"\)\.upsert\(/.test(syncSrc) &&
+  /if \(preserve && savedReason !== CONFIRMED_PRIVATE_REASON\) \{\s*\/\/[^\n]*\n\s*console\.warn\([\s\S]{0,160}?\);[\s\S]{0,1000}?\n\s{8}return;\s*\}\s*await db\.from\("fflogs_report_syncs"\)\.upsert\(/.test(syncSrc) &&
     // 書くのは失敗の回数の印 (reason) だけで、ok は書き換えない。
-    !/if \(opts\?\.preserveExisting && savedReason !== CONFIRMED_PRIVATE_REASON\) \{[\s\S]{0,900}?ok: false[\s\S]{0,40}?\n\s{8}return;\s*\}\s*await db\.from/.test(syncSrc),
+    !/if \(preserve && savedReason !== CONFIRMED_PRIVATE_REASON\) \{[\s\S]{0,1100}?ok: false[\s\S]{0,40}?\n\s{8}return;\s*\}\s*await db\.from/.test(syncSrc),
   true,
 );
 check(
@@ -260,7 +260,9 @@ check(
 );
 check(
   "保存済みの pull のカテゴリを使う (未分類もそのまま・読めなければ書かない)",
-  /const keepExisting = opts\?\.preserveExisting === true;/.test(syncSrc) &&
+  // 2026-12-24: 「最後に受けた技」だけを足す取り直しも、同じ「既存を保つ」扱い。
+  /const preserve = opts\?\.preserveExisting === true \|\| ref\.lastHitsOnly === true;/.test(syncSrc) &&
+    /const keepExisting = preserve;/.test(syncSrc) &&
     /if \(existingError\) \{[\s\S]{0,400}?return;\s*\}/.test(syncSrc) &&
     /existingCategoryOf\.set\(Number\(r\.fight_id\), r\.category_id \?\? null\);/.test(syncSrc) &&
     /existingCategoryOf\.has\(f\.id\)\s*\?\s*\(existingCategoryOf\.get\(f\.id\) \?\? null\)\s*:\s*resolveFightCategory\(/.test(syncSrc),

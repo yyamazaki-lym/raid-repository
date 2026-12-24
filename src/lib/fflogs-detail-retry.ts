@@ -107,6 +107,23 @@ export function refetchFailureCount(reason: string | null | undefined): number {
 }
 
 /**
+ * 「最後に受けた技」(#640) だけを足すために、1 回だけ取り直すレポートか (2026-12-24)。
+ *
+ * `sinceMs` より前に同期した、詳細が全部そろっているレポートだけ (reason が空)。
+ * 保管扱い・代替経路・詳細が欠けたままの印があるものは、取り直しても被弾の記録が
+ * 取れないので選ばない。失敗が続いたものは `MAX_REFETCH_FAILURES` 回で外す
+ * (消されたレポートなどが、毎晩の枠を使い続けないように)。
+ */
+export function needsLastHitRefetch(
+  row: { ok: boolean; syncedAt: string | null; reason: string | null },
+  sinceMs: number,
+): boolean {
+  if (!row.ok || row.syncedAt === null || !(Date.parse(row.syncedAt) < sinceMs)) return false;
+  const failures = refetchFailureCount(row.reason);
+  return !row.reason || (failures > 0 && failures < MAX_REFETCH_FAILURES);
+}
+
+/**
  * 取り直しに失敗したときに書く reason。前の reason が空か同じ印のときだけ
  * 回数を足す。他の印 (details-missing / details-archived / via-fallback) は
  * 上書きしない (null を返す = 書かない)。

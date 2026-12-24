@@ -104,6 +104,22 @@ try {
     [null, null, null],
   );
   check("上限は 3 回", r.MAX_REFETCH_FAILURES, 3);
+  // 2026-12-24: 「最後に受けた技」だけを足すための、1 回だけの取り直し。
+  const SINCE = Date.parse("2026-12-24T07:10:00Z");
+  const needs = (over) => r.needsLastHitRefetch({ ok: true, syncedAt: "2026-12-20T00:00:00Z", reason: null, ...over }, SINCE);
+  check(
+    "推定の取り直し: 前に同期した、詳細のそろったレポートだけ (失敗は 2 回まで続ける)",
+    [{}, { reason: "" }, { reason: "refetch-failed:1" }, { reason: "refetch-failed:2" }].map(needs),
+    [true, true, true, true],
+  );
+  check(
+    "推定の取り直し: 後で同期した・失敗中・時刻が無い・読めない時刻・保管扱い・代替経路・詳細が欠けた・3 回失敗は選ばない",
+    [
+      { syncedAt: "2026-12-24T07:10:00Z" }, { ok: false }, { syncedAt: null }, { syncedAt: "x" },
+      { reason: "details-archived:3" }, { reason: r.VIA_FALLBACK_MARK }, { reason: "details-missing:1:3" }, { reason: "refetch-failed:3" },
+    ].map(needs),
+    [false, false, false, false, false, false, false, false],
+  );
 
   console.log("\n3. 自動処理の停止の警告");
   const st = (outcome, reason) => ({ at: "2026-10-05T19:56:00Z", outcome, reason, lastOkAt: null, lastErrorAt: null, lastErrorReason: null, consecutiveErrors: 0 });
@@ -137,12 +153,12 @@ check("結果: 件数を返す", /videosBridged,\s*detailsMissing,\s*detailsArch
 check(
   "詳細の取得: 保管扱いのエラーで印を立てて打ち切る",
   /if \(isArchivedReportError\(message\)\) \{[\s\S]{0,200}?archived = true;[\s\S]{0,200}?break;\s*\}/.test(sync) &&
-    /return \{ details: out, archived, truncated \};/.test(sync),
+    /return \{ details: out, archived, truncated, lastHitsDone \};/.test(sync),
   true,
 );
 check(
   "詳細の取得結果を受け取る (v1 / cookie 経路は保管扱いにしない)",
-  /: \{ details: new Map<number, FightDetail>\(\), archived: false, truncated: false \};\s*const details = fetchedDetails\.details;\s*detailsArchivedHere = fetchedDetails\.archived;/.test(sync),
+  /: \{\s*details: new Map<number, FightDetail>\(\),\s*archived: false,\s*truncated: false,\s*lastHitsDone: true,\s*\};\s*const details = fetchedDetails\.details;\s*detailsArchivedHere = fetchedDetails\.archived;/.test(sync),
   true,
 );
 check("2. pull の保存失敗の理由を一覧に出す", /console\.warn\("\[fflogs-fights\] upsert failed:", error\.message\);\s*\/\/[^\n]*\n\s*failures\.push\(\{ reportCode: ref\.code/.test(sync), true);

@@ -18,6 +18,7 @@ import { parseFflogsReportCode } from "@/lib/fflogs-url";
 import {
   detailsLedgerReason,
   isArchivedReportError,
+  needsLastHitRefetch,
   nextRefetchFailedReason,
   shouldRetryMissingDetails,
   VIA_FALLBACK_MARK,
@@ -153,6 +154,16 @@ const DETAIL_REFETCH_SINCE_MS = Date.parse("2026-09-07T00:00:00Z");
  * 配ってからこの時刻までに同期した分は、もう 1 回だけ取り直すことになる)。
  */
 const DEATH_TIME_FIX_SINCE_MS = Date.parse("2026-12-15T12:00:00Z");
+/**
+ * 2026-12-24: 敵の技でない死亡に「最後に受けた技」を付けるようになった (#640)。
+ * それより前に同期したレポートを 1 回だけ取り直して足す (オーナーの了承済み)。
+ *
+ * ⚠ 上の 3 つと違い、足すのは死亡の記録だけにする (`lastHitsOnly`)。同じ形で
+ * 取り直すと、URL 取り込みで選んだコンテンツが自動の判定に戻り、通知の記録が無い
+ * 古いコンテンツの討伐が「初討伐」と投稿され、古い日の出席の突合までやり直される。
+ * 値は #640 を配った後 (本番の配信は 07:08:44Z) の時刻。
+ */
+const LAST_HIT_SINCE_MS = Date.parse("2026-12-24T07:10:00Z");
 const FETCH_TIMEOUT_MS = 20_000;
 /** 同期全体の時間予算 (cron の maxDuration=300s に対する余裕込み)。 */
 const TIME_BUDGET_MS = 120_000;
@@ -661,7 +672,12 @@ async function syncFflogsFightsUnlocked(opts?: {
   //   1 = 保存形更新の後追い (フェーズ遷移・死亡イベントを持たない旧レポート)
   //   2 = 恒久失敗 (private) の再試行 — 手動同期のときだけ対象。ほぼ同じ結果に
   //       なるので最後に回す (実機: これが枠を食って後追いが進まなかった)。
-  type Target = ReportRef & { effectiveDate: string | null; priority: 0 | 1 | 2 };
+  type Target = ReportRef & {
+    effectiveDate: string | null;
+    priority: 0 | 1 | 2;
+    /** 「最後に受けた技」だけを足す取り直し (`LAST_HIT_SINCE_MS`)。 */
+    lastHitsOnly?: boolean;
+  };
   const targets: Target[] = [];
   if (opts?.onlyCodes && opts.onlyCodes.length > 0) {
     // code 指定インポート: 既知の ref (動画リンク等) があれば流用し、
@@ -732,7 +748,26 @@ async function syncFflogsFightsUnlocked(opts?: {
       continue;
     }
     // 直近のセッションはまだ pull が増えるので取り直す。
-    if (isRecent(effectiveDate)) targets.push(withDate);
+    if (isRecent(effectiveDate)) {
+      targets.push(withDate);
+      continue;
+    }
+    if (needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) {
+      targets.push({ ...withDate, priority: 1, lastHitsOnly: true });
+    }
+  }
+  // URL から取り込んだだけのレポートは候補 (動画・日付ログ) に無いので、台帳から拾う。
+  for (const [code, prev] of ledgerMap) {
+    if (refs.has(code) || refsRes.blocked.has(code)) continue;
+    if (!needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) continue;
+    targets.push({
+      code,
+      categoryId: null,
+      sessionDate: null,
+      effectiveDate: prev.sessionDate,
+      priority: 1,
+      lastHitsOnly: true,
+    });
   }
   }
   // 新しい日付から処理する (見たいのは直近の練習)。日付不明は最優先で
@@ -789,10 +824,12 @@ async function syncFflogsFightsUnlocked(opts?: {
    * インクリメントの取りこぼしは起きない。
    */
   const processReport = async (
-    ref: ReportRef & { effectiveDate: string | null },
+    ref: Target,
   ): Promise<void> => {
     // 処理前の台帳 (取り込み済みか・前回の分類と日付)。
     const prevLedger = ledgerMap.get(ref.code);
+    // 保存済みの分類・日付・通知を変えない取り直しか。
+    const preserve = opts?.preserveExisting === true || ref.lastHitsOnly === true;
     let res = await fetchReportFights(token, ref.code);
     fetched += 1;
     // 2026-10-06: 取り直しの失敗の回数 (refetch-failed) に数えてよいのは、
@@ -872,7 +909,7 @@ async function syncFflogsFightsUnlocked(opts?: {
       // ⚠ `isPermanentSyncFailure` では判定しない — v2 が権限エラーで v1 が
       // タイムアウト・5xx だっただけの「非公開の可能性」(試行の羅列) も恒久扱い
       // になり、v1 で読めていた限定公開のレポートが非公開の失敗に化ける。
-      if (opts?.preserveExisting && savedReason !== CONFIRMED_PRIVATE_REASON) {
+      if (preserve && savedReason !== CONFIRMED_PRIVATE_REASON) {
         // 台帳に残らないので、runtime logs には残す (理由は画面にも返る)。
         console.warn(
           "[fflogs-fights] refetch failed (ledger kept):",
@@ -882,7 +919,9 @@ async function syncFflogsFightsUnlocked(opts?: {
         // 2026-10-06: 取り込み済み (ok) の行には失敗の回数だけを残す (ok・日付・
         // 分類は変えない)。回数の多いものは次の取り直しで後回しにし、3 回で
         // 外す (削除済みなどで毎回選ばれて枠を使っていた)。他の印は上書きしない。
-        if (prevLedger?.ok && reportSpecificFailure) {
+        // 2026-12-24: 夜の同期が自動で選ぶ取り直しは、どの失敗も数える (数えないと、
+        // 読めないレポートが毎晩選ばれ続ける)。
+        if (prevLedger?.ok && (reportSpecificFailure || ref.lastHitsOnly)) {
           const mark = nextRefetchFailedReason(prevLedger.reason);
           if (mark) {
             await db
@@ -924,7 +963,7 @@ async function syncFflogsFightsUnlocked(opts?: {
     // 読めなければ今回は書かない — 分類を壊すより取り直さない方がよい。
     // 台帳が ok でなくても (一時的な失敗で ok=false になっていた等) 保存済みの
     // pull は保つので、台帳の状態には依存させない。
-    const keepExisting = opts?.preserveExisting === true;
+    const keepExisting = preserve;
     const existingCategoryOf = new Map<number, string | null>();
     if (keepExisting) {
       const { data: existingRows, error: existingError } = await db
@@ -971,6 +1010,7 @@ async function syncFflogsFightsUnlocked(opts?: {
       consensusCategory([...categoryOf.values()]) ??
       reportCategoryId;
     const sessionDate =
+      (ref.lastHitsOnly ? prevLedger?.sessionDate : null) ??
       ref.sessionDate ??
       (keepExisting ? prevLedger?.sessionDate : null) ??
       jstYmdString(new Date(res.startMs));
@@ -998,6 +1038,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     let detailsArchivedHere = false;
     // 2026-10-06: 詳細を途中のバッチで打ち切ったか (出席を記録しない判定)。
     let detailsTruncatedHere = false;
+    // 2026-12-24: 「最後に受けた技」を最後まで読めたか (取り直しを済みにする判定)。
+    let lastHitsDoneHere = true;
     // 2026-12-23: pull の保存に 1 つでも失敗したか (台帳を「済み」にしない)。
     let saveFailedHere = false;
     if (acceptedFights.length > 0) {
@@ -1006,10 +1048,16 @@ async function syncFflogsFightsUnlocked(opts?: {
       // にある列しか更新しないので、前回の同期で入った値を null で潰さない)。
       const fetchedDetails = fromV2
         ? await fetchFightDetails(token, ref.code, acceptedFights, deadlineAtMs)
-        : { details: new Map<number, FightDetail>(), archived: false, truncated: false };
+        : {
+            details: new Map<number, FightDetail>(),
+            archived: false,
+            truncated: false,
+            lastHitsDone: true,
+          };
       const details = fetchedDetails.details;
       detailsArchivedHere = fetchedDetails.archived;
       detailsTruncatedHere = fetchedDetails.truncated;
+      lastHitsDoneHere = fetchedDetails.lastHitsDone;
       const reportStartMs = res.startMs;
       // 2026-09-06 W-2: フェーズ遷移はクエリに含められた時だけ列を送る。
       // PostgREST の一括 upsert は全行で同じキー集合を要求するので、
@@ -1067,7 +1115,8 @@ async function syncFflogsFightsUnlocked(opts?: {
       // 行を小さく書き換え、全部に出た人に「ごく一部しか映っていない」の
       // ズレが付いていた (マージ前レビュー)。台帳の details-missing の印で
       // 次の同期・取り直しが全部取れたときに記録される。
-      if (details.size > 0 && !detailsTruncatedHere) {
+      // 2026-12-24: 「最後に受けた技」だけを足す取り直しでは、出席に触らない。
+      if (details.size > 0 && !detailsTruncatedHere && !ref.lastHitsOnly) {
         const pullsByName = new Map<string, number>();
         for (const d of details.values()) {
           for (const name of d.players ?? []) {
@@ -1159,7 +1208,7 @@ async function syncFflogsFightsUnlocked(opts?: {
     if (saveFailedHere) {
       saveFailed += 1;
       // 「既存を保つ」取り直しで前から済みの行は、一時的な失敗で書き換えない。
-      if (opts?.preserveExisting && prevLedger?.ok) return;
+      if (preserve && prevLedger?.ok) return;
       await db.from("fflogs_report_syncs").upsert(
         {
           report_code: ref.code,
@@ -1171,6 +1220,27 @@ async function syncFflogsFightsUnlocked(opts?: {
         },
         { onConflict: "report_code" },
       );
+      return;
+    }
+
+    // 2026-12-24: 「最後に受けた技」だけを足す取り直しは、最後まで読めたときだけ
+    // 済みにする (台帳の時刻を進めない = 次の同期でもう一度選ばれる)。時間切れは
+    // そのレポートのせいではないので、失敗の回数に数えない。詳細が一部でも欠けたら
+    // ここで止める (下の details-missing の印を付けると、次の同期で普通の取り直しに
+    // 回り、分類や出席まで変わる)。
+    if (
+      ref.lastHitsOnly &&
+      !detailsArchivedHere &&
+      (missingDetails > 0 || !lastHitsDoneHere)
+    ) {
+      const mark =
+        Date.now() <= deadlineAtMs ? nextRefetchFailedReason(prevLedger?.reason) : null;
+      if (mark) {
+        await db
+          .from("fflogs_report_syncs")
+          .update({ reason: mark })
+          .eq("report_code", ref.code);
+      }
       return;
     }
 
@@ -1514,7 +1584,7 @@ type Db =
  */
 async function collectReportRefs(
   db: Db,
-): Promise<{ refs: Map<string, ReportRef>; error: string | null }> {
+): Promise<{ refs: Map<string, ReportRef>; blocked: Set<string>; error: string | null }> {
   const out = new Map<string, ReportRef>();
   // 2026-08-30: 誤取り込みで除外したレポートは候補から外す。動画リンクや
   // 日付ログから参照され続けるため、ここで弾かないと毎回復活する。
@@ -1574,8 +1644,8 @@ async function collectReportRefs(
   ]);
   const readErr =
     blocked.error ?? links.error ?? pastLogs.error ?? nativeLogs.error;
-  if (readErr) return { refs: out, error: readErr.message };
   const blockedCodes = new Set(blocked.rows.map((r) => r.report_code));
+  if (readErr) return { refs: out, error: readErr.message, blocked: blockedCodes };
   const put = (
     url: string | null,
     categoryId: string | null,
@@ -1608,7 +1678,7 @@ async function collectReportRefs(
       : (joined?.raw_date ?? null);
     put(r.url, null, normalizeSessionDate(rawDate));
   }
-  return { refs: out, error: null };
+  return { refs: out, blocked: blockedCodes, error: null };
 }
 
 
@@ -2106,6 +2176,8 @@ async function fetchFightDetails(
   archived: boolean;
   /** 途中のバッチで打ち切った (全部の pull を問い合わせられなかった)。 */
   truncated: boolean;
+  /** 「最後に受けた技」を最後まで読めた (対象の死亡が無いときも true)。 */
+  lastHitsDone: boolean;
 }> {
   const out = new Map<number, FightDetail>();
   let archived = false;
@@ -2190,7 +2262,7 @@ async function fetchFightDetails(
   // pull ごとに詳細が無い (parseSummaryTable が null) のは打ち切りではない。
   const truncated = fetchedUpTo < fights.length;
   // 2026-12-24: 敵の技でない死亡に、最後に受けた技を添える (技名の解決より前)。
-  await fetchLastHits(token, code, fights, out, deadlineAtMs);
+  const lastHitsDone = await fetchLastHits(token, code, fights, out, deadlineAtMs);
   // 2026-09-06: 致命技の名前を XIVAPI で解決する (ワイプ原因の表示 / 集計)。
   // L-7 (2026-09-08): **ja と en の両方**を入れる — 表示言語を切り替えた
   // ときに片方の言語しか無いと、もう片方で元の名前 (FFLogs のクライアント
@@ -2202,7 +2274,7 @@ async function fetchFightDetails(
       deadlineAtMs,
     );
   }
-  return { details: out, archived, truncated };
+  return { details: out, archived, truncated, lastHitsDone };
 }
 
 /**
@@ -2215,7 +2287,8 @@ async function fetchFightDetails(
  *
  * **best-effort**: 期限・HTTP・GraphQL のエラーでは何も付けずに戻る。死亡の記録は
  * そのまま保存される (直近 14 日のレポートは毎晩取り直すので、次の回で埋まる)。
- * 詳細の打ち切り (`truncated`) や台帳の印には数えない。
+ * 詳細の打ち切り (`truncated`) や台帳の印には数えない。戻り値は最後まで読めたか
+ * (1 回だけの取り直しを、読めなかったまま済みにしないため)。
  *
  * ⚠ 応答にはプレイヤー名が入っている。ログに出すのは件数と欄の名前だけにする。
  */
@@ -2225,7 +2298,7 @@ async function fetchLastHits(
   fights: FightPayload[],
   details: Map<number, FightDetail>,
   deadlineAtMs: number,
-): Promise<void> {
+): Promise<boolean> {
   const pulls: LastHitPull[] = fights.flatMap((f) => {
     const deaths = details.get(f.id)?.deathEvents;
     return deaths?.some(isEnvironmentDeath)
@@ -2236,7 +2309,7 @@ async function fetchLastHits(
   let shape: string | null = null;
   for (const batch of chunk(pulls, LAST_HIT_BATCH_SIZE)) {
     const remainingMs = deadlineAtMs - Date.now();
-    if (remainingMs <= 0) return;
+    if (remainingMs <= 0) return false;
     try {
       const res = await fetch(FFLOGS_GRAPHQL_URL, {
         method: "POST",
@@ -2260,7 +2333,7 @@ async function fetchLastHits(
       });
       if (!res.ok) {
         console.warn(`[fflogs-fights] deaths table ${res.status} for ${code} — 最後の被弾は付けません`);
-        return;
+        return false;
       }
       const json = (await res.json()) as {
         errors?: Array<{ message?: string }>;
@@ -2268,15 +2341,19 @@ async function fetchLastHits(
       };
       if (json.errors?.length) {
         console.warn(`[fflogs-fights] deaths table rejected for ${code}:`, json.errors[0]?.message);
-        return;
+        return false;
       }
       const table = json.data?.reportData?.report?.table;
+      if (!table) {
+        console.warn(`[fflogs-fights] deaths table empty for ${code}`);
+        return false;
+      }
       const stats = attachLastHits(batch, table);
       for (const key of Object.keys(total) as Array<keyof LastHitStats>) total[key] += stats[key];
       if (stats.hinted === 0) shape ??= describeDeathTable(table);
     } catch (e) {
       console.warn(`[fflogs-fights] deaths table fetch failed for ${code}:`, fetchErrorReason(e));
-      return;
+      return false;
     }
   }
   if (total.environment > 0) {
@@ -2285,6 +2362,7 @@ async function fetchLastHits(
         (shape ? ` / 欄 ${shape}` : ""),
     );
   }
+  return true;
 }
 
 /**
