@@ -4,7 +4,7 @@
  *
  * 重点:
  *   - 週の区切りが週のまとめ (練習日の火〜月) と同じ
- *   - 列の合計がその週の wipe 数と必ず合う (載せない技・技名の無い wipe も「その他」に入る)
+ *   - 列の合計がその週の wipe 数と必ず合う (載せない技は「その他」、技名の無い wipe は「不明」)
  *   - 始まったばかりの新しい壁が、合計の多い古い技に押し出されない
  *   - 行は戦闘の早い順
  *   - 画面は「数えない」の印と別のログの重複を外した明細を渡す
@@ -59,10 +59,10 @@ try {
   });
   const times = (n, make) => Array.from({ length: n }, make);
   const names = (r) => r.rows.map((x) => x.ability);
-  /** 列ごとに、行とその他を足すと wipe 数になるか。 */
+  /** 列ごとに、行・その他・不明を足すと wipe 数になるか。 */
   const sumsMatch = (r) =>
     r.weeks.every(
-      (w, i) => r.rows.reduce((acc, x) => acc + x.counts[i], 0) + (r.others?.[i] ?? 0) === w.wipes,
+      (w, i) => r.rows.reduce((acc, x) => acc + x.counts[i], 0) + (r.others?.[i] ?? 0) + (r.unknown?.[i] ?? 0) === w.wipes,
     );
 
   console.log("週の区切り");
@@ -100,14 +100,13 @@ try {
     ["前半の技", 1, [4, 0], 4],
     ["後半の技", 2, [1, 3], 4],
   ]);
-  check("技名の無い wipe は「その他」", base.others, [0, 1]);
+  check("技名の無い wipe は「不明」に分ける", [base.unknown, base.others], [[0, 1], null]);
   check("最後の週で最も多い技", [base.latest.row.ability, base.latest.count, base.latest.share], ["後半の技", 3, 0.75]);
   check("列の合計が wipe 数と合う", sumsMatch(base), true);
-  check(
-    "その他が無ければ出さない",
-    wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-06", "A")]).others,
-    null,
-  );
+  {
+    const r = wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-06", "A")]);
+    check("その他・不明が無ければ出さない", [r.others, r.unknown], [null, null]);
+  }
 
   console.log("\n行の並び (戦闘の早い順)");
   const order = wipeCauseWeeks([

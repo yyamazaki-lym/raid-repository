@@ -299,7 +299,8 @@ export const ja = {
       pct: number,
     ): string => `${ability} / ${from} 〜 ${to}: ${n} 回 (その週の wipe ${wipes} 回の ${pct}%)`,
     wipeWeeksOthers: "その他",
-    wipeWeeksOthersTitle: "上に載せていない技と、技名の分からない wipe の合計",
+    wipeWeeksOthersTitle: "上に載せていない技の合計",
+    wipeWeeksUnknownTitle: "ログに技名の無い wipe",
     wipeWeeksTotal: "wipe の数",
     wipeWeeksLegend:
       "数字は回数、色の濃さはその週の wipe のうちの割合。上から戦闘の早い順。練習の無い週は出ません。",
@@ -1065,7 +1066,8 @@ export const en: LogsMessages = {
     wipeWeeksCell: (ability, from, to, n, wipes, pct) =>
       `${ability} / ${from} – ${to}: ${n} (${pct}% of ${wipes} ${plural(wipes, "wipe", "wipes")} that week)`,
     wipeWeeksOthers: "Other",
-    wipeWeeksOthersTitle: "Abilities not listed above, plus wipes without an ability name",
+    wipeWeeksOthersTitle: "Abilities not listed above",
+    wipeWeeksUnknownTitle: "Wipes without an ability name in the log",
     wipeWeeksTotal: "Wipes",
     wipeWeeksLegend:
       "Numbers are counts; the shade is the share of that week's wipes. Rows follow the order of the fight. Weeks without practice are left out.",

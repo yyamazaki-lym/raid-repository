@@ -19,7 +19,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useMessages } from "@/lib/i18n/client";
+import { unknownAbilityLabel } from "@/lib/fflogs-fight-detail";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import { wipeShareLevel, type WipeCauseWeeks } from "@/lib/wipe-cause-weeks";
 
 /** 濃さ 0〜4 (`wipeShareLevel`)。文字の読みやすさのため 60% より濃くしない。 */
@@ -52,7 +53,17 @@ export function WipeWeeksCard({
   truncated: boolean;
 }) {
   const m = useMessages();
-  const { weeks, rows, others, latest } = data;
+  const locale = useLocale();
+  const { weeks, rows, others, unknown, latest } = data;
+  // 技の行の下に、残りを 2 つに分けて出す (足すと下の wipe の数と合う)。
+  const rest = [
+    { label: m.logs.wipeWeeksOthers, title: m.logs.wipeWeeksOthersTitle, counts: others },
+    {
+      label: unknownAbilityLabel(locale),
+      title: m.logs.wipeWeeksUnknownTitle,
+      counts: unknown,
+    },
+  ];
   const scroller = useRef<HTMLDivElement>(null);
   // 週が入りきらない幅では、最近の週 (右端) から見せる。
   useEffect(() => {
@@ -181,23 +192,26 @@ export function WipeWeeksCard({
                 </tr>
               );
             })}
-            {others && (
-              <tr className="text-muted-foreground">
-                <th
-                  scope="row"
-                  title={m.logs.wipeWeeksOthersTitle}
-                  className={
-                    "sticky left-0 z-10 pr-2 text-left font-sans font-normal " + STICKY_BG
-                  }
-                >
-                  {m.logs.wipeWeeksOthers}
-                </th>
-                {others.map((n, i) => (
-                  <td key={weeks[i]!.start} className={cell}>
-                    {n}
-                  </td>
-                ))}
-              </tr>
+            {rest.map(
+              ({ label, title, counts }) =>
+                counts && (
+                  <tr key={label} className="text-muted-foreground">
+                    <th
+                      scope="row"
+                      title={title}
+                      className={
+                        "sticky left-0 z-10 pr-2 text-left font-sans font-normal " + STICKY_BG
+                      }
+                    >
+                      {label}
+                    </th>
+                    {counts.map((n, i) => (
+                      <td key={weeks[i]!.start} className={cell}>
+                        {n}
+                      </td>
+                    ))}
+                  </tr>
+                ),
             )}
           </tbody>
           <tfoot>

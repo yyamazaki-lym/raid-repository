@@ -15,8 +15,9 @@
  *
  * 週ごとの最多が大きい技から `limit` 件。合計の順だと、始まったばかりの新しい
  * 壁 (合計はまだ小さい) が落ちる。最後の週の上位 2 つは必ず載せる。
- * 載らない技と技名の分からない wipe は `others` に足し、列の合計が
- * その週の wipe 数と必ず合うようにする。
+ * 載らない技は `others` に、技名の分からない wipe は `unknown` に足し、列の
+ * 合計がその週の wipe 数と必ず合うようにする。不明を `others` に混ぜないのは、
+ * 本番で wipe の 3 割近くあり、混ぜると「その他」が何の数か分からなくなるため。
  *
  * `@/` を import しない純モジュール (`scripts/check-wipe-cause-weeks.mjs`)。
  */
@@ -63,8 +64,10 @@ export type WipeCauseWeeks = {
   weeks: WipeCauseWeek[];
   /** 戦闘の早い順。 */
   rows: WipeCauseWeekRow[];
-  /** 載せきれなかった技 (と技名の分からない wipe) の合計。無ければ null。 */
+  /** 載せきれなかった技の合計。無ければ null。 */
   others: number[] | null;
+  /** 技名の分からない wipe。無ければ null。 */
+  unknown: number[] | null;
   /** 最後の週でいちばん多い技 (同数なら戦闘の遅いほう)。 */
   latest: { row: WipeCauseWeekRow; count: number; share: number } | null;
 };
@@ -116,9 +119,13 @@ export function wipeCauseWeeks(
   const last = weeks.length - 1;
 
   const tallies = new Map<string, Tally>();
+  const unknown = weeks.map(() => 0);
   for (const w of wipes) {
     const ability = wipeAbilityLabel(w.wipe, locale);
-    if (!ability) continue;
+    if (!ability) {
+      unknown[indexOf.get(w.week.start)!]! += 1;
+      continue;
+    }
     const t: Tally = tallies.get(ability) ?? {
       ability,
       counts: weeks.map(() => 0),
@@ -169,7 +176,7 @@ export function wipeCauseWeeks(
     );
 
   const others = weeks.map(
-    (w, i) => w.wipes - rows.reduce((acc, r) => acc + r.counts[i]!, 0),
+    (w, i) => w.wipes - unknown[i]! - rows.reduce((acc, r) => acc + r.counts[i]!, 0),
   );
   let latest: WipeCauseWeeks["latest"] = null;
   for (const row of rows) {
@@ -178,7 +185,8 @@ export function wipeCauseWeeks(
       latest = { row, count, share: count / weeks[last]!.wipes };
     }
   }
-  return { weeks, rows, others: others.some((n) => n > 0) ? others : null, latest };
+  const orNull = (counts: number[]) => (counts.some((n) => n > 0) ? counts : null);
+  return { weeks, rows, others: orNull(others), unknown: orNull(unknown), latest };
 }
 
 /**
