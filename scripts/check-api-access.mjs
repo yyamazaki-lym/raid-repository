@@ -1165,7 +1165,7 @@ try {
   const videosOf = async (mods, tables, over = {}) => {
     const { db } = stage(tables, { ...NOT_ADMIN, ...over });
     const r = await mods.memoActions.fetchAnalysisMemoDetailAction(MEMO.approved);
-    return { ok: r.ok, videos: r.detail?.videos, read: db.log.map((q) => q.table) };
+    return { ok: r.ok, videos: r.detail?.videos, dates: r.detail?.dates, read: db.log.map((q) => q.table) };
   };
   {
     const got = await videosOf(real, videoTables());
@@ -1179,6 +1179,17 @@ try {
     check("  └ 動画の無いログなら、空で返す", [none.ok, none.videos], [true, {}]);
     const broken = await videosOf(real, videoTables(), { db: { fail: (q) => q.table === "fflogs_report_videos" } });
     check("  └ 動画を読めなくても、分析は読める", [broken.ok, broken.videos], [true, {}]);
+    const dated = videoTables({
+      fflogs_fights: [
+        fight(CODE, "c-open", { session_date: "2026/12/20(日)" }),
+        // 予定に紐づいていない pull は、始まった時刻の日本の日付 (UTC では前の日)。
+        fight(CODE, "c-open", { fight_id: 2, session_date: null, start_ms: Date.parse("2026-12-20T15:30:00Z") }),
+        fight(CODE, "c-open", { fight_id: 3 }),
+      ],
+    });
+    check("根拠の pull に、練習ログの見出しと同じ練習日を付ける (根拠に無い pull は返さない)", (await videosOf(real, dated)).dates, { [`${CODE}:1`]: "2026-12-20", [`${CODE}:2`]: "2026-12-21" });
+    const undated = await videosOf(real, dated, { db: { fail: (q) => q.table === "fflogs_fights" } });
+    check("  └ 練習日を読めなくても、分析は読める", [undated.ok, undated.dates], [true, {}]);
   }
 
   // 技名などで探す。

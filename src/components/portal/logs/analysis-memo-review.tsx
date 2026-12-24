@@ -145,7 +145,7 @@ export function AnalysisMemoReview({
                 disabled={busy || !item.adopt}
                 onChange={(e) => setItem(i, { text: e.target.value })}
               />
-              <FindingEvidence finding={f} videos={detail.videos} />
+              <FindingEvidence finding={f} videos={detail.videos} dates={detail.dates} />
             </li>
           );
         })}
