@@ -283,9 +283,9 @@ export const ja = {
     wipeWeeksSub: "初死亡の技を週ごとに (火〜月)",
     wipeWeeksAria: "初死亡の技の、週ごとの回数の表",
     wipeWeeksAbility: "技",
-    wipeWeeksLatest: (md: string): string => `${md} からの週で最も多い:`,
-    wipeWeeksLatestCount: (n: number, pct: number): string =>
-      `${n} 回 (その週の wipe の ${pct}%)`,
+    wipeWeeksRecent: (md: string, wipes: number): string =>
+      `直近 2 週 (${md} から、wipe ${wipes} 回) で多い技:`,
+    wipeWeeksTimes: (n: number): string => `${n} 回`,
     wipeWeeksQuiet: "直近 2 週は 0 回:",
     wipeWeeksJoin: "・",
     wipeWeeksRange: (start: string, end: string): string => `${start} 〜 ${end}`,
@@ -303,8 +303,9 @@ export const ja = {
     wipeWeeksUnknownTitle: "ログに技名の無い wipe",
     wipeWeeksTotal: "wipe の数",
     wipeWeeksLegend:
-      "数字は回数、色の濃さはその週の wipe のうちの割合。上から戦闘の早い順。練習の無い週は出ません。",
-    wipeWeeksLevels: ["10% 未満", "10〜20%", "20〜35%", "35% 以上"],
+      "数字は回数、色の濃さはその週の wipe のうちの割合。上から戦闘の早い順。技は 1 週に 2 回以上のものから、割合の高い 8 つまで。",
+    wipeWeeksLegendGroups: "太字の行は、載せていない技と不明も入れた合計。",
+    wipeWeeksLevels: ["5% 未満", "5〜10%", "10〜20%", "20〜35%", "35〜60%", "60% 以上"],
     // フェーズ滞在時間カード
     phaseTimeTitle: "フェーズ滞在時間",
     phaseTimeTotal: (t: string) => `合計 ${t}`,
@@ -1056,9 +1057,9 @@ export const en: LogsMessages = {
     wipeWeeksSub: "First-death ability per week (Tue–Mon)",
     wipeWeeksAria: "Table of first-death abilities per week",
     wipeWeeksAbility: "Ability",
-    wipeWeeksLatest: (md) => `Most common in the week of ${md}:`,
-    wipeWeeksLatestCount: (n, pct) =>
-      `${n} ${plural(n, "time", "times")} (${pct}% of that week's wipes)`,
+    wipeWeeksRecent: (md, wipes) =>
+      `Most common in the last 2 weeks (from ${md}, ${wipes} ${plural(wipes, "wipe", "wipes")}):`,
+    wipeWeeksTimes: (n) => `×${n}`,
     wipeWeeksQuiet: "None in the last 2 weeks:",
     wipeWeeksJoin: ", ",
     wipeWeeksRange: (start, end) => `${start} – ${end}`,
@@ -1070,8 +1071,9 @@ export const en: LogsMessages = {
     wipeWeeksUnknownTitle: "Wipes without an ability name in the log",
     wipeWeeksTotal: "Wipes",
     wipeWeeksLegend:
-      "Numbers are counts; the shade is the share of that week's wipes. Rows follow the order of the fight. Weeks without practice are left out.",
-    wipeWeeksLevels: ["under 10%", "10–20%", "20–35%", "35% or more"],
+      "Numbers are counts; the shade is the share of that week's wipes. Rows follow the order of the fight. Up to 8 abilities with 2 or more in a week, highest share first.",
+    wipeWeeksLegendGroups: " Bold rows are totals, including unlisted and unknown abilities.",
+    wipeWeeksLevels: ["under 5%", "5–10%", "10–20%", "20–35%", "35–60%", "60% or more"],
     phaseTimeTitle: "Time in phase",
     phaseTimeTotal: (t) => `Total ${t}`,
     phaseTimeCoverage: (n, manual, missing) =>

@@ -4,9 +4,9 @@
  *
  * 重点:
  *   - 週の区切りが週のまとめ (練習日の火〜月) と同じ
- *   - 列の合計がその週の wipe 数と必ず合う (載せない技は「その他」、技名の無い wipe は「不明」)
- *   - 始まったばかりの新しい壁が、合計の多い古い技に押し出されない
- *   - 行は戦闘の早い順
+ *   - 列の合計がその週の wipe 数と必ず合う (区間の合計でも、技 +「その他」+「不明」でも)
+ *   - 最近の短い週の技が、練習量の多かった昔の週の技に押し出されない
+ *   - 行は戦闘の早い順。区間が違う同じ技は別の行
  *   - 画面は「数えない」の印と別のログの重複を外した明細を渡す
  */
 import { execFileSync } from "node:child_process";
@@ -58,11 +58,16 @@ try {
     wipe: { t, job: null, ability, ja: ability, ...(en ? { en } : {}), cluster: 1, total: 8, phase: segment },
   });
   const times = (n, make) => Array.from({ length: n }, make);
-  const names = (r) => r.rows.map((x) => x.ability);
-  /** 列ごとに、行・その他・不明を足すと wipe 数になるか。 */
+  const rowsOf = (r) => r.groups.flatMap((g) => g.rows);
+  const names = (r) => rowsOf(r).map((x) => x.ability);
+  const add = (list, i) => list.reduce((acc, x) => acc + x.counts[i], 0);
+  /** 列ごとに、区間の合計 = wipe 数、技・その他・不明の和 = wipe 数、技の和 ≤ 区間の合計。 */
   const sumsMatch = (r) =>
     r.weeks.every(
-      (w, i) => r.rows.reduce((acc, x) => acc + x.counts[i], 0) + (r.others?.[i] ?? 0) + (r.unknown?.[i] ?? 0) === w.wipes,
+      (w, i) =>
+        add(r.groups, i) === w.wipes &&
+        add(rowsOf(r), i) + (r.others?.[i] ?? 0) + (r.unknown?.[i] ?? 0) === w.wipes &&
+        r.groups.every((g) => add(g.rows, i) <= g.counts[i]),
     );
 
   console.log("週の区切り");
@@ -80,9 +85,11 @@ try {
 
   console.log("\n出さない条件");
   check("空", wipeCauseWeeks([]), null);
+  const twice = (date, ability, o) => [wipe(date, ability, o), wipe(date, ability, o)];
   check("1 週だけ (推移にならない)", wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-05", "A")]), null);
-  check("討伐だけの週は数えない", wipeCauseWeeks([wipe("2026-09-29", "A"), { date: "2026-10-06", wipe: null, segment: 1 }]), null);
-  check("技名が 1 つも分からない", wipeCauseWeeks([wipe("2026-09-29", null), wipe("2026-10-06", null)]), null);
+  check("討伐だけの週は数えない", wipeCauseWeeks([...twice("2026-09-29", "A"), { date: "2026-10-06", wipe: null, segment: 1 }]), null);
+  check("技名が 1 つも分からない", wipeCauseWeeks([...twice("2026-09-29", null), wipe("2026-10-06", null)]), null);
+  check("1 週に 2 回以上の技が無い", wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-20", "A"), wipe("2026-10-27", "B")]), null);
 
   console.log("\n週ごとの数");
   const base = wipeCauseWeeks([
@@ -96,79 +103,109 @@ try {
     { start: "2026-09-29", end: "2026-10-05", wipes: 5 },
     { start: "2026-10-13", end: "2026-10-19", wipes: 4 },
   ]);
-  check("行と回数", base.rows.map((r) => [r.ability, r.segment, r.counts, r.total]), [
+  check("行と回数", rowsOf(base).map((r) => [r.ability, r.segment, r.counts, r.total]), [
     ["前半の技", 1, [4, 0], 4],
     ["後半の技", 2, [1, 3], 4],
   ]);
+  // 技名の無い wipe も、起きた区間 (ここでは 1) の合計には入る。
+  check("区間の合計", base.groups.map((g) => [g.segment, g.counts, g.total]), [
+    [1, [4, 1], 5],
+    [2, [1, 3], 4],
+  ]);
   check("技名の無い wipe は「不明」に分ける", [base.unknown, base.others], [[0, 1], null]);
-  check("最後の週で最も多い技", [base.latest.row.ability, base.latest.count, base.latest.share], ["後半の技", 3, 0.75]);
   check("列の合計が wipe 数と合う", sumsMatch(base), true);
   {
-    const r = wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-06", "A")]);
+    const r = wipeCauseWeeks([...twice("2026-09-29", "A"), wipe("2026-10-06", "A")]);
     check("その他・不明が無ければ出さない", [r.others, r.unknown], [null, null]);
   }
 
   console.log("\n行の並び (戦闘の早い順)");
   const order = wipeCauseWeeks([
-    wipe("2026-09-29", "区間なし", { segment: null, t: 1_000 }),
-    wipe("2026-09-29", "二の遅い", { segment: 2, t: 90_000 }),
-    wipe("2026-10-06", "二の早い", { segment: 2, t: 30_000 }),
-    ...times(3, () => wipe("2026-10-06", "一", { segment: 1, t: 500_000 })),
-    // 1 回だけ別の区間・外れた時刻で起きても、いちばん多い区間とその中央値で並ぶ。
-    wipe("2026-10-06", "一", { segment: 3, t: 1_000 }),
+    ...twice("2026-09-29", "区間なし", { segment: null, t: 1_000 }),
+    // 1 回だけ外れた時刻で起きても、中央値で並ぶ。
+    ...twice("2026-09-29", "二の遅い", { segment: 2, t: 90_000 }),
+    wipe("2026-09-29", "二の遅い", { segment: 2, t: 100 }),
+    ...twice("2026-10-06", "二の早い", { segment: 2, t: 30_000 }),
+    ...twice("2026-10-06", "一", { segment: 1, t: 500_000 }),
+    ...twice("2026-10-06", "一", { segment: 3, t: 1_000 }),
   ]);
-  check("区間 → 時刻の中央値、区間なしは最後", names(order), ["一", "二の早い", "二の遅い", "区間なし"]);
+  check("区間 → 時刻の中央値、区間なしは最後", rowsOf(order).map((r) => [r.segment, r.ability]), [
+    [1, "一"], [2, "二の早い"], [2, "二の遅い"], [3, "一"], [null, "区間なし"],
+  ]);
+  check("区間が違う同じ技は別の行", rowsOf(order).filter((r) => r.ability === "一").map((r) => r.total), [2, 2]);
 
   console.log("\n載せる技");
-  // 古い週に合計の多い技が 9 つ、最後の週に始まったばかりの技が 1 つ。
+  // 練習量の多い古い週に技が 9 つ (1 週 81 回)、短い週に 3 回だけの技、直近に始まった技。
   const many = wipeCauseWeeks([
     ...times(9, (_, k) => k).flatMap((k) =>
       ["2026-09-29", "2026-10-06"].flatMap((d) =>
         times(5 + k, () => wipe(d, `古い技${k}`, { t: 10_000 * (k + 1) })),
       ),
     ),
-    ...times(2, () => wipe("2026-10-13", "新しい壁", { segment: 5 })),
-    wipe("2026-10-13", "一度だけ", { segment: 4 }),
+    ...times(3, () => wipe("2026-10-13", "短い週の壁", { segment: 4 })),
+    ...times(7, (_, k) => wipe("2026-10-13", `一度だけ${k}`, { segment: 4 })),
+    ...times(30, (_, k) => wipe("2026-10-20", `一度だけ${k}`, { segment: 4 })),
+    // 割合では 1/16 で古い技 (5/81〜) に負けるが、直近の 2 週に多いので載る。
+    wipe("2026-10-20", "新しい壁", { segment: 5 }),
+    wipe("2026-10-27", "新しい壁", { segment: 5 }),
+    ...times(20, (_, k) => wipe("2026-10-27", `一度だけ${k + 40}`, { segment: 5 })),
   ]);
-  check("上限の数", many.rows.length, WIPE_WEEK_ROWS);
-  check("始まったばかりの壁も載る", names(many).includes("新しい壁"), true);
-  check("残りは週ごとの最多が大きい順", names(many).slice(0, 6), [
+  check("上限の数", rowsOf(many).length, WIPE_WEEK_ROWS);
+  check("短い週の技が、割合で載る", names(many).includes("短い週の壁"), true);
+  check("直近 2 週に 2 回以上の技は必ず載る", names(many).includes("新しい壁"), true);
+  check("1 週に 1 回だけの技は載らない", names(many).some((n) => /一度だけ[6-9]$/.test(n)), false);
+  check("残りは割合の高い順", names(many).filter((n) => n.startsWith("古い")), [
     "古い技3", "古い技4", "古い技5", "古い技6", "古い技7", "古い技8",
   ]);
-  check("載らない技は「その他」", many.others, [5 + 6 + 7, 5 + 6 + 7, 0]);
-  check("列の合計が wipe 数と合う (その他あり)", sumsMatch(many), true);
+  check("列の合計が wipe 数と合う (その他あり)", [sumsMatch(many), many.others !== null], [true, true]);
+
+  console.log("\n直近 2 週に多い技");
+  const recent = wipeCauseWeeks([
+    ...times(9, () => wipe("2026-09-29", "昔の技", { segment: 1 })),
+    ...times(2, () => wipe("2026-10-06", "早い技", { segment: 1 })),
+    wipe("2026-10-06", "遅い技", { segment: 4 }),
+    wipe("2026-10-13", "遅い技", { segment: 4 }),
+    ...times(3, () => wipe("2026-10-13", "多い技", { segment: 2 })),
+    wipe("2026-10-13", "一度だけ", { segment: 4 }),
+  ]);
+  check(
+    "2 回以上を多い順、同数なら戦闘の遅いほうが先",
+    recent.recent.top.map((x) => [x.row.ability, x.count]),
+    [["多い技", 3], ["遅い技", 2], ["早い技", 2]],
+  );
+  check("始まりの日と wipe の数", [recent.recent.start, recent.recent.wipes], ["2026-10-06", 8]);
 
   console.log("\n直近 2 週で 0 回");
   const quiet = wipeCauseWeeks([
-    wipe("2026-09-29", "越えた"),
-    wipe("2026-10-06", "先週まで"),
-    wipe("2026-10-13", "今の壁"),
+    ...twice("2026-09-29", "越えた"),
+    ...twice("2026-10-06", "先週まで"),
+    ...twice("2026-10-13", "今の壁"),
     wipe("2026-10-06", "今の壁"),
     wipe("2026-09-29", "今の壁"),
   ]);
   check(
     "2 週続けて 0 回だけ印を付ける",
-    Object.fromEntries(quiet.rows.map((r) => [r.ability, r.quiet])),
-    { "越えた": true, "今の壁": false, "先週まで": false },
+    [rowsOf(quiet).length, rowsOf(quiet).filter((r) => r.quiet).map((r) => r.ability)],
+    [3, ["越えた"]],
   );
   check(
     "2 週しか無ければ印は付かない",
-    wipeCauseWeeks([wipe("2026-09-29", "A"), wipe("2026-10-06", "B")]).rows.map((r) => r.quiet),
+    rowsOf(wipeCauseWeeks([...twice("2026-09-29", "A"), ...twice("2026-10-06", "B")])).map((r) => r.quiet),
     [false, false],
   );
 
   console.log("\n表示言語");
   const en = wipeCauseWeeks(
-    [wipe("2026-09-29", "技", { en: "Ability" }), wipe("2026-10-06", "技", { en: "Ability" })],
+    [...twice("2026-09-29", "技", { en: "Ability" }), wipe("2026-10-06", "技", { en: "Ability" })],
     "en",
   );
   check("英語の技名でまとめる", names(en), ["Ability"]);
 
   console.log("\nマスの濃さ");
   check(
-    "境目 (0 回 / 10% 未満 / 10% / 20% / 35%)",
-    [wipeShareLevel(0, 50), wipeShareLevel(4, 50), wipeShareLevel(5, 50), wipeShareLevel(10, 50), wipeShareLevel(35, 100), wipeShareLevel(1, 0)],
-    [0, 1, 2, 3, 4, 0],
+    "境目 (0 回 / 5% 未満 / 5 / 10 / 20 / 35 / 60 / 100% / wipe なし)",
+    [0, 4, 5, 10, 20, 35, 60, 100].map((n) => wipeShareLevel(n, 100)).concat(wipeShareLevel(1, 0)),
+    [0, 1, 2, 3, 4, 5, 6, 6, 0],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
