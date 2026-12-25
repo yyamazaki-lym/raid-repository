@@ -273,9 +273,6 @@ function SortableCategoryCard({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  // Used by the Trophy badge to navigate to the videos page focused
-  // on the clear-day card without firing the parent row Link.
-  const router = useRouter();
   const m = useMessages();
   const locale = useLocale();
   const {
@@ -449,7 +446,7 @@ function SortableCategoryCard({
         {/* 2.1 (2026-04-29) 右カラムレイアウト (Status は SubPageShortcuts
             行に移設済み)。
                 ┌──────────────────────┐
-                │   [Trophy YYYY/MM/DD]│  ← クリア日 (ボタン)
+                │   [Trophy YYYY/MM/DD]│  ← クリア日 (リンク)
                 │     [Hourglass time] │  ← クリアまでの累計時間
                 │       [+N/wk] [⋮]    │  ← +N/wk と ⋮ の横並び
                 └──────────────────────┘
@@ -459,24 +456,16 @@ function SortableCategoryCard({
         <div className="relative z-10 flex flex-col items-end justify-between gap-1 p-2">
           <div className="flex flex-col items-end gap-1">
             {category.firstClearAt ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  // 2.1 (2026-04-29): Trophy を <Link> 外に移したので
-                  // preventDefault は不要。Card 自身に handler は無いが
-                  // 念のため stopPropagation で伝播を抑止。
-                  // `scroll: false` は Next.js 16 が遷移時に top へ
-                  // auto-scroll するのを抑止し、videos-list.tsx 側の
-                  // scrollIntoView を効かせるための指定。
-                  e.stopPropagation();
-                  // JST の暦日で渡す (動画タブの同じボタンと同じ形)。UTC の
-                  // 日付のままだと、JST 0:00〜8:59 の値が前の日になる。
-                  const iso = jstYmdString(new Date(category.firstClearAt!));
-                  router.push(
-                    `/category/${category.slug}/videos?focusDate=${iso}`,
-                    { scroll: false },
-                  );
-                }}
+              // 2026-12-25: ボタン + `router.push` からリンクへ。ボタンは、ページが
+              // 動き出す (React が付く) 前に押すと何も起きなかった。
+              // - 日付は JST の暦日で渡す (動画タブの同じボタンと同じ形)。UTC の
+              //   日付のままだと、JST 0:00〜8:59 の値が前の日になる
+              // - `scroll={false}` は、Next.js が遷移時に top へ送るのを止めて、
+              //   videos-list.tsx の scrollIntoView を効かせるため
+              <Link
+                href={`/category/${category.slug}/videos?focusDate=${jstYmdString(new Date(category.firstClearAt))}`}
+                prefetch={false}
+                scroll={false}
                 className="inline-flex items-center gap-1 rounded-sm border border-badge-accent/45 bg-badge-accent/10 px-1.5 py-px font-mono text-[11px] tracking-[0.18em] text-badge-accent-fg uppercase transition-colors hover:border-badge-accent/80 hover:bg-badge-accent/20"
                 title={m.categoryList.firstClearTitle(
                   formatFirstClear(category.firstClearAt, "long", locale),
@@ -484,7 +473,7 @@ function SortableCategoryCard({
               >
                 <Trophy className="h-2.5 w-2.5" aria-hidden />
                 {formatFirstClear(category.firstClearAt, "short", locale)}
-              </button>
+              </Link>
             ) : (
               // Trophy が無いカードでもサイズを揃える placeholder。
               <span

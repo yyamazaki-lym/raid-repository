@@ -3,7 +3,6 @@
 import { createClient } from "@/lib/supabase/client";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { useRealtimeTable } from "@/lib/use-realtime-table";
-import { isClearTitleForCategory } from "@/lib/clear-detection";
 import { maybeSetFirstClearAt } from "@/lib/categories-client";
 import {
   addCategoryDiscordBlocklistAction,
@@ -21,6 +20,7 @@ import {
   type CategoryDiscordBlocklistRow,
 } from "@/lib/server/categories-actions";
 import { parseYouTubeId } from "@/lib/youtube";
+import { earliestClearIso } from "@/lib/youtube-playlist";
 import {
   rowToCategoryGphotoAlbum,
   rowToCategoryLink,
@@ -70,6 +70,8 @@ export async function createCategoryLink(input: {
   // Auto-detect first clear: if this is a video and the title is a
   // category-appropriate clear, fill `first_clear_at` (only if NULL).
   // Best-effort — don't fail the insert if this side-effect errors.
+  // 2026-12-25: 日の決め方は取り込みと同じ `earliestClearIso` (題名の日付を優先)。
+  // 以前は投稿日が取れないと、「【12/20】」と書いてあっても登録した日になった。
   if (link.kind === "video") {
     try {
       const { data: catRow } = await supabase
@@ -78,12 +80,11 @@ export async function createCategoryLink(input: {
         .eq("id", link.categoryId)
         .maybeSingle();
       const categoryName = (catRow as { name?: string | null } | null)?.name;
-      if (isClearTitleForCategory(link.title, categoryName)) {
-        await maybeSetFirstClearAt(
-          link.categoryId,
-          link.postedAt ?? link.createdAt,
-        );
-      }
+      const clearIso = earliestClearIso(
+        [{ title: link.title, publishedAt: link.postedAt ?? link.createdAt }],
+        categoryName ?? "",
+      );
+      if (clearIso) await maybeSetFirstClearAt(link.categoryId, clearIso);
     } catch (e) {
       console.warn("[category-links-client] first-clear auto-set failed:", e);
     }
