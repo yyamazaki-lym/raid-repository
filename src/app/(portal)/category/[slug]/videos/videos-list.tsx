@@ -58,8 +58,8 @@ import {
 } from "@/lib/duration-format";
 import { safeHref } from "@/lib/url-safe";
 import { toXivAnalysisUrl } from "@/lib/fflogs-url";
-import { pickClearVideo } from "@/lib/clear-detection";
-import { extractDateFromTitle, suspectedLastYearTypo } from "@/lib/title-date";
+import { findClearVideo } from "@/lib/clear-video";
+import { suspectedLastYearTypo } from "@/lib/title-date";
 import { onUserMovesAway } from "@/lib/user-moves-away";
 import {
   challengeTime,
@@ -172,8 +172,8 @@ export function VideosList({
   // briefly highlight it.
   // ?focusDate=YYYY-MM-DD — set when navigating from the category
   // list's クリア日 (Trophy) badge. Among the videos whose
-  // title-extracted date OR posted_at / created_at starts with the
-  // given YYYY-MM-DD, the clear video becomes the focus target. (1.9.18)
+  // title-extracted date OR posted_at / created_at (JST) is the given
+  // YYYY-MM-DD, the clear video becomes the focus target. (1.9.18)
   const searchParams = useSearchParams();
   const focusId = searchParams.get("focus");
   const focusDate = searchParams.get("focusDate");
@@ -184,19 +184,8 @@ export function VideosList({
   // takes priority over posted_at / created_at, matching the same
   // convention as the backfill logic.
   const findClearVideoId = useCallback(
-    (dateIso: string): string | null => {
-      const sameDay = live.filter((v) => {
-        // 年なしの日付は投稿日に最も近い年で読む (2026-12-08 年末対応)。
-        const yearHint = jstYmd(new Date(v.postedAt ?? v.createdAt));
-        const titleD = extractDateFromTitle(v.title, yearHint);
-        if (titleD) {
-          const iso = `${titleD.y}-${String(titleD.m).padStart(2, "0")}-${String(titleD.d).padStart(2, "0")}`;
-          return iso === dateIso;
-        }
-        return !!v.postedAt?.startsWith(dateIso) || v.createdAt.startsWith(dateIso);
-      });
-      return pickClearVideo(sameDay, categoryName)?.id ?? null;
-    },
+    (dateIso: string): string | null =>
+      findClearVideo(live, dateIso, categoryName)?.id ?? null,
     [live, categoryName],
   );
 

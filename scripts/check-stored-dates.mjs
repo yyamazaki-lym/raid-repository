@@ -10,6 +10,7 @@
  * 3. 一覧のトロフィーは JST の暦日を渡す。UTC の日付だと、2 で 0:00 になった値が
  *    前の日になり「クリア動画が見つかりません」になっていた
  * 4. トロフィーで飛んだ先 (2026-12-25)。同じ日に動画が 2 本あればクリアの動画を選ぶ。
+ *    日は JST の暦日で比べる (前は UTC の日付で、未明に投稿した動画が見つからなかった)。
  *    枠は人の操作だけで消す (前は、自動の送りの終わりで消えていた)
  */
 import { execFileSync } from "node:child_process";
@@ -129,8 +130,16 @@ export { isoToDateInput, dateInputToIso };`,
   check("UTC の日付を切り出さない", /firstClearAt!?\.slice\(/.test(list), false);
 
   console.log("4. トロフィーで飛んだ先");
-  const { pickClearVideo } = await piece("clear-detection", read("src/lib/clear-detection.ts"));
-  const pick = (titles, name) => pickClearVideo(titles.map((title) => ({ title })), name)?.title ?? null;
+  await piece("clear-detection", read("src/lib/clear-detection.ts"));
+  await piece("title-date", read("src/lib/title-date.ts"));
+  const { findClearVideo } = await piece(
+    "clear-video",
+    read("src/lib/clear-video.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'),
+  );
+  const DAY = "2026-03-12";
+  const NOON = "2026-03-12T03:00:00+00:00";
+  const pick = (titles, name) =>
+    findClearVideo(titles.map((title) => ({ title, postedAt: NOON, createdAt: NOON })), DAY, name)?.title ?? null;
   const SAVAGE = "万魔殿パンデモニウム零式:辺獄編";
   check(
     "同じ日の動画から、クリアの動画を選ぶ (零式は最終層のクリアを先に)",
@@ -146,6 +155,16 @@ export { isoToDateInput, dateInputToIso };`,
     [pick(["消化", "CW零式4 初クリア"], SAVAGE), pick(["未クリア", "消化"], SAVAGE), pick([], SAVAGE)],
     ["CW零式4 初クリア", "未クリア", null],
   );
+  /** 題名・投稿日時・作成日時が 1 つの動画で、その日のものとして見つかるか。 */
+  const LATER = "2026-04-01T03:00:00+00:00";
+  const found = (title, postedAt, createdAt = LATER) => findClearVideo([{ title, postedAt, createdAt }], DAY, SAVAGE) !== null;
+  check(
+    "題名に日付が無ければ、投稿日を JST の暦日で比べる (0:00〜23:59)",
+    ["2026-03-11T14:59:59Z", "2026-03-11T15:00:00Z", "2026-03-11T16:30:00+00:00", "2026-03-12T14:59:59Z", "2026-03-12T15:00:00Z"].map((at) => found("4層クリア", at)),
+    [false, true, true, true, false],
+  );
+  check("  └ 投稿日が無ければ、行を作った日を JST で比べる", [found("4層クリア", null, "2026-03-11T16:30:00+00:00"), found("4層クリア", null, "2026-03-12T16:30:00+00:00")], [true, false]);
+  check("  └ 題名に日付があれば、投稿日は見ない", [found("4層クリア【2026 03 12】", LATER), found("4層クリア【2026 03 11】", NOON, NOON), found("【3/12】4層クリア", LATER)], [true, false, true]);
   const { onUserMovesAway } = await piece("user-moves-away", read("src/lib/user-moves-away.ts"));
   /** 起きた出来事ごとに、枠を消すと言われた回数。 */
   const moves = (events, stop = false) => {
@@ -169,7 +188,7 @@ export { isoToDateInput, dateInputToIso };`,
   check(
     "  └ 動画の一覧が、この 2 つを使う",
     [
-      videos.includes("return pickClearVideo(sameDay, categoryName)?.id ?? null;"),
+      videos.includes("findClearVideo(live, dateIso, categoryName)?.id ?? null"),
       read("src/app/(portal)/category/[slug]/videos/page.tsx").includes("categoryName={category.name}"),
       videos.includes("return onUserMovesAway("),
       /addEventListener\("scroll"/.test(videos),
