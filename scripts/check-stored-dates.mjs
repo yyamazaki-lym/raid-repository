@@ -14,6 +14,8 @@
  *    枠は人の操作だけで消す (前は、自動の送りの終わりで消えていた)
  * 5. 動画を手で足したときの初クリアの日 (2026-12-25)。取り込みと同じ決め方にする。
  *    前は、投稿日が取れないと、年の無い日付を題名に書いても登録した日になっていた
+ * 6. 動画を手で足した後の、動画の長さと投稿日の取り直し (2026-12-25)。題名の日付を先に
+ *    見る。前は、登録したときに入れた題名の日付を、直後に YouTube の公開日で消していた
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -263,6 +265,62 @@ export function withFakes({ createCategoryLinkAction, createClient, maybeSetFirs
     "クリアの判定を直に呼ぶのは、判定の本体・飛び先選び・日の決め方・クリア再計算だけ",
     direct,
     ["lib/clear-detection.ts", "lib/clear-video.ts", "lib/server/categories-actions.ts", "lib/youtube-playlist.ts"],
+  );
+
+  console.log("6. 動画を手で足した後の、長さと投稿日の取り直し");
+  await piece("video-jst-date", read("src/lib/video-jst-date.ts").replace(/from "@\/lib\/([\w-]+)"/g, 'from "./$1.js"'));
+  const ACTIONS = "src/lib/server/categories-actions.ts";
+  // 実物の 2 つの関数を、DB と YouTube だけ偽物にして動かす。
+  const { withDb } = await piece(
+    "enrich",
+    `import { toJstYmd } from "./video-jst-date.js";
+import { titleDateToIso } from "./title-date.js";
+export function withDb({ createClient, fetchYouTubeMeta, assertAdminResult }) {
+  ${functionSource(ACTIONS, "resolvePostedAt")}
+  ${functionSource(ACTIONS, "enrichVideoLinkDuration")}
+  return enrichVideoLinkDuration;
+}`,
+  );
+  /** 題名と今の投稿日の行に対して、書き込みの一覧。 */
+  const writesFor = async (title, posted_at, over = {}) => {
+    const { uploadDate = "2026-12-23T03:00:00+00:00", durationSeconds = 60, admin = true, row = { title, posted_at } } = over;
+    const writes = [];
+    const from = () => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }),
+      update: (patch) => ({ eq: async (_, id) => (writes.push([id, patch]), { error: null }) }),
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      const run = withDb({
+        createClient: async () => ({ from }),
+        fetchYouTubeMeta: async () => ({ durationSeconds, uploadDate }),
+        assertAdminResult: async () => ({ ok: admin }),
+      });
+      return [(await run("v", "https://youtu.be/x")).ok, ...writes.map(([id, patch]) => ({ id, ...patch }))];
+    } finally {
+      console.warn = warn;
+    }
+  };
+  const SEC = { id: "v", duration_seconds: 60 };
+  check("題名の日付が入っていれば、公開日で上書きしない", await writesFor("【2026 12 20】4層練習", "2026-12-20T13:00:00+00:00"), [true, SEC]);
+  check(
+    "  └ まだ空なら、題名の日付を入れる (年の無い日付も)",
+    [await writesFor("【2026 12 20】4層練習", null), await writesFor("【12/20】4層練習", null)],
+    [[true, SEC, { id: "v", posted_at: DEC20 }], [true, SEC, { id: "v", posted_at: DEC20 }]],
+  );
+  check("題名に日付が無ければ、公開日を入れる", await writesFor("4層練習", null), [true, SEC, { id: "v", posted_at: "2026-12-23T03:00:00+00:00" }]);
+  check("  └ もう同じ公開日なら書かない (書き方が違っても)", await writesFor("4層練習", "2026-12-23T03:00:00.000Z"), [true, SEC]);
+  check("公開日が取れなければ、投稿日に触らない", await writesFor("【2026 12 20】4層練習", null, { uploadDate: null }), [true, SEC]);
+  check("何も取れない・管理者でない・行が無いときは、投稿日を書かない", [
+    await writesFor("【12/20】4層練習", null, { uploadDate: null, durationSeconds: null }),
+    await writesFor("【12/20】4層練習", null, { admin: false }),
+    await writesFor("", null, { row: null }),
+  ], [[true], [false], [true, SEC]]);
+  check(
+    "YouTube の公開日を、題名を見ずに投稿日へ入れる所が無い",
+    readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && /posted_at: \w+\.uploadDate/.test(read(`src/${f}`))),
+    [],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

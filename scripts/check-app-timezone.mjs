@@ -184,7 +184,7 @@ try {
     // 2026-10-08: 一覧カードの集計 (fetchTimeToClearByCategory) は category-aggregates.ts へ移した。
     const agg = readFileSync("src/lib/server/category-aggregates.ts", "utf8");
     check("categories-actions + category-aggregates: 年ヒントに getUTCFullYear を使わない", HINT.test(agg), false);
-    check("categories-actions + category-aggregates: 年ヒントは toJstYmd の暦日 (2 箇所 + resolvePostedAt 2 つ)", ((ca + agg).match(/toJstYmd\(\s*new Date\([^)]*\)\.getTime\(\),?\s*\)(?!\.y)/g) ?? []).length, 4);
+    check("categories-actions + category-aggregates: 年ヒントは toJstYmd の暦日 (1 箇所 + resolvePostedAt 2 つ)", ((ca + agg).match(/toJstYmd\(\s*new Date\([^)]*\)\.getTime\(\),?\s*\)(?!\.y)/g) ?? []).length, 3);
     check("fflogs: 年ヒントは jstCalendarDate の暦日", /const yearHint = jstCalendarDate\(postedTMs \?\? Date\.now\(\)\);/.test(ff), true);
     check("fflogs: 年ヒントに getUTCFullYear を使わない", HINT.test(ff), false);
   }

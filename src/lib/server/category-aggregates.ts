@@ -2,11 +2,7 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
-import { challengeTime } from "@/lib/video-challenge-time";
-import { toJstYmd } from "@/lib/video-jst-date";
-import { extractDateFromTitle } from "@/lib/title-date";
-import { isFirstFloorPracticeTitle } from "@/lib/clear-detection";
-import { videoBelongsToCategory } from "@/lib/content-groups";
+import { challengeTime, timeToClear, type ChallengeVideo } from "@/lib/video-challenge-time";
 
 /**
  * コンテンツ一覧 (`/category`) のカードに出す集計 (累計練習時間・クリアまでの時間・
@@ -162,65 +158,27 @@ export async function fetchTimeToClearByCategory(): Promise<
   if (videosRes.error || videosRes.truncated) return {};
   const videos = videosRes.rows;
 
-  // Annotate each video with its effective ISO timestamp (title >
-  // posted_at > created_at) so subsequent comparisons all use the
-  // raid date instead of the upload time.
-  const annotated = videos.map((v) => {
-    const postedAt = (v.posted_at as string | null) ?? null;
-    const createdAt = v.created_at as string;
-    // 2026-10-01 監査 U-11: 年ヒントはアプリの TZ (JST) の年。
-    // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
-    const yearHint = toJstYmd(new Date(postedAt ?? createdAt).getTime());
-    const titleD = extractDateFromTitle(v.title as string, yearHint);
-    const effectiveIso = titleD
-      ? new Date(
-          Date.UTC(titleD.y, titleD.m - 1, titleD.d, 13, 0, 0),
-        ).toISOString()
-      : (postedAt ?? createdAt);
-    return { ...v, effectiveIso };
-  });
-
-  // Group + filter foreign-content videos per category, then sort by
-  // effective ISO ascending.
-  const byCategory = new Map<string, typeof annotated>();
-  for (const v of annotated) {
+  const byCategory = new Map<string, ChallengeVideo[]>();
+  for (const v of videos) {
     const cid = v.category_id as string;
-    const info = catInfoMap.get(cid);
-    if (!info) continue;
-    if (!videoBelongsToCategory(v.title as string, info.name)) continue;
-    const list = byCategory.get(cid);
-    if (list) list.push(v);
-    else byCategory.set(cid, [v]);
-  }
-  for (const list of byCategory.values()) {
-    list.sort((a, b) => a.effectiveIso.localeCompare(b.effectiveIso));
+    const list = byCategory.get(cid) ?? [];
+    list.push({
+      id: v.id as string,
+      title: (v.title as string | null) ?? null,
+      url: (v.url as string | null) ?? null,
+      durationSeconds: (v.duration_seconds as number | null) ?? null,
+      postedAt: (v.posted_at as string | null) ?? (v.created_at as string),
+    });
+    byCategory.set(cid, list);
   }
 
+  // 範囲 (練習の始まり〜初クリアの日) と別コンテンツの除外は `timeToClear` が決める
+  // (2026-12-25: 動画のページと同じ関数)。
   const totals: Record<string, number> = {};
-  for (const cid of catIds) {
+  for (const [cid, list] of byCategory) {
     const info = catInfoMap.get(cid);
     if (!info) continue;
-    const list = byCategory.get(cid);
-    if (!list || list.length === 0) continue;
-
-    const firstFloorVideo = list.find((v) =>
-      isFirstFloorPracticeTitle(v.title as string, info.name),
-    );
-    const startAt = firstFloorVideo?.effectiveIso ?? list[0]!.effectiveIso;
-
-    // 2026-10-07: 範囲 (1 層練習〜初クリア) に入る動画のうち、同じ練習の
-    // 動画は 1 本にまとめる (`challengeTime`)。
-    const total = challengeTime(
-      list
-        .filter((v) => v.effectiveIso >= startAt && v.effectiveIso <= info.firstClearAt)
-        .map((v) => ({
-          id: v.id as string,
-          title: (v.title as string | null) ?? null,
-          url: (v.url as string | null) ?? null,
-          durationSeconds: (v.duration_seconds as number | null) ?? null,
-          postedAt: (v.posted_at as string | null) ?? (v.created_at as string),
-        })),
-    ).totalSeconds;
+    const total = timeToClear(list, info.name, info.firstClearAt).totalSeconds;
     if (total > 0) totals[cid] = total;
   }
   return totals;
