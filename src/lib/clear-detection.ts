@@ -109,6 +109,22 @@ export function isClearTitleForCategory(
 }
 
 /**
+ * 同じ日の動画のうち、クリアの動画を選ぶ (2026-12-25)。初クリアの日を決めるときと同じ
+ * 判定を先に見て、無ければクリアの語だけ、それも無ければ先頭にする (日付は合っている)。
+ */
+export function pickClearVideo<T extends { title: string }>(
+  sameDay: readonly T[],
+  categoryName: string | null | undefined,
+): T | null {
+  return (
+    sameDay.find((v) => isClearTitleForCategory(v.title, categoryName)) ??
+    sameDay.find((v) => isClearTitle(v.title)) ??
+    sameDay[0] ??
+    null
+  );
+}
+
+/**
  * Returns true if the title looks like the user's FIRST-floor practice
  * for a Savage tier (e.g. "1層練習" / "P1S" / "M1S" / "M5S" — the
  * tier's entry floor). Used by the "みなしクリア時間" calc that

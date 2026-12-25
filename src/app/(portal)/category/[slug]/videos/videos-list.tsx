@@ -58,7 +58,9 @@ import {
 } from "@/lib/duration-format";
 import { safeHref } from "@/lib/url-safe";
 import { toXivAnalysisUrl } from "@/lib/fflogs-url";
+import { pickClearVideo } from "@/lib/clear-detection";
 import { extractDateFromTitle, suspectedLastYearTypo } from "@/lib/title-date";
+import { onUserMovesAway } from "@/lib/user-moves-away";
 import {
   challengeTime,
   sortVideosNewestFirst,
@@ -76,6 +78,8 @@ import type { CategoryLink, CategoryStatus } from "@/lib/supabase/types";
 
 type Props = {
   categoryId: string;
+  /** クリアの動画を題名で見分けるのに使う (零式は最終層の語も要る)。 */
+  categoryName: string;
   initial: CategoryLink[];
   /**
    * Category's first-clear timestamp (auto-detected from a "クリア"-titled
@@ -117,6 +121,7 @@ const FAVORITES_FILTER_STORAGE_KEY = "raid-repo:videos-favorites-only";
 
 export function VideosList({
   categoryId,
+  categoryName,
   initial,
   firstClearAt,
   status,
@@ -166,36 +171,33 @@ export function VideosList({
   // past date cell. Used to scroll the matching card into view and
   // briefly highlight it.
   // ?focusDate=YYYY-MM-DD — set when navigating from the category
-  // list's クリア日 (Trophy) badge. The first video whose
+  // list's クリア日 (Trophy) badge. Among the videos whose
   // title-extracted date OR posted_at / created_at starts with the
-  // given YYYY-MM-DD becomes the focus target. (1.9.18)
+  // given YYYY-MM-DD, the clear video becomes the focus target. (1.9.18)
   const searchParams = useSearchParams();
   const focusId = searchParams.get("focus");
   const focusDate = searchParams.get("focusDate");
   const focusedRef = useRef<HTMLLIElement | null>(null);
 
-  // Resolve a YYYY-MM-DD date string to the matching video id by
+  // Resolve the クリア日 (YYYY-MM-DD) to the clear video's id by
   // scanning the live list. Title-extracted date (the actual raid day)
   // takes priority over posted_at / created_at, matching the same
   // convention as the backfill logic.
-  const findVideoIdByDate = useCallback(
+  const findClearVideoId = useCallback(
     (dateIso: string): string | null => {
-      for (const v of live) {
+      const sameDay = live.filter((v) => {
         // 年なしの日付は投稿日に最も近い年で読む (2026-12-08 年末対応)。
         const yearHint = jstYmd(new Date(v.postedAt ?? v.createdAt));
         const titleD = extractDateFromTitle(v.title, yearHint);
         if (titleD) {
           const iso = `${titleD.y}-${String(titleD.m).padStart(2, "0")}-${String(titleD.d).padStart(2, "0")}`;
-          if (iso === dateIso) return v.id;
-        } else if (v.postedAt && v.postedAt.startsWith(dateIso)) {
-          return v.id;
-        } else if (v.createdAt.startsWith(dateIso)) {
-          return v.id;
+          return iso === dateIso;
         }
-      }
-      return null;
+        return !!v.postedAt?.startsWith(dateIso) || v.createdAt.startsWith(dateIso);
+      });
+      return pickClearVideo(sameDay, categoryName)?.id ?? null;
     },
-    [live],
+    [live, categoryName],
   );
 
   // 1.9 (2026-04-28) TODO #10: クリア日時バッジをクリックで該当動画へ
@@ -214,8 +216,8 @@ export function VideosList({
     if (manualFocusId) return manualFocusId;
     if (focusId) return focusId;
     if (!focusDate) return null;
-    return findVideoIdByDate(focusDate);
-  }, [manualFocusId, focusId, focusDate, findVideoIdByDate]);
+    return findClearVideoId(focusDate);
+  }, [manualFocusId, focusId, focusDate, findClearVideoId]);
   // Sort mode lives in localStorage so the user's choice survives reloads.
   // Default to date (newest-first) — matches the request to view videos
   // chronologically; switching to custom enables DnD reordering.
@@ -311,50 +313,30 @@ export function VideosList({
   // フォーカス強調 (ring) は「ユーザーが次の操作 (枠外クリック /
   // スクロール) をした時点」で off にする。Trophy 経由 / URL 経由
   // (?focus= / ?focusDate=) いずれも同じ挙動 (ユーザー指示)。
-  // smooth scroll が settle するまで (~1.5s) はガードして dismiss させない。
   useEffect(() => {
     if (!focusedVideoId || !focusActive) return;
-    let armed = false;
-    const clear = () => {
-      setFocusActive(false);
-    };
-    const onScroll = () => {
-      if (armed) clear();
-    };
-    const onClick = (e: MouseEvent) => {
-      if (!armed) return;
-      const focusedEl = focusedRef.current;
-      if (focusedEl && focusedEl.contains(e.target as Node)) return;
-      clear();
-    };
-    const armId = window.setTimeout(() => {
-      armed = true;
-    }, 1500);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    document.addEventListener("click", onClick);
-    return () => {
-      window.clearTimeout(armId);
-      window.removeEventListener("scroll", onScroll);
-      document.removeEventListener("click", onClick);
-    };
-  }, [focusedVideoId, focusActive, focusKey]);
+    return onUserMovesAway(
+      (target) => !!focusedRef.current?.contains(target as Node | null),
+      () => setFocusActive(false),
+    );
+  }, [focusedVideoId, focusActive]);
 
   // クリア日時バッジ (Trophy) クリック時のスクロールハンドラ。
   // firstClearAt はカテゴリ初クリアの ISO timestamp (UTC 保存)。
   // extractDateFromTitle が拾うのは JST の暦日なので、閲覧者の壁時計
-  // ではなく JST 暦日に正規化して `findVideoIdByDate` に渡す
+  // ではなく JST 暦日に正規化して `findClearVideoId` に渡す
   // (非 JST 環境でも 1 日ずれない)。該当動画が無ければ toast で通知。
   const onJumpToFirstClear = useCallback(() => {
     if (!firstClearAt) return;
     const iso = jstYmdString(new Date(firstClearAt));
-    const matched = findVideoIdByDate(iso);
+    const matched = findClearVideoId(iso);
     if (!matched) {
       toast.error(m.videos.clearVideoNotFound(iso));
       return;
     }
     setManualFocusId(matched);
     setFocusKey((k) => k + 1);
-  }, [firstClearAt, findVideoIdByDate, m]);
+  }, [firstClearAt, findClearVideoId, m]);
   const persistSort = (mode: SortMode) => {
     setSortMode(mode);
     try {

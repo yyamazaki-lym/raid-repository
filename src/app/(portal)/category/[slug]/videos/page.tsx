@@ -42,6 +42,7 @@ export default async function VideosPage({
   return (
     <VideosList
       categoryId={category.id}
+      categoryName={category.name}
       initial={videos}
       firstClearAt={category.firstClearAt}
       status={category.status}

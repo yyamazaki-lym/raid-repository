@@ -9,6 +9,8 @@
  *    直して保存するたびに、時刻まで入っていた値が JST 0:00 に書き換わっていた
  * 3. 一覧のトロフィーは JST の暦日を渡す。UTC の日付だと、2 で 0:00 になった値が
  *    前の日になり「クリア動画が見つかりません」になっていた
+ * 4. トロフィーで飛んだ先 (2026-12-25)。同じ日に動画が 2 本あればクリアの動画を選ぶ。
+ *    枠は人の操作だけで消す (前は、自動の送りの終わりで消えていた)
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -125,6 +127,55 @@ export { isoToDateInput, dateInputToIso };`,
     true,
   );
   check("UTC の日付を切り出さない", /firstClearAt!?\.slice\(/.test(list), false);
+
+  console.log("4. トロフィーで飛んだ先");
+  const { pickClearVideo } = await piece("clear-detection", read("src/lib/clear-detection.ts"));
+  const pick = (titles, name) => pickClearVideo(titles.map((title) => ({ title })), name)?.title ?? null;
+  const SAVAGE = "万魔殿パンデモニウム零式:辺獄編";
+  check(
+    "同じ日の動画から、クリアの動画を選ぶ (零式は最終層のクリアを先に)",
+    [
+      pick(["1～3層消化", "4層クリア回"], SAVAGE),
+      pick(["3層クリア", "4層れんしゅう", "4層クリア回"], SAVAGE),
+      pick(["P5 練習", "クリア【DAY28】"], "絶アレキサンダー討滅戦"),
+    ],
+    ["4層クリア回", "4層クリア回", "クリア【DAY28】"],
+  );
+  check(
+    "  └ 最終層の語が無ければクリアの語で、それも無ければ先頭を選ぶ",
+    [pick(["消化", "CW零式4 初クリア"], SAVAGE), pick(["未クリア", "消化"], SAVAGE), pick([], SAVAGE)],
+    ["CW零式4 初クリア", "未クリア", null],
+  );
+  const { onUserMovesAway } = await piece("user-moves-away", read("src/lib/user-moves-away.ts"));
+  /** 起きた出来事ごとに、枠を消すと言われた回数。 */
+  const moves = (events, stop = false) => {
+    const source = new EventTarget();
+    let n = 0;
+    const off = onUserMovesAway((target) => target === "inside", () => (n += 1), source);
+    if (stop) off();
+    return events.map(([type, props]) => {
+      n = 0;
+      const e = new Event(type);
+      for (const [k, v] of Object.entries(props ?? {})) Object.defineProperty(e, k, { value: v });
+      source.dispatchEvent(e);
+      return n;
+    });
+  };
+  const HUMAN = [["wheel"], ["touchmove"], ["pointerdown", { target: "outside" }], ["keydown", { key: "PageDown" }], ["keydown", { key: " " }]];
+  check("枠は、ホイール・指・外を押す・画面を送るキーで消える", moves(HUMAN), [1, 1, 1, 1, 1]);
+  check("  └ 自動の送り・枠の中を押す・ほかのキーでは消えない", moves([["scroll"], ["scrollend"], ["pointerdown", { target: "inside" }], ["keydown", { key: "a" }]]), [0, 0, 0, 0]);
+  check("  └ 解除した後は呼ばない", moves(HUMAN, true), [0, 0, 0, 0, 0]);
+  const videos = read("src/app/(portal)/category/[slug]/videos/videos-list.tsx");
+  check(
+    "  └ 動画の一覧が、この 2 つを使う",
+    [
+      videos.includes("return pickClearVideo(sameDay, categoryName)?.id ?? null;"),
+      read("src/app/(portal)/category/[slug]/videos/page.tsx").includes("categoryName={category.name}"),
+      videos.includes("return onUserMovesAway("),
+      /addEventListener\("scroll"/.test(videos),
+    ],
+    [true, true, true, false],
+  );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }
