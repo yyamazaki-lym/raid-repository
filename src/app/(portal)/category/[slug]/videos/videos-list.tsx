@@ -254,8 +254,8 @@ export function VideosList({
   //     Observer が動かない環境のフォールバックを残す。
   //   - `done` フラグで二重発火を抑止。
   //
-  // 呼び出し元 (category-list.tsx) は引き続き `router.push(..., {scroll:false})`
-  // 前提 (Next.js 16 の遷移時 top auto-scroll を抑止)。
+  // 呼び出し元 (category-list.tsx) は `<Link scroll={false}>` が前提
+  // (Next.js 16 の遷移時 top auto-scroll を抑止)。
   useEffect(() => {
     if (!focusedVideoId) return;
     let done = false;
