@@ -11,7 +11,8 @@
  *   3. 承認の直しは、文と採否だけ。根拠・数・種類は画面から変えられない
  *   4. 名前の警告・期間・同じ期間の数字
  *   5. 画面: AI の文を文字としてだけ出す・下書きは管理者にだけ渡す・色を付ける所の切り分け
- *   6. 技名などで探す・Discord に知らせる文と期間・新着の決め方 (2026-12-24)
+ *   6. 技名などで探す・Discord に知らせる文と期間・新着の決め方 (2026-12-24)・日次が
+ *      届いていない日 (2026-12-25)
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -274,6 +275,20 @@ try {
       [parts.includes("requestShowPull({ reportCode: e.reportCode, fightId: e.fightId })"), view.includes("useEffect(() => onShowPull((pull) => showPull(pull)), []);"), view.includes("jumpPull={jump?.date === day.date ? jump.pull : null}")],
       [true, true, true],
     );
+    // 逆向き: 練習日の行 → その日の日次。
+    const [card, row, find] = ["analysis-memos-card.tsx", "analysis-memo-row.tsx", "analysis-memo-search.tsx"].map((f) => read(dir + f));
+    check(
+      "練習日の行は、その日の日次へ飛ぶ (送る側・カードが開く・残りに隠れた分を出す・探した結果をやめる)",
+      [
+        dayRow.includes("requestShowAnalysis(analysis.id)") && view.includes("analysis={dailyAnalyses[day.date] ?? null}"),
+        card.includes("useEffect(() => onShowAnalysis((memoId) => show(memoId)), []);"),
+        card.includes("if (page.memos.findIndex((x) => x.id === memoId) >= INITIAL) setShowAll(true);"),
+        find.includes("useEffect(() => onShowAnalysis(() => backToList()), []);"),
+      ],
+      [true, true, true, true],
+    );
+    check("  └ 行の id は一覧の側だけに付ける (探した結果の同じ分析と重ねない)", row.includes("id={hit ? undefined : memoAnchorId(memo.id)}"), true);
+    check("  └ リンクにするのは日次だけ (週次の始まりの日に付けない)", page.includes('.filter((x) => x.kind === "session-review")'), true);
     check("  └ 畳んでいて出ていなかった日も、飛んだら開く (合図の値から始めない)", [/const \[lastJump, setLastJump\] = useState<number \| null>\(null\);/.test(dayRow), dayRow.includes("useState<number | null>(jumpNonce)")], [true, false]);
   }
 
@@ -291,6 +306,18 @@ try {
     const seen = "2026-12-23T00:00:00.123456+00:00";
     check("新着は、前に見た時刻より後に公開したもの", ["2026-12-23T00:00:01Z", "2026-12-23T00:00:00.123Z", "2026-12-22T23:59:59Z", null].map((at) => memo.isNewMemo(at, memo.newMemosSince(seen, now))), [true, false, false, false]);
     check("  └ まだ見ていない人には、この 1 週間に公開したものだけ・印を出さない人には何も", [["2026-12-17T03:00:01Z", "2026-12-17T02:59:59Z"].map((at) => memo.isNewMemo(at, memo.newMemosSince(null, now))), memo.isNewMemo("2026-12-24T00:00:00Z", null)], [[true, false], false]);
+    // 練習の翌朝 4 時に取り込み → その日の昼まで待つ。時刻はどれも日本時間。
+    const jst = (s) => Date.parse(`${s}:00+09:00`);
+    const missing = (days, received, at) =>
+      memo.missingDailyMemos({ importedMs: new Map(Object.entries(days).map(([d, t]) => [d, jst(t)])), received, nowMs: jst(at) });
+    const DAY = { "2026-12-24": "2026-12-25T04:00" };
+    const SINCE = ["2026-12-22"];
+    check("日次が届いていない日は、取り込みの後の朝の、昼 12 時から出す", [missing(DAY, SINCE, "2026-12-25T11:59"), missing(DAY, SINCE, "2026-12-25T12:00")], [[], ["2026-12-24"]]);
+    const lateImport = (at) => ["2026-12-31T12:00", "2027-01-01T11:59", "2027-01-01T12:00"].map((now) => missing({ "2026-12-30": at }, SINCE, now).length);
+    check("  └ 朝の送信に間に合わない取り込み (9 時から) は、次の日の昼まで待つ (年をまたぐ)", [lateImport("2026-12-31T08:59"), lateImport("2026-12-31T09:00"), lateImport("2026-12-31T23:30")], [[1, 1, 1], [0, 0, 1], [0, 0, 1]]);
+    check("  └ 届いた日・日次を始める前の日・始めた日・日次が 1 件も無いコンテンツは出さない", [missing(DAY, [...SINCE, "2026-12-24"], "2026-12-26T12:00"), missing({ "2026-12-21": "2026-12-22T04:00", "2026-12-22": "2026-12-23T04:00" }, SINCE, "2026-12-26T12:00"), missing(DAY, [], "2026-12-26T12:00")], [[], [], []]);
+    const week = Object.fromEntries(["23", "24", "26"].map((d) => [`2026-12-${d}`, `2026-12-${Number(d) + 1}T04:00`]));
+    check("  └ 新しい順に、7 日前の練習日まで (日本の日付で数える)", [memo.MISSING_DAILY_DAYS, missing(week, SINCE, "2026-12-30T23:59"), missing(week, SINCE, "2026-12-31T00:00")], [7, ["2026-12-26", "2026-12-24", "2026-12-23"], ["2026-12-26", "2026-12-24"]]);
   }
   {
     const content = { title: "題名", summary: "要約の塔", findings: [{ ...finding, text: "光の波動で崩れる" }, { ...finding, count: { hit: 1, of: 2, label: "ＨＰ低下" } }], body: "長文の頭割り" };

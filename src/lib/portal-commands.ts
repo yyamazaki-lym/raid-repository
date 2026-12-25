@@ -67,3 +67,20 @@ export function onShowPull(handler: (detail: ShowPullDetail) => void): () => voi
   window.addEventListener(SHOW_PULL, listener);
   return () => window.removeEventListener(SHOW_PULL, listener);
 }
+
+/** 「AI の分析」の 1 件を開く合図 (2026-12-25)。上と逆向きで、練習日の行から送る。 */
+const SHOW_ANALYSIS = "portal:show-analysis";
+
+/** 「AI の分析」のカードを開き、その分析 (公開中のもの) を開いて見せる。 */
+export function requestShowAnalysis(memoId: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(SHOW_ANALYSIS, { detail: memoId }));
+}
+
+/** 「AI の分析」側の受け口。戻り値は解除関数。 */
+export function onShowAnalysis(handler: (memoId: string) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const listener = (e: Event) => handler((e as CustomEvent<string>).detail);
+  window.addEventListener(SHOW_ANALYSIS, listener);
+  return () => window.removeEventListener(SHOW_ANALYSIS, listener);
+}

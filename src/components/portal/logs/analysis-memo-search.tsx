@@ -7,13 +7,14 @@
  */
 "use client";
 
-import { useId, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useState, useTransition, type ReactNode } from "react";
 import { Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ANALYSIS_MEMO_QUERY_MAX, isNewMemo } from "@/lib/analysis-memo";
 import { useMessages } from "@/lib/i18n/client";
+import { onShowAnalysis } from "@/lib/portal-commands";
 import { safeAction } from "@/lib/safe-action";
 import { searchAnalysisMemosAction } from "@/lib/server/analysis-memo-actions";
 import type { AnalysisMemoHit } from "@/lib/server/analysis-memos";
@@ -66,6 +67,9 @@ export function AnalysisMemoSearch({
     setQuery("");
     setResult(null);
   };
+  // 練習日の行から一覧の分析へ飛んで来るときは、探した結果をやめて一覧を出す。
+  const backToList = useEffectEvent(clear);
+  useEffect(() => onShowAnalysis(() => backToList()), []);
 
   return (
     <>

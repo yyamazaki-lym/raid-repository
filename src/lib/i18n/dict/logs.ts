@@ -695,6 +695,13 @@ export const ja = {
     close: "AI の分析を閉じる",
     autoPublished: "自動で公開",
     waiting: (n: number): string => `承認待ち ${n} 件`,
+    // 日次が届いていない日の知らせ (管理者だけ) と、練習日の行からのリンク (2026-12-25)
+    missingDaily: (n: number): string => `日次が未着 ${n} 日`,
+    missingDailyTitle: "日次の分析が届いていない練習日",
+    missingDailyHint: (days: number): string =>
+      `管理者にだけ見えています。ログを取り込んだ後の昼 12 時を過ぎても、日次の分析が届いていない日です。分析を送る AI の側で、毎朝の実行が止まっていないかを確かめてください。${days} 日より前の日は出しません。`,
+    fromDay: "この日の AI の分析",
+    fromDayTitle: (date: string): string => `${date} の日次の分析を、上の「AI の分析」で開く`,
     newCount: (n: number): string => `新着 ${n} 件`,
     newMark: "新着",
     groupWeekly: "週次",
@@ -1428,6 +1435,12 @@ export const en: LogsMessages = {
     close: "Close AI analysis",
     autoPublished: "Auto-published",
     waiting: (n) => `${n} waiting for approval`,
+    missingDaily: (n) => `Daily missing: ${n} ${plural(n, "day", "days")}`,
+    missingDailyTitle: "Practice days without a daily analysis",
+    missingDailyHint: (days) =>
+      `Only admins see this. The logs were imported, but no daily analysis had arrived by noon (JST) after that. Check that the AI that sends the analysis still runs every morning. Days more than ${days} days ago are not listed.`,
+    fromDay: "AI analysis of this day",
+    fromDayTitle: (date) => `Open the daily analysis of ${date} in “AI analysis” above`,
     newCount: (n) => `${n} new`,
     newMark: "New",
     groupWeekly: "Weekly",

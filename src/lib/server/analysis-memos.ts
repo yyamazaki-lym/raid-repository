@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   ANALYSIS_MEMO_LIMITS,
   AUTO_PUBLISH_REVIEWER,
+  MISSING_DAILY_DAYS,
   analysisMemoFingerprint,
   analysisMemoPeriod,
   analysisMemoText,
@@ -12,6 +13,7 @@ import {
   isErasedMemo,
   isNewMemo,
   memberNamesIn,
+  missingDailyMemos,
   newMemosSince,
   parseAnalysisMemoInput,
   readStoredFindings,
@@ -81,8 +83,16 @@ function ownerOf(principal: ApiKeyPrincipal): { discordId: string; label: string
   return { discordId: principal.ownerDiscordId, label: label || AUTHOR_FALLBACK };
 }
 
+/** pull の練習日 (練習ログの日の見出しと同じ決め方)。 */
+function practiceDateOf(row: Row): string {
+  return (
+    normalizeSessionDate(row.session_date as string | null) ??
+    jstYmdString(new Date(Number(row.start_ms)))
+  );
+}
+
 /**
- * 根拠の pull の練習日 (練習ログの日の見出しと同じ決め方)。鍵は `pullKey`。
+ * 根拠の pull の練習日。鍵は `pullKey`。
  * そのコンテンツのログに無い pull は入らない。
  */
 async function evidenceDates(
@@ -110,10 +120,7 @@ async function evidenceDates(
     if (error) throw new Error(error.message);
     for (const r of rows as Row[]) {
       const key = pullKey({ reportCode: r.report_code as string, fightId: r.fight_id as number });
-      if (!wanted.has(key)) continue;
-      out[key] =
-        normalizeSessionDate(r.session_date as string | null) ??
-        jstYmdString(new Date(Number(r.start_ms)));
+      if (wanted.has(key)) out[key] = practiceDateOf(r);
     }
   }
   return out;
@@ -429,6 +436,8 @@ export type AnalysisMemoOverview =
       archived: AnalysisMemoMeta[];
       /** 同じ対象の新しい版に置き換わったもの (送り直しのたびに増えるので分ける)。 */
       replaced: AnalysisMemoMeta[];
+      /** 日次が届いているはずなのに、まだ届いていない練習日 (新しい順)。 */
+      missingDaily: string[];
       /** この時刻より後に公開したものが、見ている人にとっての新着。null = 印を出さない。 */
       newSince: string | null;
       /** カードを開いたら「ここまで見た」と記録する時刻。null = 記録するものが無い。 */
@@ -540,6 +549,56 @@ export async function searchAnalysisMemos(
 }
 
 /**
+ * 日次が届いていない練習日 (`missingDailyMemos`)。補助なので、読めなければ空で返す。
+ *
+ * ログを初めて取り込んだ時刻は、pull の行を作った時刻で見る (取り直しでは変わらない)。
+ */
+async function readMissingDaily(categoryId: string): Promise<string[]> {
+  const supabase = createSupabaseServiceRoleClient();
+  const nowMs = Date.now();
+  // 練習日は始まった日で決まり、日付をまたぐ pull は前の日に入るので、1 日広く読む。
+  const sinceMs = nowMs - (MISSING_DAILY_DAYS + 2) * 24 * 60 * 60 * 1000;
+  const [memos, pulls] = await Promise.all([
+    fetchAllPages<Row>(async (from, to) =>
+      supabase
+        .from(TABLE)
+        .select("subject_key")
+        .eq("category_id", categoryId)
+        .eq("kind", "session-review")
+        .order("subject_key", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllPages<Row>(async (from, to) =>
+      supabase
+        .from("fflogs_fights")
+        .select("session_date, start_ms, created_at")
+        .eq("category_id", categoryId)
+        .gte("start_ms", sinceMs)
+        .order("start_ms", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  ]);
+  const error = memos.error ?? pulls.error;
+  if (error) {
+    console.warn("[analysis-memos] 日次が届いているかを確かめられない:", error.message);
+    return [];
+  }
+  const importedMs = new Map<string, number>();
+  for (const r of pulls.rows) {
+    const day = practiceDateOf(r);
+    const at = Date.parse(r.created_at as string);
+    importedMs.set(day, Math.min(at, importedMs.get(day) ?? at));
+  }
+  return missingDailyMemos({
+    importedMs,
+    received: memos.rows.map((r) => r.subject_key as string),
+    nowMs,
+  });
+}
+
+/**
  * 練習ログのカードの初期値。**呼ぶ側がコンテンツの閲覧の可否と、管理者かどうかを
  * 確かめてから**渡す (service role で読むので、ここでは絞られない)。
  * `viewerId` は見ている人の Discord ID (新着の印のため。公開デモのゲストは null)。
@@ -569,13 +628,14 @@ export async function fetchAnalysisMemoOverview(
       .limit(limit);
   };
   try {
-    const [weekly, daily, drafts, archived, replaced, seenAt] = await Promise.all([
+    const [weekly, daily, drafts, archived, replaced, seenAt, missingDaily] = await Promise.all([
       approvedPage(categoryId, "weekly", 0),
       approvedPage(categoryId, "daily", 0),
       isAdmin ? read("draft", 200) : null,
       isAdmin ? read("archived", ARCHIVED_LIMIT) : null,
       isAdmin ? read("archived", ARCHIVED_LIMIT, true) : null,
       viewerId ? lastSeenAt(categoryId, viewerId) : undefined,
+      isAdmin ? readMissingDaily(categoryId) : [],
     ]);
     const error = drafts?.error ?? archived?.error ?? replaced?.error;
     if (error) {
@@ -595,6 +655,7 @@ export async function fetchAnalysisMemoOverview(
       drafts: list(drafts?.data),
       archived: list(archived?.data),
       replaced: list(replaced?.data),
+      missingDaily,
     };
   } catch (err) {
     console.warn("[analysis-memos] 一覧を読めない:", err);

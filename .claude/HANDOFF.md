@@ -176,6 +176,7 @@
 | C-4 週のまとめ | 火曜の同期後に Discord へ実際に投稿されるか (dev ではプレビューのみ確認)。**本番は OFF のまま (2026-12-09 決定)** — `app_settings` に `logs_notify_weekly_summary` の行が無く、送った印 `logs_weekly_summary_last_week` の行も無い。ON にしたら、次の火曜の 01:00 の回では送られず 04:00 の回のあとに印の行が付くかを見る (#532 の時刻の条件) | 練習ログの通知設定の 4 つ目・`isWeeklySummaryDueAt` |
 | 通知の mention のロールの表示 (#548、RG-12) | 設定 → 「Discord 通知」(2026-12-18 までの見出しは Native Schedule Discord Notify) を開き、「mention 対象 Role ID」の下に「現在のロール: @名前」が出るか (本物の Discord のロールの一覧では未実測。dev では一覧を差し替えて、ある・無い・一覧が空の 3 通りを測った)。出ないときは bot の設定か Discord の応答を疑う (空の一覧では何も出さない作り)。**2026-12-18: 本番は同期式なので、設定にこの節が出ない** — 確かめるには自前作成式の環境 (公開デモなど) で、本物の Discord のロールが要る **2026-12-21 に利用者の判断で表 3 へ移した**: 今の環境では Discord の連携をロールの取得にしか使っていないので、Discord の連携 (通知の投稿) を使うようになったときに確かめる | `native-discord-notify-section.tsx` の `savedRole`・`fetchAvailableGuildRoles` |
 | AI の分析の公開を Discord へ投稿 (#633、2026-12-24) | 既定は OFF で、本番も OFF のまま (2026-12-25 に見た)。設定 → 練習ログの通知 →「AI の分析の公開」を ON にした後、次の分析が公開されたときに、題名・要約・練習ログへのリンクが 1 通だけ届くか。本物の Discord へは未送信 | `analysis-memo-notify.ts` の `postAnalysisMemoNotice` |
+| 日次が届いていない日の知らせ (2026-12-25) | 本当に日次が届かなかった練習日があったとき、ログを取り込んだ後の昼 12 時を過ぎてから、管理者の「AI の分析」の見出しに「日次が未着 N 日」が出るか。届いたら消えるか。届いているのに出ていたら、`subject` の日付と練習ログの日の見出しがずれていないかを見る。手元では、デモの DB の読み取りに見本の分析メモを合わせて確かめた | `analysis-memo.ts` の `missingDailyMemos`・`analysis-memos.ts` の `readMissingDaily` |
 | シートを切り替える運用 (#618、2026-12-23) | 今は使っていない。使い始めたら、切り替えた後の夜の保存を 1 回待ち、前のシートの過去の開催日・出欠・Logs が残っているかを見る | `snapshot-plan.ts` の `planScheduleSnapshot` |
 | 3 日ぶりに複数のタブを開いたとき (#622、2026-12-23) | 72 時間以上あけてから、保存したタブを一度に開いて「ACCESS DENIED」にならないか (前は 2 枚目以降がなり得た) | `membership-revalidation.ts` の `waitForConcurrentCheck` |
 
@@ -183,6 +184,9 @@
 
 直近版のみ列挙。詳細経緯は `src/lib/changelog.ts`、過去版アーカイブは `.claude/done.md`。
 
+- **2026-12-25: 練習日の行から日次の「AI の分析」へ・日次が届いていない日の知らせ** — 利用者の依頼「AIの分析の追加案2つも進めて」。本文は `docs/release-notes/v2.19-2026-12-25.md`。DB と権限は変えていない
+  - 練習日を開くと、その日の日次の題名がリンクで出て、押すと上のカードで開く。合図は `portal-commands.ts` の `requestShowAnalysis` (#636 の逆向き)。付くのは、カードに初めから配る新しい 30 件だけ
+  - 「届いていない」の決め方は `analysis-memo.ts` の `missingDailyMemos` に 1 つ。送る側の朝の時刻 (9 時台) が変わったら、`DAILY_SEND_HOUR` と `DAILY_DUE_HOUR` を合わせる
 - **2026-12-25: 外部連携の小さい直し 5 つ (#642) と一覧の並び (#643)、本番の画面での確かめ** — 利用者の依頼「外部連携の小さい直しとHANDOFFの更新を進めて　Chromeを使って本番環境を見て良い」。本文は `docs/release-notes/v2.19-2026-12-25.md`。DB と権限は変えていない
   - **直したもの**: 軽減表・ロット・動画のタグ・出欠などの読み取りが 1000 行で切れる (ページを送って全部読む。`read-api-rows.ts` の `readAllRows`) / 開催時刻を変えた日が `pastSessions` に 2 件出る (画面と同じ `planPastSessionMerge`。まとめた日付キーは `mergedRawDates`) / 自前作成式の `parsed_date` が変える前の時刻 / MCP が `null` の本文で 500 になり、まとめ送り (配列) を受けない
   - ⚠ 外部連携に読み取りを足すときは `readAllRows` を通す。supabase-js の `.limit(2000)` は 1000 行を超えて返さず、エラーも出ない。長い id の一覧は `chunk` で分ける (443 件の id を 1 回に載せた要求は失敗した)。一覧の並びは鍵 (`id`) まで決める (#643。ロット・攻略ドキュメント・日付メモは 1 列だけで並べていて、`offset` で続きを読むと行が重なったり抜けたりし得た。`check-api-access.mjs` の 13 節の `looseTies` が見張る)
