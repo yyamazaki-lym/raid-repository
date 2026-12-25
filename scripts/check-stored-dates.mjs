@@ -12,9 +12,11 @@
  * 4. トロフィーで飛んだ先 (2026-12-25)。同じ日に動画が 2 本あればクリアの動画を選ぶ。
  *    日は JST の暦日で比べる (前は UTC の日付で、未明に投稿した動画が見つからなかった)。
  *    枠は人の操作だけで消す (前は、自動の送りの終わりで消えていた)
+ * 5. 動画を手で足したときの初クリアの日 (2026-12-25)。取り込みと同じ決め方にする。
+ *    前は、投稿日が取れないと、年の無い日付を題名に書いても登録した日になっていた
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -122,10 +124,16 @@ export { isoToDateInput, dateInputToIso };`,
 
   console.log("3. 一覧のトロフィー");
   const list = read("src/app/(portal)/category/category-list.tsx");
+  // リンクにする。ボタン + router.push だと、ページが動き出す前に押したときに何も起きない。
+  const trophyLink = /<Link\s([^<]*?)>\s*<Trophy /.exec(list)?.[1] ?? "";
   check(
-    "JST の暦日で渡す",
-    /const iso = jstYmdString\(new Date\(category\.firstClearAt!\)\);\s*router\.push\(\s*`\/category\/\$\{category\.slug\}\/videos\?focusDate=\$\{iso\}`/.test(list),
-    true,
+    "リンクで、JST の暦日を渡す (移った先で上へ送らない)",
+    [
+      trophyLink.includes("href={`/category/${category.slug}/videos?focusDate=${jstYmdString(new Date(category.firstClearAt))}`}"),
+      trophyLink.includes("scroll={false}"),
+      list.includes("router.push("),
+    ],
+    [true, true, false],
   );
   check("UTC の日付を切り出さない", /firstClearAt!?\.slice\(/.test(list), false);
 
@@ -194,6 +202,67 @@ export { isoToDateInput, dateInputToIso };`,
       /addEventListener\("scroll"/.test(videos),
     ],
     [true, true, true, false],
+  );
+
+  console.log("5. 動画を手で足したときの初クリアの日");
+  await piece("youtube", read("src/lib/youtube.ts"));
+  await piece("youtube-playlist", read("src/lib/youtube-playlist.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'));
+  // 実物の `createCategoryLink` を、保存と読み直しだけ偽物にして動かす。
+  const { withFakes } = await piece(
+    "create-link",
+    `import { earliestClearIso } from "./youtube-playlist.js";
+export function withFakes({ createCategoryLinkAction, createClient, maybeSetFirstClearAt }) {
+  const safeAction = (p) => p;
+  const rowToCategoryLink = (r) => r;
+  const parseYouTubeId = () => null;
+  const enrichVideoLinkDuration = async () => {};
+  ${functionSource("src/lib/category-links-client.ts", "createCategoryLink")}
+  return createCategoryLink;
+}`,
+  );
+  /** 足した動画 1 本に対して、初クリアの日として渡した値の一覧。 */
+  const clearOf = async (title, over = {}) => {
+    const { name = SAVAGE, saved = { ok: true, linkId: "v" }, ...rest } = over;
+    const link = { id: "v", kind: "video", categoryId: "c", title, url: "https://example.com/v", postedAt: null, createdAt: "2026-12-25T06:00:00+00:00", ...rest };
+    const sent = [];
+    const answer = { category_links: link, categories: name === null ? null : { name } };
+    const create = withFakes({
+      createCategoryLinkAction: async () => saved,
+      createClient: () => ({
+        from: (table) => {
+          const q = { select: () => q, eq: () => q, single: async () => ({ data: answer[table], error: null }), maybeSingle: async () => ({ data: answer[table], error: null }) };
+          return q;
+        },
+      }),
+      maybeSetFirstClearAt: async (categoryId, iso) => void sent.push([categoryId, iso]),
+    });
+    const result = await create({ categoryId: "c", kind: link.kind, title, url: link.url });
+    return [result.ok, ...sent.flat()];
+  };
+  const DEC20 = "2026-12-20T13:00:00.000Z";
+  check("年の無い日付でも、題名の日付にする (投稿日が取れないとき)", await clearOf("【12/20】4層クリア"), [true, "c", DEC20]);
+  check("  └ 年まで書いた日付・投稿日と違う日付でも、題名の日付にする", [await clearOf("【2026 12 20】4層クリア"), await clearOf("12月20日 4層クリア", { postedAt: "2026-12-23T03:00:00+00:00" })], [[true, "c", DEC20], [true, "c", DEC20]]);
+  check("  └ 年をまたいで足したら、前の年の日にする", await clearOf("【12/31】4層クリア", { createdAt: "2027-01-01T03:00:00+00:00" }), [true, "c", "2026-12-31T13:00:00.000Z"]);
+  check(
+    "題名に日付が無ければ投稿日、それも無ければ足した日",
+    [await clearOf("4層クリア", { postedAt: "2026-12-23T03:00:00+00:00" }), await clearOf("4層クリア")],
+    [[true, "c", "2026-12-23T03:00:00.000Z"], [true, "c", "2026-12-25T06:00:00.000Z"]],
+  );
+  check(
+    "クリアでない動画・最終層でないクリア・動画でないものでは入れない",
+    [await clearOf("【12/20】4層練習"), await clearOf("【12/20】3層クリア"), await clearOf("【12/20】3層クリア", { name: null }), await clearOf("【12/20】4層クリア", { kind: "strategy" })],
+    [[true], [true], [true], [true]],
+  );
+  check("保存に失敗したら入れない", await clearOf("【12/20】4層クリア", { saved: { ok: false, reason: "x" } }), [false]);
+  /** 動画の題名からクリアを判定しているファイル。日を決めるなら `earliestClearIso` を通す。 */
+  const direct = readdirSync("src", { recursive: true, encoding: "utf8" })
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => /\.tsx?$/.test(f) && read(`src/${f}`).includes("isClearTitleForCategory("))
+    .sort();
+  check(
+    "クリアの判定を直に呼ぶのは、判定の本体・飛び先選び・日の決め方・クリア再計算だけ",
+    direct,
+    ["lib/clear-detection.ts", "lib/clear-video.ts", "lib/server/categories-actions.ts", "lib/youtube-playlist.ts"],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
