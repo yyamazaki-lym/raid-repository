@@ -15,6 +15,9 @@
  *      が食い違わないときだけ同じ練習
  *   3. 絶の P1 / P2 はフェーズなので番号と読まない
  *   4. 番号・日付の分からない動画は今までどおり足す
+ *   5. 「クリアまで」は、題名の日付を先に見て、初クリアの日 (JST) の動画まで入れる
+ *      (2026-12-25。一覧のカードと動画のページで値が違い、どちらもクリアした日の
+ *      動画を落とすことがあった)
  *
  * ⚠ tsc は `npx` 経由にしない (Windows で ENOENT / EINVAL になる)。
  */
@@ -309,6 +312,43 @@ try {
   check("組のどれにも長さが無ければ 0 秒・未取得 2 本", [none.totalSeconds, none.missing, none.duplicates], [0, 2, 1]);
   check("0 件", m.challengeTime([]).totalSeconds, 0);
 
+  console.log("\n[クリアまで]");
+  {
+    // 題名は本番の形。クリアの動画は 0:09 (JST、日付が変わった後) に上げている。
+    const CLEAR = "2023-08-31T13:00:00+00:00"; // DB の返す形 (JST 22:00)
+    const NAME = "万魔殿パンデモニウム零式:天獄編";
+    const at = (title, minutes, postedAt) => v(title, minutes, null, postedAt);
+    const first = at("2023 06 02 21 00 00　天獄1層", 30, "2023-06-02T14:00:00Z");
+    const mid = at("2023 08 20 21 00 00　天獄4層", 40, "2023-08-20T15:10:00Z");
+    const clear = at("2023 08 31 22 07 56　天獄4層初クリア", 100, "2023-08-31T15:09:00+00:00");
+    const after = at("2023 09 07 21 00 00　天獄消化", 7, "2023-09-07T14:00:00Z");
+    const min = (videos, name = NAME, iso = CLEAR) => m.timeToClear(videos, name, iso).totalSeconds / MIN;
+    const all = [first, mid, clear, after];
+    check("クリアした日の動画を、日付が変わってから上げていても入れる", min(all), 170);
+    check("  └ 初クリアの日時の書き方 (DB の +00:00 と JS の .000Z) で変わらない", min(all, NAME, "2023-08-31T13:00:00.000Z"), 170);
+    check("  └ 編集で入れた初クリアの日 (JST 0:00) でも、その日の動画を入れる", min(all, NAME, "2023-08-30T15:00:00+00:00"), 170);
+    check("  └ 渡す順によらない", min([...all].reverse()), 170);
+    check(
+      "題名の日付が初クリアより後なら入れない・前なら、ずっと後に上げていても入れる",
+      [min([at("2023 09 01 天獄4層", 5, "2023-08-31T10:00:00Z")]), min([at("2023 08 01 天獄4層", 5, "2024-01-01T00:00:00Z")])],
+      [0, 5],
+    );
+    check(
+      "題名に日付が無ければ投稿日 (JST の暦日)",
+      [min([at("練習", 5, "2023-08-31T14:59:00Z")]), min([at("練習", 5, "2023-08-31T15:00:00Z")]), min([at("練習", 5, null)])],
+      [5, 0, 0],
+    );
+    const before = at("2023 05 20 下見", 11, "2023-05-20T14:00:00Z");
+    const again = at("2023 07 01 天獄1層 復習", 3, "2023-07-01T14:00:00Z");
+    check("零式は最初の 1 層の動画から数える (それより前は入れない)", [min([before, ...all, again]), min([again, before, ...all])], [173, 173]);
+    check("  └ クリアの日までに 1 層の動画が無ければ、いちばん古い動画から", min([before, mid, clear, at("2023 09 14 天獄1層", 9, "2023-09-14T14:00:00Z")]), 151);
+    check("  └ 絶は 1 層を見ない", min([before, ...all], "絶アレキサンダー討滅戦"), 181);
+    check("別のコンテンツの動画は入れない", min([clear, at("2023 08 10 絶オメガ検証戦", 50, "2023-08-10T14:00:00Z")]), 100);
+    const twin = m.timeToClear([at("A視点 2023 08 20 Day 9", 60, null), at("B視点 2023 08 20 Day 9", 50, null)], NAME, CLEAR);
+    check("同じ練習の動画は 1 本だけ数える", [twin.totalSeconds / MIN, twin.duplicates], [60, 1]);
+    check("初クリアの日時を読めなければ 0", min(all, NAME, "x"), 0);
+  }
+
   console.log("\n[動画タブの日付順]");
   // 2026-11-22 の本番: 消して再生リストから取り込み直した 2 本 (行の作成日時と
   // 公開日時が今日) が、題名の日付 (11/14) より新しい Discord 取り込み (11/20) の
@@ -381,22 +421,23 @@ check(
   [true, true, false],
 );
 check(
-  "一覧カードのクリアまでの時間: 範囲で絞ってから challengeTime",
-  /const total = challengeTime\(\s*list\s*\.filter\(\(v\) => v\.effectiveIso >= startAt && v\.effectiveIso <= info\.firstClearAt\)/.test(
-    fnBody(aggregates, "fetchTimeToClearByCategory"),
-  ),
+  "一覧カードのクリアまでの時間: timeToClear (範囲を自分で絞らない)",
+  [
+    fnBody(aggregates, "fetchTimeToClearByCategory").includes("timeToClear(list, info.name, info.firstClearAt).totalSeconds"),
+    /<= info\.firstClearAt|localeCompare/.test(aggregates),
+  ],
+  [true, false],
+);
+check(
+  "メンテの結果パネル: timeToClear",
+  /const clearTime = timeToClear\(\s*sorted\.map/.test(actions),
   true,
 );
 check(
-  "メンテの結果パネル: 範囲で絞ってから challengeTime",
-  /const clearTime = challengeTime\(\s*inWindow\.map/.test(actions),
-  true,
-);
-check(
-  "動画タブ: 全体・クリアまで・選んだ動画の 3 つとも challengeTime",
+  "動画タブ: 全体・選んだ動画は challengeTime、クリアまでは timeToClear",
   [
     /const all = challengeTime\(live\.map\(toChallengeVideo\)\);/.test(list),
-    /: challengeTime\(\s*live\s*\.filter\(/.test(list),
+    list.includes("timeToClear(live.map(toChallengeVideo), categoryName, firstClearAt)"),
     /const picked = challengeTime\(\s*liveWithFav\.filter\(\(v\) => selectedIds\.has\(v\.id\)\)\.map\(toChallengeVideo\),/.test(list),
     // 単純な足し算 (`+= v.durationSeconds`) が残っていない
     /\+= v\.durationSeconds/.test(list),

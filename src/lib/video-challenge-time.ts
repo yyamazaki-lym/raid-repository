@@ -1,4 +1,6 @@
 import { APP_UTC_OFFSET_MS } from "./app-timezone";
+import { isFirstFloorPracticeTitle } from "./clear-detection";
+import { videoBelongsToCategory } from "./content-groups";
 import { extractDateFromTitle } from "./title-date";
 import { parseYouTubeId } from "./youtube";
 
@@ -236,7 +238,8 @@ function sameSession(a: Item, b: Item): boolean {
 
 /**
  * 動画の挑戦時間を、同じ練習の動画を 1 本にまとめて合計する。
- * 呼び出し側は先に範囲 (クリアまで・選んだ動画など) を絞ってから渡す。
+ * 呼び出し側は先に範囲 (選んだ動画など) を絞ってから渡す。「クリアまで」は
+ * `timeToClear` を使う。
  */
 export function challengeTime(videos: ReadonlyArray<ChallengeVideo>): ChallengeTimeResult {
   const items = videos.map(toItem);
@@ -317,4 +320,41 @@ export function challengeTime(videos: ReadonlyArray<ChallengeVideo>): ChallengeT
     countedIds.add(best.v.id);
   }
   return { totalSeconds, missing, duplicates: items.length - clusters.length, countedIds };
+}
+
+/**
+ * 「クリアまでの累計時間」: 練習の始まりから初クリアの日までの挑戦時間 (2026-12-25)。
+ * 一覧のカード・動画のページ・メンテの結果の 3 か所が使う。
+ *
+ * - 範囲は **JST の暦日** で決める。動画の日は `videoDayNumber` (題名の日付 >
+ *   投稿日時)、終わりは初クリアの日で、その日の動画は全部入れる
+ * - 始まりは、零式なら最初の「1 層」の動画の日 (`isFirstFloorPracticeTitle`)。
+ *   クリアの日までに無ければ、いちばん古い動画から
+ * - 別のコンテンツの動画 (`videoBelongsToCategory`) は入れない
+ *
+ * ⚠ 時刻や ISO の文字列では比べない。前は一覧のカードと動画のページが別々に
+ * 絞っていて、どちらもクリアした日の動画そのものを落とすことがあった。
+ *   - 一覧のカード: `…13:00:00.000Z` (JS) と `…13:00:00+00:00` (DB) を文字列で
+ *     比べ、同じ時刻でも動画の方が後と判定していた
+ *   - 動画のページ: 投稿日時だけを見ていて、22:00 より後に上げると外れていた
+ */
+export function timeToClear(
+  videos: ReadonlyArray<ChallengeVideo>,
+  categoryName: string | null | undefined,
+  firstClearAt: string,
+): ChallengeTimeResult {
+  const clearDay = Math.floor((Date.parse(firstClearAt) + APP_UTC_OFFSET_MS) / DAY_MS);
+  const own: Array<{ v: ChallengeVideo; day: number }> = [];
+  for (const v of videos) {
+    const day = videoDayNumber(v);
+    if (day === null || !(day <= clearDay)) continue;
+    if (videoBelongsToCategory(v.title, categoryName)) own.push({ v, day });
+  }
+  let startDay = Infinity;
+  for (const { v, day } of own) {
+    if (day < startDay && isFirstFloorPracticeTitle(v.title, categoryName)) startDay = day;
+  }
+  return challengeTime(
+    own.filter(({ day }) => startDay === Infinity || day >= startDay).map(({ v }) => v),
+  );
 }

@@ -37,10 +37,7 @@ import {
   fetchYouTubeMeta,
   pmap,
 } from "./youtube-duration";
-import {
-  isClearTitleForCategory,
-  isFirstFloorPracticeTitle,
-} from "@/lib/clear-detection";
+import { isClearTitleForCategory } from "@/lib/clear-detection";
 import { videoBelongsToCategory } from "@/lib/content-groups";
 import { noPermissionError, textLengthError } from "@/lib/text-length-error";
 import {
@@ -133,7 +130,7 @@ import {
   type MitigationIconResult,
 } from "./mitigation-icons";
 import { jstYmdKey, toJstYmd } from "@/lib/video-jst-date";
-import { challengeTime } from "@/lib/video-challenge-time";
+import { timeToClear } from "@/lib/video-challenge-time";
 import {
   rowToCategory,
   type Category,
@@ -1126,24 +1123,18 @@ export async function backfillFirstClearFromExistingVideos(
     // list (skips foreign-content videos automatically).
     //   Savage: window starts at the earliest 1-層 practice title.
     //   Ultimate / 4-person: window starts at the earliest video.
-    const firstFloorVideo = sorted.find((v) =>
-      isFirstFloorPracticeTitle(v.title as string, categoryName),
-    );
-    const startIso =
-      firstFloorVideo?.effectiveIso ?? sorted[0]?.effectiveIso ?? iso;
-    // 2026-10-07: 同じ練習の動画 (視点違い・上げ直し) は 1 本にまとめる
-    // (`challengeTime`。一覧カード・動画タブと同じ数え方)。
-    const inWindow = sorted.filter(
-      (v) => v.effectiveIso >= startIso && v.effectiveIso <= iso,
-    );
-    const clearTime = challengeTime(
-      inWindow.map((v) => ({
+    // 2026-12-25: 範囲の決め方と重複のまとめ方は `timeToClear` (一覧カード・動画
+    // タブと同じ関数)。
+    const clearTime = timeToClear(
+      sorted.map((v) => ({
         id: v.id as string,
         title: (v.title as string | null) ?? null,
         url: (v.url as string | null) ?? null,
         durationSeconds: (v.duration_seconds as number | null) ?? null,
         postedAt: (v.posted_at as string | null) ?? (v.created_at as string),
       })),
+      categoryName,
+      iso,
     );
     const timeToClearSeconds = clearTime.totalSeconds;
     const videosWithoutDurationCount = clearTime.missing;
@@ -3458,12 +3449,9 @@ export async function backfillPostedAtFromDiscordChannels(): Promise<PostedAtBac
  * dialog after a manual create — the dialog inserts the row first
  * (browser-side), then asks us to enrich.
  *
- * 2.1 (2026-04-29、TODO #22 追加対応): `posted_at` は YouTube uploadDate が
- * 取れた場合 **常に上書き** に変更。旧設計では Discord メッセージ時刻が
- * 真とされていたが、古い動画 (例: 2023 年録画) を 2026 年に Discord に
- * 貼った場合 Discord 時刻 = 2026 となり、スケジュール↔動画紐付けで誤マッチ
- * が起きる問題があった (`session-video-link.ts`)。YouTube uploadDate は
- * publisher 側の真の公開日なので、ある場合はそちらを優先する。
+ * `posted_at` は登録・メタデータの取り直しと同じ `resolvePostedAt` (題名の
+ * 日付 → YouTube の公開日 → 今の値)。2026-12-25 までは公開日で必ず上書きして
+ * いて、登録したときに入れた題名の日付が、直後に消えていた。
  *
  * No-op for non-YouTube URLs or fetch failures; the row stays as-is.
  */
@@ -3493,14 +3481,28 @@ export async function enrichVideoLinkDuration(
     }
   }
 
-  // posted_at: 常に YouTube uploadDate で上書き (TODO #22 追加対応)。
+  // posted_at: 題名の日付を先に見て決め直し、変わるときだけ書く。
   if (meta.uploadDate !== null) {
-    const { error } = await supabase
+    const { data: row, error: readErr } = await supabase
       .from("category_links")
-      .update({ posted_at: meta.uploadDate })
-      .eq("id", linkId);
-    if (error) {
-      console.warn("[enrich-video] posted_at update failed", linkId, error.message);
+      .select("title, posted_at")
+      .eq("id", linkId)
+      .maybeSingle();
+    if (readErr || !row) {
+      console.warn("[enrich-video] row read failed", linkId, readErr?.message);
+      return { ok: true, durationSeconds: meta.durationSeconds };
+    }
+    const current = (row.posted_at as string | null) ?? null;
+    const postedAt = resolvePostedAt(row.title as string, meta, current);
+    // DB の `+00:00` と JS の `Z` は同じ時刻でも文字が違うので、時刻で比べる。
+    if (postedAt !== null && Date.parse(postedAt) !== Date.parse(current ?? "")) {
+      const { error } = await supabase
+        .from("category_links")
+        .update({ posted_at: postedAt })
+        .eq("id", linkId);
+      if (error) {
+        console.warn("[enrich-video] posted_at update failed", linkId, error.message);
+      }
     }
   }
 
@@ -3522,9 +3524,7 @@ export type DurationBackfillResult = {
  * `posted_at` and try to fill both via a single YouTube scrape per row.
  *
  * - `duration_seconds`: written (overwriting NULL) when the scrape succeeds
- * - `posted_at`: 常に YouTube uploadDate で上書き (TODO #22 追加対応)。
- *   旧設計の「Discord 時刻が真」前提は古い動画の後追い投稿で破綻するため、
- *   YouTube 側の publisher 公開日を優先する。
+ * - `posted_at`: `resolvePostedAt` (題名の日付 → YouTube の公開日 → 今の値)
  *
  * Idempotent — re-running is a no-op once everything fetchable has been
  * filled. Runs fetches concurrently to keep wall-clock time reasonable

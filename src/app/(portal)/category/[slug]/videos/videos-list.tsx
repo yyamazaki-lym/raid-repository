@@ -64,6 +64,7 @@ import { onUserMovesAway } from "@/lib/user-moves-away";
 import {
   challengeTime,
   sortVideosNewestFirst,
+  timeToClear,
   type ChallengeVideo,
 } from "@/lib/video-challenge-time";
 import { jstYmd, jstYmdString } from "@/lib/jst-date";
@@ -623,9 +624,8 @@ export function VideosList({
   }, [bulkFavoriteAction, liveWithFav, selectedIds, m]);
 
   // Cumulative duration across all videos in this category. NULL durations
-  // (not yet backfilled) are treated as 0. timeToClear sums only videos
-  // posted on/before the first-clear timestamp — same definition as the
-  // category list page badge.
+  // (not yet backfilled) are treated as 0. timeToClear は一覧のカードと同じ関数
+  // (`timeToClear`。初クリアの日までを、題名の日付を先に見て決める)。
   //
   // 2026-10-07: 同じ練習の動画 (視点違い・上げ直し) は長い方の 1 本だけ
   // 数える (`challengeTime`。一覧カードのサーバー側の集計と同じ関数)。
@@ -637,18 +637,9 @@ export function VideosList({
     toClearDuplicateCount,
   } = useMemo(() => {
     const all = challengeTime(live.map(toChallengeVideo));
-    const clearMs = firstClearAt ? new Date(firstClearAt).getTime() : null;
-    const toClear =
-      clearMs === null
-        ? null
-        : challengeTime(
-            live
-              .filter((v) => {
-                const t = new Date(v.postedAt ?? v.createdAt).getTime();
-                return Number.isFinite(t) && t <= clearMs;
-              })
-              .map(toChallengeVideo),
-          );
+    const toClear = firstClearAt
+      ? timeToClear(live.map(toChallengeVideo), categoryName, firstClearAt)
+      : null;
     return {
       totalSeconds: all.totalSeconds,
       timeToClearSeconds: toClear?.totalSeconds ?? 0,
@@ -657,7 +648,7 @@ export function VideosList({
       // クリアまでのバッジには、その範囲で数えなかった本数を出す。
       toClearDuplicateCount: toClear?.duplicates ?? 0,
     };
-  }, [live, firstClearAt]);
+  }, [live, categoryName, firstClearAt]);
 
   return (
     <div className="flex flex-col gap-3">
