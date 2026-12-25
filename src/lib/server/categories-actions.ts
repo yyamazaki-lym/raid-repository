@@ -96,6 +96,16 @@ function resolvePostedAt(
   if (meta.uploadDate) return meta.uploadDate;
   return null;
 }
+
+/**
+ * 2 つの日時が同じ瞬間か (2026-12-25)。DB の返す `…+00:00` と JS の `….000Z` は
+ * 同じ時刻でも文字が違うので、`===` で比べない (変わっていない行を「更新した」と
+ * 数え、同じ値を書き直していた)。
+ */
+function isSameInstant(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  return Date.parse(a) === Date.parse(b);
+}
 import {
   fetchGuildRoles,
   type DiscordGuildRole,
@@ -1101,7 +1111,7 @@ export async function backfillFirstClearFromExistingVideos(
 
     // In overwrite mode, skip if the new computed value matches the
     // existing one (avoids reporting "filled" for no-change rows).
-    if (overwrite && cat.first_clear_at === iso) {
+    if (overwrite && isSameInstant((cat.first_clear_at as string | null) ?? null, iso)) {
       alreadySet += 1;
       continue;
     }
@@ -3494,8 +3504,7 @@ export async function enrichVideoLinkDuration(
     }
     const current = (row.posted_at as string | null) ?? null;
     const postedAt = resolvePostedAt(row.title as string, meta, current);
-    // DB の `+00:00` と JS の `Z` は同じ時刻でも文字が違うので、時刻で比べる。
-    if (postedAt !== null && Date.parse(postedAt) !== Date.parse(current ?? "")) {
+    if (postedAt !== null && !isSameInstant(postedAt, current)) {
       const { error } = await supabase
         .from("category_links")
         .update({ posted_at: postedAt })
@@ -3515,7 +3524,7 @@ export type DurationBackfillResult = {
   scanned: number;
   filled: number;
   failed: number;
-  /** YouTube URLs only — non-YouTube videos are not attempted. */
+  /** 書かなかった本数 (変更なし・YouTube でない・取れなかった、の合計)。 */
   skippedNonYoutube: number;
 };
 
@@ -3592,7 +3601,8 @@ export async function backfillVideoDurations(): Promise<DurationBackfillResult> 
         (row.posted_at as string | null) ?? null,
       );
       const needsPostedAt =
-        newPostedAt !== null && newPostedAt !== (row.posted_at ?? null);
+        newPostedAt !== null &&
+        !isSameInstant(newPostedAt, (row.posted_at as string | null) ?? null);
       if (!needsDuration && !needsPostedAt) {
         // Either non-YouTube, or scrape didn't return useful data, or
         // the row already has the value we'd write. Bucket as "skipped".
@@ -3765,7 +3775,8 @@ export async function backfillVideoDurationsChunk(opts: {
         (row.posted_at as string | null) ?? null,
       );
       const needsPostedAt =
-        newPostedAt !== null && newPostedAt !== (row.posted_at ?? null);
+        newPostedAt !== null &&
+        !isSameInstant(newPostedAt, (row.posted_at as string | null) ?? null);
       if (!needsDuration && !needsPostedAt) return "skipped";
       const update: { duration_seconds?: number; posted_at?: string } = {};
       if (needsDuration) update.duration_seconds = meta.durationSeconds!;

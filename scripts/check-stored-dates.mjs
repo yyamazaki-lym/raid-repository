@@ -16,6 +16,8 @@
  *    前は、投稿日が取れないと、年の無い日付を題名に書いても登録した日になっていた
  * 6. 動画を手で足した後の、動画の長さと投稿日の取り直し (2026-12-25)。題名の日付を先に
  *    見る。前は、登録したときに入れた題名の日付を、直後に YouTube の公開日で消していた
+ * 7. メンテナンスの件数 (2026-12-25)。DB の `+00:00` と JS の `.000Z` を文字列で比べて
+ *    いて、変わっていない行も「更新」と数え、同じ値を書き直していた
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -277,6 +279,7 @@ export function withFakes({ createCategoryLinkAction, createClient, maybeSetFirs
 import { titleDateToIso } from "./title-date.js";
 export function withDb({ createClient, fetchYouTubeMeta, assertAdminResult }) {
   ${functionSource(ACTIONS, "resolvePostedAt")}
+  ${functionSource(ACTIONS, "isSameInstant")}
   ${functionSource(ACTIONS, "enrichVideoLinkDuration")}
   return enrichVideoLinkDuration;
 }`,
@@ -322,6 +325,77 @@ export function withDb({ createClient, fetchYouTubeMeta, assertAdminResult }) {
     readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && /posted_at: \w+\.uploadDate/.test(read(`src/${f}`))),
     [],
   );
+
+  console.log("7. メンテナンスの件数");
+  await piece("content-groups", read("src/lib/content-groups.ts"));
+  await piece("video-challenge-time", read("src/lib/video-challenge-time.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'));
+  // 実物の 3 つの関数を、DB・YouTube・認証だけ偽物にして動かす。
+  const { maintenance } = await piece(
+    "maintenance",
+    `import { toJstYmd } from "./video-jst-date.js";
+import { extractDateFromTitle, titleDateToIso } from "./title-date.js";
+import { videoBelongsToCategory } from "./content-groups.js";
+import { isClearTitleForCategory } from "./clear-detection.js";
+import { timeToClear } from "./video-challenge-time.js";
+export function maintenance({ createClient, fetchYouTubeMeta }) {
+  const assertAdminResult = async () => ({ ok: true });
+  const dbError = (what) => what;
+  const pmap = async (rows, _n, fn) => Promise.all(rows.map(fn));
+  ${["resolvePostedAt", "isSameInstant", "backfillFirstClearFromExistingVideos", "backfillVideoDurations", "backfillVideoDurationsChunk"].map((n) => functionSource(ACTIONS, n)).join("\n  ")}
+  return { recalc: backfillFirstClearFromExistingVideos, durations: backfillVideoDurations, chunk: backfillVideoDurationsChunk };
+}`,
+  );
+  /** 表ごとの行を返す偽の DB。更新は writes に残す。 */
+  const run = (tables) => {
+    const writes = [];
+    const from = (table) => {
+      const query = (patch) => {
+        const q = {};
+        for (const k of ["select", "eq", "is", "or", "gt", "order", "limit"]) q[k] = () => q;
+        q.update = (p) => query(p);
+        q.then = (done, fail) => {
+          if (patch) writes.push(patch);
+          return Promise.resolve({ data: tables[table], error: null, count: tables[table].length }).then(done, fail);
+        };
+        return q;
+      };
+      return query(null);
+    };
+    return { writes, ...maintenance({ createClient: async () => ({ from }), fetchYouTubeMeta: async () => ({ durationSeconds: 60, uploadDate: "2026-12-23T03:00:00.000Z" }) }) };
+  };
+  const recalc = async (first_clear_at, overwrite = true) => {
+    const r = run({
+      categories: [{ id: "c", slug: "s", name: SAVAGE, first_clear_at }],
+      category_links: [{ id: "v", title: "【2026 12 20】4層クリア", url: "https://example.com/v", posted_at: "2026-12-21T03:00:00+00:00", created_at: "2026-12-21T03:00:00+00:00", duration_seconds: 60 }],
+    });
+    const { filled, alreadySet, filledDetails } = await r.recalc({ overwrite });
+    return [filled, alreadySet, filledDetails.map((d) => d.timeToClearSeconds), r.writes];
+  };
+  check("クリア再計算: 同じ日時なら「設定済み」に数え、書かない (DB の +00:00 と JS の .000Z)", [await recalc("2026-12-20T13:00:00+00:00"), await recalc("2026-12-20T13:00:00.000Z")], [[0, 1, [], []], [0, 1, [], []]]);
+  check("  └ 違う日時・まだ空なら「更新」に数えて書く", [await recalc("2026-12-20T15:00:00+00:00"), await recalc(null)], [[1, 0, [60], [{ first_clear_at: DEC20 }]], [1, 0, [60], [{ first_clear_at: DEC20 }]]]);
+  check("  └ 上書きしない指定なら、違っていても触らない", await recalc("2026-12-01T13:00:00+00:00", false), [0, 1, [], []]);
+  const link = (title, posted_at, duration_seconds = 60) => ({ id: title, title, url: "https://youtu.be/x", posted_at, duration_seconds });
+  const meta = async (rows) => {
+    const out = [];
+    for (const call of [(r) => r.chunk({ forceRefresh: true }), (r) => r.durations()]) {
+      const r = run({ category_links: rows });
+      const { filled, failed, skippedNonYoutube } = await call(r);
+      out.push([filled, failed, skippedNonYoutube, r.writes]);
+    }
+    return out;
+  };
+  const both = (x) => [x, x];
+  check(
+    "動画メタ取得: 投稿日が同じ行は「変更なし」に数え、書かない (題名の日付・公開日の両方)",
+    await meta([link("【2026 12 20】4層", "2026-12-20T13:00:00+00:00"), link("4層", "2026-12-23T03:00:00+00:00")]),
+    both([0, 0, 2, []]),
+  );
+  check(
+    "  └ 違う行・空の行・長さの無い行だけを書く",
+    await meta([link("【2026 12 20】4層", "2026-12-23T03:00:00+00:00"), link("4層", null), link("【2026 12 20】3層", "2026-12-20T13:00:00+00:00", null)]),
+    both([3, 0, 0, [{ posted_at: DEC20 }, { posted_at: "2026-12-23T03:00:00.000Z" }, { duration_seconds: 60 }]]),
+  );
+  check("DB の日時を、文字のまま等しいか比べる所が無い", (read(ACTIONS).match(/(?:first_clear_at|posted_at)(?: as string \| null)?\)?(?: \?\? null\))? ?[!=]== ?(?!null)|[!=]== ?\(?(?:row|cat)\.(?:first_clear_at|posted_at)/g) ?? []), []);
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }
