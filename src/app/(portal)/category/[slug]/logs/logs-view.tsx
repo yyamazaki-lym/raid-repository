@@ -98,7 +98,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
-import { DayRow } from "@/components/portal/logs/day-row";
+import { DayRow, type DayAnalysis } from "@/components/portal/logs/day-row";
 import { pullAnchorId } from "@/components/portal/logs/pull-row";
 import { onShowPull, type ShowPullDetail } from "@/lib/portal-commands";
 import { FailedList } from "@/components/portal/logs/failed-list";
@@ -167,6 +167,7 @@ import { safeAction } from "@/lib/safe-action";
  */
 /** 手動の記録が無いときの既定値 (毎回新しい配列にすると useMemo が毎回走る)。 */
 const NO_MANUAL_DAYS: ManualDay[] = [];
+const NO_ANALYSES: Record<string, DayAnalysis> = {};
 
 export function LogsView({
   categoryId,
@@ -187,6 +188,7 @@ export function LogsView({
   canEdit,
   manualDays = NO_MANUAL_DAYS,
   missingDays = null,
+  dailyAnalyses = NO_ANALYSES,
 }: {
   categoryId: string;
   categoryName: string;
@@ -239,6 +241,8 @@ export function LogsView({
   manualDays?: ManualDay[];
   /** ログが欠けている日 (2026-11-08)。読めなければ null (カードを出さない)。 */
   missingDays?: MissingDaysResult | null;
+  /** 練習日 → その日の日次の分析 (2026-12-25)。日の行からカードへ飛ぶリンクに使う。 */
+  dailyAnalyses?: Record<string, DayAnalysis>;
 }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -2033,6 +2037,7 @@ export function LogsView({
             <DayRow
               key={day.date}
               day={day}
+              analysis={dailyAnalyses[day.date] ?? null}
               categoryId={categoryId}
               jumpNonce={jump?.date === day.date ? jump.nonce : null}
               jumpPull={jump?.date === day.date ? jump.pull : null}

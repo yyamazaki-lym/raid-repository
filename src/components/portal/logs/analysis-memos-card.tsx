@@ -7,6 +7,8 @@
  *
  * - ふだんは 1 行に畳む (この下の統計が主。長い分析で押し下げない)。畳んでいる間は
  *   件数・承認待ちの数・いちばん新しい題名だけを出す
+ * - 練習日の行 (`day-row.tsx`) から、その日の日次へ飛んで来る (`portal-commands.ts` の合図)
+ * - 管理者には、日次が届いていない練習日を知らせる (決め方は `missingDailyMemos`)
  * - 前に開いたときから増えた分析には、見ている人ごとに「新着」の印を付ける。開くと、
  *   出ていた分までを見たことにする (印は、開いている間は残す)
  * - 承認済みは週次と日次に分け、対象の日の新しい順。初めは 30 件ずつ配り、残りは
@@ -20,11 +22,12 @@
  */
 "use client";
 
-import { useId, useRef, useState, useTransition } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, useTransition } from "react";
 import { Bot, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { isNewMemo } from "@/lib/analysis-memo";
+import { MISSING_DAILY_DAYS, isNewMemo } from "@/lib/analysis-memo";
 import { useMessages } from "@/lib/i18n/client";
+import { onShowAnalysis } from "@/lib/portal-commands";
 import { safeAction } from "@/lib/safe-action";
 import {
   fetchOlderAnalysisMemosAction,
@@ -38,7 +41,7 @@ import type {
 } from "@/lib/server/analysis-memos";
 import { cn } from "@/lib/utils";
 import { AnalysisText, NEW_MARK, TEXT_BUTTON } from "./analysis-memo-parts";
-import { MemoRow, periodLabel } from "./analysis-memo-row";
+import { MemoRow, memoAnchorId, periodLabel } from "./analysis-memo-row";
 import { AnalysisMemoSearch } from "./analysis-memo-search";
 
 /** 種別ごとに最初に見せる数。 */
@@ -65,6 +68,29 @@ export function AnalysisMemosCard({
   const [opened, setOpened] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
   const contentId = useId();
+  const openCard = () => {
+    setOpen(true);
+    if (opened) return;
+    setOpened(true);
+    // 失敗しても知らせない (次に開いたときに、印がもう一度出るだけ)。
+    const upTo = overview.ok ? overview.seenUpTo : null;
+    if (upTo) void safeAction(markAnalysisMemosSeenAction({ categoryId, upTo }));
+  };
+  // 練習日の行から飛んで来る。畳んでいた一覧が出てから、その行を開いて見える所へ動かす
+  // (`logs-view.tsx` の日への移動と同じ 2 段 rAF)。
+  const show = useEffectEvent((memoId: string) => {
+    openCard();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const row = document.getElementById(memoAnchorId(memoId));
+        const button = row?.querySelector("button");
+        if (button?.getAttribute("aria-expanded") === "false") button.click();
+        button?.focus({ preventScroll: true });
+        row?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  });
+  useEffect(() => onShowAnalysis((memoId) => show(memoId)), []);
   if (!overview.ok) {
     // メンバーには出さない (分析メモを使っていない固定にも出てしまう)。
     return isAdmin ? (
@@ -73,7 +99,7 @@ export function AnalysisMemosCard({
       </p>
     ) : null;
   }
-  const { approved, drafts, archived, replaced, newSince, seenUpTo } = overview;
+  const { approved, drafts, archived, replaced, missingDaily, newSince } = overview;
   if (approved.weekly.total + approved.daily.total + drafts.length + archived.length + replaced.length === 0) {
     return null;
   }
@@ -97,14 +123,7 @@ export function AnalysisMemosCard({
     isNewMemo(x.publishedAt, newSince),
   ).length;
   const latest = latestMemo(groups.flatMap((g) => g.page.memos.slice(0, 1)));
-  const toggle = () => {
-    if (!open && !opened) {
-      setOpened(true);
-      // 失敗しても知らせない (次に開いたときに、印がもう一度出るだけ)。
-      if (seenUpTo) void safeAction(markAnalysisMemosSeenAction({ categoryId, upTo: seenUpTo }));
-    }
-    setOpen(!open);
-  };
+  const toggle = () => (open ? setOpen(false) : openCard());
   const closeFromBottom = () => {
     setOpen(false);
     // 長い中身が消えるので、見出しが見える所へ戻す。
@@ -143,6 +162,11 @@ export function AnalysisMemosCard({
                   {t.waiting(drafts.length)}
                 </span>
               )}
+              {missingDaily.length > 0 && (
+                <span className="rounded-sm border border-amber-400/35 bg-amber-400/5 px-1 text-amber-200/90">
+                  {t.missingDaily(missingDaily.length)}
+                </span>
+              )}
             </span>
             {!open && latest && (
               <span className="truncate text-[12px] text-foreground/80">
@@ -157,6 +181,15 @@ export function AnalysisMemosCard({
       <div id={contentId} hidden={!open}>
         <div className="flex flex-col gap-3 px-3 pb-2.5">
           <p className="text-[11px] leading-relaxed text-muted-foreground/80">{t.hint}</p>
+          {missingDaily.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-md border border-amber-400/35 bg-amber-400/5 px-2.5 py-2">
+              <h4 className={cn(HEADING, "text-amber-200/90")}>{t.missingDailyTitle}</h4>
+              <p className="font-mono text-[12px] text-foreground/85 tabular-nums">{missingDaily.join(" / ")}</p>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t.missingDailyHint(MISSING_DAILY_DAYS)}
+              </p>
+            </div>
+          )}
           {drafts.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-md border border-amber-400/35 bg-amber-400/5 px-2.5 py-2">
               <h4 className={cn(HEADING, "text-amber-200/90")}>
@@ -247,6 +280,14 @@ function MemoGroup({
     ? [...new Map([...page.memos, ...extra.memos].map((x) => [x.id, x])).values()]
     : page.memos;
   const total = extra?.total ?? page.total;
+  // 飛んで来る先が「残り」に隠れていたら、先に出す。
+  useEffect(
+    () =>
+      onShowAnalysis((memoId) => {
+        if (page.memos.findIndex((x) => x.id === memoId) >= INITIAL) setShowAll(true);
+      }),
+    [page],
+  );
   if (memos.length === 0) return null;
 
   const loadOlder = () =>

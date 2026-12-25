@@ -30,6 +30,9 @@ import { AnalysisMemoReview, DeleteMemoButton, WithdrawMemoForm } from "./analys
 /** これより長い項目の文は畳む。 */
 const LONG_TEXT = 300;
 
+/** 一覧の行の DOM id (練習日の行から飛んで来る先)。 */
+export const memoAnchorId = (memoId: string): string => `analysis-memo-${memoId}`;
+
 /** 対象の期間 (日次は 1 日、週次は火〜月)。 */
 export function periodLabel(memo: AnalysisMemoMeta): string {
   const p = memo.period;
@@ -83,7 +86,11 @@ export function MemoRow({
   const isDraft = memo.status === "draft";
   const reason = archivedReasonLabel(m, memo);
   return (
-    <li className="rounded-md border border-border/40 bg-background/30">
+    // 探した結果には付けない (隠れている一覧の同じ分析と、id が重なる)。
+    <li
+      id={hit ? undefined : memoAnchorId(memo.id)}
+      className="scroll-mt-24 rounded-md border border-border/40 bg-background/30"
+    >
       <button
         type="button"
         onClick={toggle}

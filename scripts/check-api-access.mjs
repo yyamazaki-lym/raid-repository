@@ -18,7 +18,7 @@
  *   9. 日付メモは、スケジュールにある日だけ・画面と同じ上限
  *  10. 分析メモは、下書きで受ける。根拠の pull が無ければ断り、下書きは自分の分だけ
  *      読める。公開は、ポータルの設定が自動で確かめを通ったときか、管理者の画面の操作だけ
- *      (根拠の動画・技名で探す・Discord への投稿は 10 節の後ろ)
+ *      (根拠の動画・技名で探す・Discord への投稿・日次が届いていない日は 10 節の後ろ)
  *  11. 対照: 直した所を元に戻した写しで、上の結果が変わる
  *  12. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
  *      動きは PGlite で実際の schema.sql を流して確かめた (PR に結果を残した)
@@ -1347,6 +1347,40 @@ try {
     const isNew = (x) => x.publishedAt !== null && o.newSince !== null && Date.parse(x.publishedAt) > Date.parse(o.newSince);
     return [[...o.approved.weekly.memos, ...o.approved.daily.memos, ...o.drafts].filter(isNew).map((x) => x.id), o.seenUpTo];
   };
+  // 日次が届いていない練習日 (今は 12-24 08:30 JST。12-23 の分は、まだ昼を待っている)。
+  const pullOf = (day, importedAt, over = {}) =>
+    fight(`LOG${day}`, "c-open", { id: `f-${day}`, session_date: day, start_ms: Date.parse(`${day}T12:30:00Z`), created_at: importedAt, ...over });
+  const dailyOf = (day, over = {}) => memoRow(`daily-${day}`, { kind: "session-review", subject_key: day, ...over });
+  const missingOf = async (mods, isAdmin = true, over = {}) => {
+    const { db } = stage(memoTables({
+      fflogs_fights: [
+        pullOf("2026-12-17", "2026-12-17T19:00:00+00:00"),
+        pullOf("2026-12-20", "2026-12-20T19:00:00+00:00"),
+        pullOf("2026-12-21", "2026-12-21T19:00:00+00:00"),
+        // 日付をまたいだ pull は前の日に入る。後から足したログは、待つ時刻を延ばさない。
+        pullOf("2026-12-22", ago(HOUR)),
+        pullOf("2026-12-22", "2026-12-22T19:00:00.123456+00:00", { fight_id: 2, id: "f-late", session_date: "2026/12/22(火) 21:30~0:00", start_ms: Date.parse("2026-12-22T15:30:00Z") }),
+        pullOf("2026-12-23", "2026-12-23T19:00:00+00:00"),
+        pullOf("2026-12-19", "2026-12-19T19:00:00+00:00", { category_id: "c-hidden" }),
+      ],
+      analysis_memos: [
+        dailyOf("2026-12-17"),
+        dailyOf("2026-12-20", { status: "archived", archived_reason: "rejected" }),
+        dailyOf("2026-12-21", { status: "draft" }),
+        // 別のコンテンツの日次と、同じ日に始まる週次は、届いたことにしない。
+        dailyOf("2026-12-22", { id: "other", category_id: "c-hidden" }),
+        memoRow("weekly", { subject_key: "2026-12-22" }),
+      ],
+    }), over);
+    const o = await mods.memoStore.fetchAnalysisMemoOverview("c-open", isAdmin);
+    return [o.missingDaily, db.log.some((q) => q.table === "fflogs_fights")];
+  };
+  check("日次が届いていない練習日を、管理者にだけ渡す (承認待ちと却下は「届いた」)", [await missingOf(real), await missingOf(real, false)], [[["2026-12-22"], true], [[], false]]);
+  const unreadable = [];
+  for (const fail of [(q) => q.table === "fflogs_fights", (q) => q.table === "analysis_memos" && q.orders.length === 2 && q.range !== null]) {
+    unreadable.push((await missingOf(real, true, { db: { fail } }))[0]);
+  }
+  check("  └ 確かめられないときは出さず、カードはそのまま出す", unreadable, [[], []]);
   const mark = async (mods, input, { views = [VIEW()], ...over } = {}) => {
     const { db } = stage(viewTables(views), { ...NOT_ADMIN, ...over });
     const r = await mods.memoActions.markAnalysisMemosSeenAction(input);
@@ -1565,6 +1599,8 @@ try {
     const unsplit = await build(join(outDir, "unsplit"), { [store]: cut('query.neq("archived_reason", "replaced")', "query") });
     stage(memoTables({ analysis_memos: [...Array.from({ length: 35 }, (_, i) => memoRow(`r${i}`, { status: "archived", archived_reason: "replaced", updated_at: ago((i + 1) * HOUR) })), memoRow("no", { status: "archived", archived_reason: "rejected", updated_at: ago(99 * HOUR) })] }));
     check("分けない写しは、置き換わった版に却下が押し出される", (await unsplit.memoStore.fetchAnalysisMemoOverview("c-open", true)).archived.some((x) => x.id === "no"), false);
+    const approvedOnly = await build(join(outDir, "approved-only"), { [store]: cut('.eq("kind", "session-review")\n        .order', '.eq("kind", "session-review")\n        .eq("status", "approved")\n        .order') });
+    check("公開したものだけを数える写しは、承認待ちと却下の日も「届いていない」とする", (await missingOf(approvedOnly))[0], ["2026-12-22", "2026-12-21", "2026-12-20"]);
     const views = "src/lib/server/analysis-memo-views.ts";
     const backwards = await build(join(outDir, "backwards"), { [views]: cut('.lt("seen_at", input.upTo)', "") });
     check("前後を見ない写しは、古い画面から開くと見た時刻が戻る", (await mark(backwards, { categoryId: OPEN, upTo: ago(9 * HOUR) }))[1], [["自分", ago(9 * HOUR)]]);

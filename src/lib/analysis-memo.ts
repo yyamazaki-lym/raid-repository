@@ -20,6 +20,7 @@
  *
  * `@/` を import しない (scripts/check-analysis-memos.mjs が実物を動かす)。
  */
+import { jstHour, jstMidnightIso, jstYmd, jstYmdString } from "./jst-date";
 import { isDiscardTag, isPullNoteTagId } from "./logs/pull-note-tags";
 import { ReadApiInputError, validDate } from "./read-api-input";
 
@@ -138,6 +139,49 @@ export function newMemosSince(seenAt: string | null, nowMs: number): string {
 /** 時刻の書き方 (DB は小数 6 桁) が違っても、ミリ秒で比べる。 */
 export function isNewMemo(publishedAt: string | null, since: string | null): boolean {
   return publishedAt !== null && since !== null && Date.parse(publishedAt) > Date.parse(since);
+}
+
+// ---- 届いていない日次 -------------------------------------------------------
+
+/**
+ * 日次は、送る側が毎朝 (9 時台) に前の晩までのログを読んで送る。この時刻 (JST) より後に
+ * 取り込んだログは、次の朝の分になる。
+ */
+const DAILY_SEND_HOUR = 9;
+/** 送る朝の、この時刻 (JST) まで待つ。 */
+const DAILY_DUE_HOUR = 12;
+/** 知らせるのは、この日数前の練習日まで (日次は遡って送らないので、出し続けない)。 */
+export const MISSING_DAILY_DAYS = 7;
+
+function dailyDueMs(importedMs: number): number {
+  const at = new Date(importedMs);
+  const { y, m, d } = jstYmd(at);
+  const sendDay = jstHour(at) < DAILY_SEND_HOUR ? d : d + 1;
+  return Date.parse(jstMidnightIso(y, m, sendDay)) + DAILY_DUE_HOUR * 60 * 60 * 1000;
+}
+
+/**
+ * 日次が届いているはずなのに、まだ届いていない練習日 (新しい順)。
+ *
+ * `received` は、そのコンテンツに日次が届いたことのある日の全部。公開したかは問わない
+ * (承認待ち・却下も「届いた」)。いちばん古い日より前は、日次を始める前なので出さない。
+ * 1 件も届いたことが無いコンテンツも同じ (分析を使っていないか、送る対象でない)。
+ */
+export function missingDailyMemos(input: {
+  /** 練習日 → その日のログを初めて取り込んだ時刻 (ms)。 */
+  importedMs: ReadonlyMap<string, number>;
+  received: readonly string[];
+  nowMs: number;
+}): string[] {
+  const got = new Set(input.received);
+  const first = [...got].sort()[0];
+  if (first === undefined) return [];
+  const oldest = jstYmdString(new Date(input.nowMs - MISSING_DAILY_DAYS * DAY_MS));
+  return [...input.importedMs]
+    .filter(([day, at]) => day > first && day >= oldest && !got.has(day) && input.nowMs >= dailyDueMs(at))
+    .map(([day]) => day)
+    .sort()
+    .reverse();
 }
 
 // ---- 上限 -------------------------------------------------------------------

@@ -56,8 +56,8 @@ page.tsx
         │     └── analysis-memo-row
         └── analysis-memo-row
               └── analysis-memo-review
-  (4 つとも analysis-memo-parts を共有。根拠の pull の番号から logs-view の行へは、
-   src/lib/portal-commands.ts の合図で飛ぶ)
+  (4 つとも analysis-memo-parts を共有。根拠の pull の番号から logs-view の行へも、
+   逆向きの day-row からその日の日次へも、src/lib/portal-commands.ts の合図で飛ぶ)
 logs-view.tsx
   ├── stat-card / wipe-causes-card / wipe-weeks-card / phase-time-card / floor-clear-card
   │   / team-badges-card / trend-card / failed-list / segment-filter

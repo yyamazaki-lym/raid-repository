@@ -134,6 +134,13 @@ export default async function LogsPage({
     .map((c) => c.ability)
     .filter((name) => name !== unknownAbilityLabel(locale) && name !== environmentDeathLabel(locale));
 
+  // 練習日の行から、その日の日次の分析へ飛ぶリンク。カードに配った分 (新しい 30 件) に付く。
+  const dailyAnalyses = Object.fromEntries(
+    (analysisMemos.ok ? analysisMemos.approved.daily.memos : [])
+      .filter((x) => x.kind === "session-review")
+      .map((x) => [x.subject, { id: x.id, title: x.title }]),
+  );
+
   return (
     <>
       {/* empty:hidden: 出すメモが無いときに余白だけ残さない。 */}
@@ -164,6 +171,7 @@ export default async function LogsPage({
         canEdit={canEdit}
         manualDays={manualDays}
         missingDays={missingDays}
+        dailyAnalyses={dailyAnalyses}
       />
     </>
   );

@@ -8,6 +8,7 @@
 
 import { Fragment, useState } from "react";
 import {
+  Bot,
   ChevronDown,
   ListOrdered,
   PencilLine,
@@ -41,13 +42,18 @@ import { formatMs } from "@/lib/fflogs-fight-detail";
 import type { ManualDay, ManualSegment } from "@/lib/practice-log-manual";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { PERF_TEXT } from "@/lib/perf-tone";
+import { requestShowAnalysis } from "@/lib/portal-commands";
 import { type ReportVideoLink } from "@/lib/supabase/fflogs-fights";
 import { PullBoxRow } from "./pull-box-row";
 import { PullRow, pullAnchorId } from "./pull-row";
 import { formatSignedOffset, videoName } from "./video-link";
 
+/** その日の、公開中の日次の分析 (「AI の分析」のカードの 1 件)。 */
+export type DayAnalysis = { id: string; title: string };
+
 export function DayRow({
   day,
+  analysis,
   categoryId,
   jumpNonce,
   jumpPull,
@@ -72,6 +78,8 @@ export function DayRow({
   /** W-7 (2026-09-08): ミス注釈の集計キー。PullRow へ drill する。 */
   categoryId: string | null;
   day: DaySummary;
+  /** この日の日次の分析 (2026-12-25)。無ければリンクを出さない。 */
+  analysis: DayAnalysis | null;
   /**
    * 「日ごとの到達度」の日付クリックで飛んできたときに増える値
    * (自分の日でなければ null)。値が変わったら開く。
@@ -392,6 +400,19 @@ export function DayRow({
 
       {open && (
         <div className="flex flex-col gap-2 border-t border-border/30 px-3 py-2">
+          {/* 2026-12-25: 上の「AI の分析」の、この日の日次へ。 */}
+          {analysis && (
+            <button
+              type="button"
+              onClick={() => requestShowAnalysis(analysis.id)}
+              title={m.logsAnalysis.fromDayTitle(day.date)}
+              className="inline-flex max-w-full items-center gap-1.5 self-start rounded-sm border border-violet-400/30 px-1.5 py-0.5 text-[12px] text-foreground/85 transition-colors hover:bg-violet-400/15"
+            >
+              <Bot className="h-3 w-3 shrink-0 text-violet-300/80" aria-hidden />
+              <span className="shrink-0 text-muted-foreground">{m.logsAnalysis.fromDay}</span>
+              <span className="truncate">{analysis.title}</span>
+            </button>
+          )}
           {/* 2026-11-08: 手動の記録 (区間ごとの pull・討伐・最良の残%、練習時間、メモ)。 */}
           {manual && (
             <div className="flex flex-col gap-1 rounded-sm border border-amber-400/25 bg-amber-400/5 px-2 py-1.5">
