@@ -26,6 +26,8 @@ import { clientErrorText } from "@/lib/server/api-error-text";
  *
  * 公式 MCP SDK は追加依存とバンドル増を避けるため使わず、JSON-RPC 2.0 の
  * `initialize` / `ping` / `tools/list` / `tools/call` のみを実装する。
+ * 1 回の要求に複数のメッセージを入れる「まとめ送り」(配列) も受ける — 名乗っている
+ * 版 (2025-03-26) の仕様で、受け取りが必須 (2026-12-25)。
  * 認可は REST API と同じ Bearer API キー + 読み取り専用スコープ。
  * ツールは全て読み取り専用で、書き込み系は定義しない。
  */
@@ -244,6 +246,9 @@ type JsonRpcRequest = {
   params?: Record<string, unknown>;
 };
 
+/** 1 回のまとめ送りで受けるメッセージの数。道具の呼び出しは順に動かすので、長く待たせない数にする。 */
+const MAX_BATCH = 20;
+
 function rpcResult(id: JsonRpcRequest["id"], result: unknown) {
   return NextResponse.json(
     { jsonrpc: "2.0", id: id ?? null, result },
@@ -258,15 +263,73 @@ function rpcError(id: JsonRpcRequest["id"], code: number, message: string, statu
   );
 }
 
+/** 返事の要らないメッセージだけのときの答え (本文なし)。 */
+const accepted = () => new NextResponse(null, { status: 202 });
+
+/** メッセージの形をしているか (`null`・数値・文字列・配列は違う)。 */
+const isMessage = (v: unknown): v is JsonRpcRequest =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 返事をしないメッセージか (通知と、こちらから頼んでいない「答え」)。 */
+function needsNoReply(message: JsonRpcRequest): boolean {
+  if (typeof message.method === "string") return message.method.startsWith("notifications/");
+  return "result" in message || "error" in message;
+}
+
 export async function POST(req: NextRequest) {
-  let body: JsonRpcRequest;
+  let body: unknown;
   try {
-    body = (await req.json()) as JsonRpcRequest;
+    body = await req.json();
   } catch {
     return rpcError(null, -32700, "parse error", 400);
   }
-  const { id, method, params } = body;
+  if (Array.isArray(body)) return answerBatch(req, body);
+  if (!isMessage(body)) return rpcError(null, -32600, "invalid request", 400);
+  return needsNoReply(body) ? accepted() : answerRequest(req, body);
+}
 
+/**
+ * まとめ送り。1 つずつ順に答え、返事を配列で返す。
+ *
+ * - 先にキーを確かめる (キーの無い相手の配列は動かさない)。キーそのものの失敗は、
+ *   単体のときと同じ応答を返す
+ * - 1 つが断られても、残りは動かす (範囲の外の道具・回数の上限は、その 1 つの
+ *   失敗として返す)。回数の上限には、道具の呼び出し 1 つずつが数えられる
+ * - `id` の無いメッセージには返事をしない (配列の中では、どれへの返事か分からない)
+ */
+async function answerBatch(req: NextRequest, messages: unknown[]) {
+  if (messages.length === 0) return rpcError(null, -32600, "invalid request: empty batch", 400);
+  if (messages.length > MAX_BATCH) {
+    return rpcError(null, -32600, `invalid request: up to ${MAX_BATCH} messages in a batch`, 400);
+  }
+  const auth = await authorizeApiKey(req, null);
+  if (!auth.ok) return auth.response;
+  const replies: unknown[] = [];
+  for (const message of messages) {
+    if (!isMessage(message)) {
+      replies.push(await rpcError(null, -32600, "invalid request").json());
+      continue;
+    }
+    if (needsNoReply(message) || message.id === undefined) continue;
+    // 仕様で、接続の始まりはまとめに入れられない。
+    const response =
+      message.method === "initialize"
+        ? rpcError(message.id, -32600, "initialize must not be part of a batch")
+        : await answerRequest(req, message);
+    const reply = (await response.json()) as { jsonrpc?: string; error?: { message?: string } };
+    // 認可の失敗は REST と同じ形で返ってくるので、この 1 つの失敗に直す。
+    replies.push(
+      reply.jsonrpc
+        ? reply
+        : await rpcError(message.id, -32000, reply.error?.message ?? "request refused").json(),
+    );
+  }
+  if (replies.length === 0) return accepted();
+  return NextResponse.json(replies, { headers: { "Cache-Control": "no-store" } });
+}
+
+/** 返事の要るメッセージ 1 つに答える。 */
+async function answerRequest(req: NextRequest, { id, method, params }: JsonRpcRequest) {
   if (method === "initialize") {
     // 認証は tools/call 時にも行うが、接続時点で無効キーを弾く。
     // スコープは問わない (read:videos のみのキーでも接続できる)。
@@ -279,9 +342,6 @@ export async function POST(req: NextRequest) {
     });
   }
   if (method === "ping") return rpcResult(id, {});
-  if (method === "notifications/initialized") {
-    return new NextResponse(null, { status: 202 });
-  }
   if (method === "tools/list") {
     const auth = await authorizeApiKey(req, null);
     if (!auth.ok) return auth.response;

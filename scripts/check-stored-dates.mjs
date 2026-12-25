@@ -69,11 +69,8 @@ try {
   };
 
   console.log("1. 自前作成式の開始の瞬間");
-  const { nativeSessionStart } = await piece(
-    "native-start",
-    `import { sessionStartUnixSeconds } from "./schedule/attendance-times.js";
-${functionSource("src/lib/schedule/native-fetch.ts", "nativeSessionStart")}
-export { nativeSessionStart };`,
+  const { nativeSessionStart } = await import(
+    pathToFileURL(join(outDir, "schedule", "attendance-times.js")).href
   );
   const row = (over) => ({
     raw_date: "2026/12/10(木) 21:00~23:00",

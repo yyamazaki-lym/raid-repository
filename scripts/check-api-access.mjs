@@ -13,7 +13,8 @@
  *   5. ロール限定のコンテンツは、キーを作った人が画面で見られるものだけ (全部の口)
  *   6. 総数を超えた offset は、空のページと総数
  *   7. 読めない日付・文字列でない引数は、絞り込みを外さずに断る (DB も読まない)
- *   8. 同期式のスケジュールは、これからの予定と過去の日を分け、外した日を返さない
+ *   8. 同期式のスケジュールは、これからの予定と過去の日を分け、外した日を返さない。
+ *      時刻違いの同じ日は 1 件にまとめる。自前作成式は、いまの時刻での開始を返す
  *   9. 日付メモは、スケジュールにある日だけ・画面と同じ上限
  *  10. 分析メモは、下書きで受ける。根拠の pull が無ければ断り、下書きは自分の分だけ
  *      読める。公開は、ポータルの設定が自動で確かめを通ったときか、管理者の画面の操作だけ
@@ -21,6 +22,8 @@
  *  11. 対照: 直した所を元に戻した写しで、上の結果が変わる
  *  12. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
  *      動きは PGlite で実際の schema.sql を流して確かめた (PR に結果を残した)
+ *  13. 1000 行を超える読み取りを、印なしで切らない
+ *  14. MCP の受け口: 形の違う本文・まとめ送り・返事の要らないメッセージ
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -181,7 +184,7 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
       return rpc ? rpc(name, args) : { data: null, error: { message: `no function ${name}` } };
     },
     from(table) {
-      const q = { op: "select", table, filters: [], orders: [], range: null, limit: null, single: false, count: false, payload: null };
+      const q = { op: "select", table, filters: [], orders: [], range: null, limit: null, single: false, count: false, payload: null, inList: 0 };
       const run = () => {
         log.push(q);
         if (fail(q)) return { data: null, error: { message: "boom", code: "XX000" }, count: null };
@@ -234,7 +237,11 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
           if (op !== "is" || v !== null) throw new Error(`偽の DB は not(${c}, ${op}) を知らない`);
           return where((r) => r[c] != null);
         },
-        in: (c, list) => where((r) => list.includes(r[c])),
+        in: (c, list) => {
+          const wanted = new Set(list);
+          q.inList = Math.max(q.inList, list.length);
+          return where((r) => wanted.has(r[c]));
+        },
         lt: (c, v) => where((r) => r[c] != null && time(r[c]) < time(v)),
         lte: (c, v) => where((r) => r[c] != null && time(r[c]) <= time(v)),
         gte: (c, v) => where((r) => r[c] != null && time(r[c]) >= time(v)),
@@ -278,10 +285,23 @@ const LINK_OPEN = "22222222-2222-4222-8222-222222222222";
 const LINK_HIDDEN = "33333333-3333-4333-8333-333333333333";
 
 const outDir = mkdtempSync(join(tmpdir(), "api-access-check-"));
-const realNow = Date.now;
+/**
+ * 時計を止めた `Date`。`Date.now` だけを差し替えると、`new Date()` は本物の今日のままで、
+ * 日付が進むと検査が落ちる (2026-12-25 に「まだ来ていない日」が来て、実際に落ちた)。
+ */
+const RealDate = Date;
+class StoppedDate extends RealDate {
+  constructor(...args) {
+    if (args.length === 0) super(NOW);
+    else super(...args);
+  }
+  static now() {
+    return NOW;
+  }
+}
 const quiet = { warn: console.warn, error: console.error };
 try {
-  Date.now = () => NOW;
+  globalThis.Date = StoppedDate;
   console.warn = () => {};
   console.error = () => {};
   const { NextRequest } = await import(pathToFileURL(require.resolve("next/server")).href);
@@ -763,6 +783,66 @@ try {
     stage(scheduleTables(), { setting: () => ({ ok: false }) });
     check("方式を読めなければ失敗で返す (既定の方式と読み違えない)", (await get(real, "schedule")).status, 500);
   }
+
+  /** 過去の日だけを差し替えて読む。 */
+  const pastOf = async (mods, rows) => {
+    stage({ ...scheduleTables(), schedule_past_sessions: rows }, { sheet: () => SHEET });
+    return (await get(mods, "schedule")).data.pastSessions;
+  };
+  // 21:30 を 22:00 に変えた日 (残すのは、後から作った 22:00 の行)。
+  const RETIMED = [
+    past("2026/12/21(月) 21:30~0:00", "2026-12-21T12:30:00Z", { created_at: ago(90 * HOUR) }),
+    past("2026/12/21(月) 22:00~0:00", "2026-12-21T13:00:00Z", { start_time: "22:00", created_at: ago(70 * HOUR) }),
+  ];
+  const TWICE = [
+    past("2026/12/20(日) 14:00~16:00", "2026-12-20T05:00:00Z", { start_time: "14:00", end_time: "16:00" }),
+    past("2026/12/20(日) 21:30~0:00", "2026-12-20T12:30:00Z"),
+  ];
+  const DROPPED = [
+    past("2026/12/18(金) 21:30~0:00", "2026-12-18T12:30:00Z", { excluded_at: ago(HOUR) }),
+    past("2026/12/18(金) 22:00~0:00", "2026-12-18T13:00:00Z", { start_time: "22:00" }),
+  ];
+  const brief = (rows) => rows.map((p) => [p.rawDate.slice(5), p.mergedRawDates.map((d) => d.slice(5))]);
+  {
+    check("時刻違いで 2 行になった同じ日は、後から作った行 1 件にまとめる (まとめた日付キーも返す)", brief(await pastOf(real, RETIMED)), [["12/21(月) 22:00~0:00", ["12/21(月) 21:30~0:00"]]]);
+    check("  └ 昼と夜の 2 回開催は、まとめない", brief(await pastOf(real, TWICE)), [["12/20(日) 14:00~16:00", []], ["12/20(日) 21:30~0:00", []]]);
+    check("  └ 外した日と同じ開催の行も返さない", brief(await pastOf(real, DROPPED)), []);
+    // 70 日ぶんを、どの日も時刻違いの 2 行で置く。
+    const many = Array.from({ length: 70 }, (_, i) => {
+      const day = new Date(Date.parse("2026-12-20T00:00:00Z") - i * 24 * HOUR).toISOString().slice(0, 10);
+      const label = day.replaceAll("-", "/");
+      return [
+        past(`${label}(日) 22:00~0:00`, `${day}T13:00:00Z`, { start_time: "22:00", created_at: ago(9 * HOUR) }),
+        past(`${label}(日) 21:30~0:00`, `${day}T12:30:00Z`, { created_at: ago(8 * HOUR) }),
+      ];
+    }).flat();
+    const kept = await pastOf(real, many);
+    check("  └ 60 件に切るのは、まとめた後 (新しい 60 日が、古い順に並ぶ)", [kept.length, new Set(kept.map((p) => p.rawDate.slice(0, 10))).size, kept[0].rawDate.slice(0, 10), kept.at(-1).rawDate.slice(0, 10)], [60, 60, "2026/10/22", "2026/12/20"]);
+  }
+
+  // 自前作成式: `parsed_date` は予定を作った時の時刻のまま残るので、いまの時刻で組み立てる。
+  const NATIVE = { setting: (key) => ({ ok: true, value: key === "schedule_source_mode" ? "native" : key === "native_schedule_default_start_time" ? "20:00" : null }) };
+  const nativeRow = (id, day, iso, start_time) => ({ id, raw_date: `2026/12/${day} 21:00~23:00`, parsed_date: iso, start_time, end_time: null, day_of_week: "金", status: "DECISION", note: null });
+  const nativeOf = async (mods, tables, over = NATIVE, query = "") => {
+    const { db } = stage({ ...scheduleTables(), ...tables }, over);
+    const r = await get(mods, "schedule", query);
+    return { status: r.status, sessions: r.data?.sessions ?? null, db };
+  };
+  const RETIMED_NATIVE = {
+    native_schedule_sessions: [
+      nativeRow("late", "25(金)", "2026-12-25T12:00:00+00:00", "23:30"),
+      nativeRow("default", "26(土)", "2026-12-26T12:00:00+00:00", null),
+      { ...nativeRow("early", "25(金)", "2026-12-25T13:00:00+00:00", "19:00"), raw_date: "2026/12/25(金) 22:00~23:00" },
+    ],
+    native_schedule_attendances: [],
+  };
+  const starts = (r) => r.sessions.map((s) => [s.id, s.parsed_date, s.start_time]);
+  check("自前作成式の parsed_date は、いまの時刻での開始 (日ごとの変更・既定の変更)。並びもその順", starts(await nativeOf(real, RETIMED_NATIVE)), [
+    ["early", "2026-12-25T10:00:00.000Z", "19:00"],
+    ["late", "2026-12-25T14:30:00.000Z", "23:30"],
+    ["default", "2026-12-26T11:00:00.000Z", null],
+  ]);
+  check("  └ 既定の時刻を読めなければ、古い時刻を返さずに失敗で返す", (await nativeOf(real, RETIMED_NATIVE, { setting: (key) => (key === "schedule_source_mode" ? { ok: true, value: "native" } : { ok: false }) })).status, 500);
 
   // ---- 9. 日付メモ ----
   console.log("\n9. 日付メモの書き込み");
@@ -1400,9 +1480,19 @@ try {
     const mixed = await build(join(outDir, "mixed"), {
       "src/lib/server/read-api-schedule.ts": (s) =>
         s
-          .replace('        .is("excluded_at", null)\n        .lt("parsed_date", new Date(todayMs).toISOString())\n', ""),
+          .replace('          .lt("parsed_date", new Date(todayMs).toISOString())\n', "")
+          .replace("excluded: rows.filter((r) => r.excluded_at).map(candidate),", "excluded: [],")
+          .replace("      .filter((r) => !r.excluded_at)\n", ""),
     });
     check("絞らない写しは、これからの日と外した日が過去の日に混ざる", (await scheduleOf(mixed)).pastSessions.length, 4);
+    const unmerged = await build(join(outDir, "unmerged"), {
+      "src/lib/server/read-api-schedule.ts": cut(".filter((r) => kept.has(r.raw_date))", ".filter((r) => !r.excluded_at)"),
+    });
+    check("まとめない写しは、同じ日を 2 件返し、外した日の片割れも出す", [(await pastOf(unmerged, RETIMED)).length, (await pastOf(unmerged, DROPPED)).length], [2, 1]);
+    const asStored = await build(join(outDir, "as-stored"), {
+      "src/lib/server/read-api-schedule.ts": cut("parsed_date: nativeSessionStart(s, defaultStart).toISOString(),", ""),
+    });
+    check("保存した時刻のまま返す写しは、変える前の時刻と順になる", starts(await nativeOf(asStored, RETIMED_NATIVE)).map(([id, at]) => [id, at.slice(11, 16)]), [["late", "12:00"], ["early", "13:00"], ["default", "12:00"]]);
     const silent = await build(join(outDir, "silent"), {
       "src/lib/server/api-keys.ts": cut("  if (error) throw new Error(`revokeApiKey failed: ${error.message}`);\n  if ((data", "  if (error) return true;\n  if ((data"),
     });
@@ -1530,8 +1620,141 @@ try {
       [true, true, false],
     );
   }
+
+  // ---- 13. 1000 行を超える読み取り ----
+  console.log("\n13. 1000 行を超える読み取り (偽の DB も 1 回 1000 行まで)");
+  {
+    const rows = (n, make) => Array.from({ length: n }, (_, i) => make(i, String(i).padStart(4, "0")));
+    const TAGGED = 1300;
+    /** どの表も、1 回では読み切れない量。 */
+    const bulk = () => ({
+      ...contentTables(),
+      mitigation_phases: rows(250, (i, n) => ({ id: `p${n}`, category_id: "c-open", name: `P${n}`, sort_order: 1 })),
+      mitigation_entries: rows(2500, (i, n) => ({ id: `e${n}`, phase_id: `p${String(i % 250).padStart(4, "0")}`, skill: "s", sort_order: 1 })),
+      loot_items: rows(50, (i, n) => ({ id: `i${n}`, category_id: "c-open", name: "武器", sort_order: i })),
+      loot_entries: rows(2200, (i, n) => ({ id: `le${n}`, loot_item_id: `i${String(i % 50).padStart(4, "0")}`, player_name: "a", status: i % 2 ? "未定" : "辞退", updated_at: ago(i) })),
+      // 新しいものほど番号が大きい。投稿日の無い 1 本は、いちばん後ろ。
+      category_links: rows(TAGGED, (i, n) => ({ id: `l${n}`, category_id: "c-open", kind: "video", title: `t${n}`, url: `https://youtu.be/${n}`, posted_at: i === TAGGED - 1 ? null : ago((TAGGED - i) * MIN), created_at: ago(1), is_favorite: i % 2 === 0 })),
+      tags: rows(TAGGED, (i, n) => ["P4", "a", "b", "c", "d", "e", "f"].map((label, k) => ({ id: `${n}-${k}`, target_type: "category_link", target_id: `l${n}`, label, created_at: ago(1) }))).flat(),
+      fflogs_report_videos: rows(1400, (i, n) => ({ id: `v${n}`, report_code: `R${n}`, video_url: `https://youtu.be/${String(TAGGED - 2 - 2 * (i % 200)).padStart(4, "0")}`, offset_seconds: 0, label: null, sort_order: 0 })),
+    });
+    const totals = async (mods) => {
+      const longest = [];
+      const load = async (name, query) => {
+        const { db } = stage(bulk());
+        const r = await get(mods, name, query);
+        longest.push(...db.log.map((q) => q.inList));
+        return r.data;
+      };
+      const mitigation = await load("mitigation");
+      const loot = await load("loot", "?limit=200");
+      const declined = await load("loot", "?limit=200&status=辞退");
+      const newest = await load("videos", "?tag=P4&limit=1");
+      const last = await load("videos", "?tag=P4&limit=200&offset=1200");
+      const favorite = await load("videos", "?tag=P4&favorite=true&limit=1");
+      const beyond = await load("videos", "?tag=P4&offset=5000");
+      // タグで絞らない 200 本 (お気に入り = 番号が偶数のもの)。
+      const plain = await load("videos", "?favorite=true&limit=200");
+      const sum = (list, key) => list.reduce((n, x) => n + x[key].length, 0);
+      return {
+        軽減表: [mitigation.sheets.length, sum(mitigation.sheets, "entries")],
+        ロット: [sum(loot.items, "entries"), sum(declined.items, "entries")],
+        "タグで絞った動画の総数": [newest.total, favorite.total, beyond.total, beyond.videos.length],
+        "いちばん新しい動画・いちばん後ろの動画": [newest.videos[0]?.title, last.videos.at(-1)?.title],
+        "1 ページ 200 本に付くタグとログ": [sum(plain.videos, "tags"), sum(plain.videos, "reportVideos")],
+        "1 回に渡す id は 200 まで": Math.max(...longest) <= 200,
+      };
+    };
+    check("全部の行を返す", await totals(real), {
+      軽減表: [250, 2500],
+      ロット: [2200, 1100],
+      タグで絞った動画の総数: [1300, 650, 1300, 0],
+      "いちばん新しい動画・いちばん後ろの動画": ["t1298", "t1299"],
+      "1 ページ 200 本に付くタグとログ": [1400, 1400],
+      "1 回に渡す id は 200 まで": true,
+    });
+    const SEATS = 9;
+    const busy = () => ({
+      native_schedule_sessions: rows(250, (i, n) => ({ ...nativeRow(`s${n}`, "26(土)", "2026-12-26T12:00:00+00:00", "21:00") })),
+      native_schedule_members: rows(SEATS, (i) => ({ discord_user_id: `m${i}`, display_name: `人${i}`, is_active: true, sort_order: i })),
+      native_schedule_attendances: rows(250 * SEATS, (i) => ({ session_id: `s${String(Math.floor(i / SEATS)).padStart(4, "0")}`, discord_user_id: `m${i % SEATS}`, symbol: "◯", comment: null })),
+    });
+    const seats = async (mods) => {
+      const r = await nativeOf(mods, busy());
+      return [r.sessions.length, r.sessions.filter((s) => s.attendances.length === SEATS).length];
+    };
+    check("自前作成式の予定と出欠も、全部返す", await seats(real), [250, 250]);
+    const onePage = await build(join(outDir, "one-page"), {
+      "src/lib/fetch-all-pages.ts": (s) => s.replace("if (got.length < to - from + 1) {", "if (true) {"),
+    });
+    const cutOff = await totals(onePage);
+    check("対照: 1 ページだけ読む写しは、どれも 1000 行で切れる", [cutOff.軽減表[1] < 2500, cutOff.ロット[0], cutOff.タグで絞った動画の総数[0], cutOff["1 ページ 200 本に付くタグとログ"], (await seats(onePage))[1] < 250], [true, 1000, 1000, [1000, 1000], true]);
+    // 途中のページだけの失敗も、読めた分で返さない。
+    const secondPage = (table) => ({ db: { fail: (q) => q.table === table && q.range?.[0] === 1000 } });
+    const partial = {};
+    for (const [name, query, table] of [["mitigation", "", "mitigation_entries"], ["loot", "?limit=200", "loot_entries"], ["videos", "?tag=P4", "tags"], ["videos", "?favorite=true&limit=200", "fflogs_report_videos"]]) {
+      stage(bulk(), secondPage(table));
+      partial[table] = (await get(real, name, query)).status;
+    }
+    partial.native_schedule_attendances = (await nativeOf(real, busy(), { ...NATIVE, ...secondPage("native_schedule_attendances") })).status;
+    check("2 ページ目だけ読めないときは、失敗で返す", partial, Object.fromEntries(Object.keys(partial).map((k) => [k, 500])));
+  }
+
+  // ---- 14. MCP の受け口 ----
+  console.log("\n14. MCP の受け口");
+  {
+    const post = async (body, { over = {}, token = PLAIN, tables = contentTables() } = {}) => {
+      const { db, calls } = stage(tables, over);
+      const res = await real.mcp.POST(request("/api/mcp", { method: "POST", body, token }));
+      const text = await res.text();
+      return { status: res.status, json: text ? JSON.parse(text) : null, db, turns: calls.turns.filter(([scope]) => scope === "api-v1-key").length };
+    };
+    const rpc = (id, method, params) => ({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
+    const call = (id, name, args = {}) => rpc(id, "tools/call", { name, arguments: args });
+    const shapes = {};
+    for (const body of ["null", "5", '"x"', "true", "{"]) {
+      const r = await post(body);
+      shapes[body] = [r.status, r.json.error.code, r.db.log.length];
+    }
+    check("形の違う本文は 400 で断る (落ちない・DB を読まない)", shapes, { null: [400, -32600, 0], 5: [400, -32600, 0], '"x"': [400, -32600, 0], true: [400, -32600, 0], "{": [400, -32700, 0] });
+
+    const brief = (list) => list.map((m) => [m.id, m.error?.code ?? (m.result.isError === false ? "道具の答え" : Object.keys(m.result).join())]);
+    const mixed = await post([rpc(1, "ping"), rpc("b", "tools/list"), { jsonrpc: "2.0", method: "notifications/initialized" }, call(3, "list_categories"), null, rpc(4, "initialize"), rpc(5, "nothing"), call(6, "list_pulls", { from: "2026/12/20" }), { jsonrpc: "2.0", method: "ping" }]);
+    check("まとめ送りは、返事の要るものにだけ、送った順に答える", [mixed.status, brief(mixed.json)], [200, [[1, ""], ["b", "tools"], [3, "道具の答え"], [null, -32600], [4, -32600], [5, -32601], [6, -32602]]]);
+    const alone = await post(call(3, "list_categories"));
+    check("  └ 答えの中身は、1 つずつ送ったときと同じ", mixed.json.find((m) => m.id === 3), alone.json);
+    const narrow = { ...contentTables(), api_keys: [keyRow({ scopes: ["read:practice"] })] };
+    const scoped = await post([call(1, "get_loot_history"), call(2, "list_categories")], { tables: narrow });
+    check("  └ 範囲の外の道具は、その 1 つだけの失敗 (ロットの表は読まない)", [scoped.status, brief(scoped.json), scoped.json[0].error.message, scoped.db.log.some((q) => q.table === "loot_items")], [200, [[1, -32000], [2, "道具の答え"]], "scope read:loot required", false]);
+    check("  └ 回数の上限には、道具の呼び出しが 1 つずつ数えられる", (await post([call(1, "list_categories"), call(2, "list_categories"), call(3, "list_categories")])).turns, 4);
+
+    const keys = {
+      キーなし: await post([rpc(1, "ping"), call(2, "list_categories")], { token: null }),
+      無いキー: await post([rpc(1, "ping")], { token: `rrk_${"b".repeat(43)}` }),
+      抜けた人のキー: await post([call(1, "list_categories")], { tables: { ...contentTables(), api_keys: [keyRow({ owner_verified_at: ago(7 * HOUR) })] }, over: { member: GONE } }),
+    };
+    check("  └ キーそのものの失敗は、単体のときと同じ応答で、どれも動かさない", Object.fromEntries(Object.entries(keys).map(([k, r]) => [k, [r.status, r.json.error.code, r.db.log.some((q) => q.table === "categories")]])), {
+      キーなし: [401, "unauthorized", false],
+      無いキー: [401, "unauthorized", false],
+      抜けた人のキー: [403, "owner_not_admin", false],
+    });
+    const sizes = [];
+    for (const n of [0, 20, 21]) {
+      const r = await post(Array.from({ length: n }, (_, i) => rpc(i, "ping")));
+      sizes.push([n, r.status, r.json.error?.code ?? r.json.length]);
+    }
+    check("  └ 空の配列と、20 を超える配列は断る", sizes, [[0, 400, -32600], [20, 200, 20], [21, 400, -32600]]);
+
+    const NOTE = { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } };
+    const silent = [];
+    for (const body of [NOTE, { jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 9, result: {} }, [NOTE, NOTE]]) {
+      const r = await post(body);
+      silent.push([r.status, r.json]);
+    }
+    check("返事の要らないメッセージだけなら、本文なしの 202", silent, Array(4).fill([202, null]));
+  }
 } finally {
-  Date.now = realNow;
+  globalThis.Date = RealDate;
   console.warn = quiet.warn;
   console.error = quiet.error;
   rmSync(outDir, { recursive: true, force: true });
