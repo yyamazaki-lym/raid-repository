@@ -57,6 +57,9 @@ type PageResult = PromiseLike<{
  * PostgREST は、件数つきの照会で範囲が総数を超えると 416 (`PGRST103`) を返す
  * (件数は付かない)。以前はそのまま 500 で返していて、「空になるまでページを送る」
  * 読み方をする連携が、最後のページで失敗していた (2026-12-23)。
+ *
+ * ⚠ 呼ぶ側で、並びを一意になるところ (鍵) まで決める。同じ値の行の順は照会のたびに
+ * 変わりうるので、ページの境目で同じ行が 2 回出たり、抜けたりする (2026-12-25)。
  */
 export async function readPage(
   build: (from: number, to: number) => PageResult,
@@ -952,7 +955,10 @@ export async function getLootHistory(input: {
     let itemQuery = supabase
       .from("loot_items")
       .select("id, category_id, name, slot, sort_order, updated_at", { count: "exact" })
+      // 並び順の値は、コンテンツをまたぐと同じになりやすい。登録した順 → 鍵まで決める。
       .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .range(from, to);
     if (categoryId) itemQuery = itemQuery.eq("category_id", categoryId);
     else if (visible) itemQuery = itemQuery.or(visible);
@@ -1219,6 +1225,7 @@ export async function searchDocs(input: {
       .from("strategy_docs")
       .select("id, category_id, title, body_md, updated_by_name, updated_at", { count: "exact" })
       .order("updated_at", { ascending: false })
+      .order("id", { ascending: true })
       .range(from, to);
     if (categoryId) docQuery = docQuery.eq("category_id", categoryId);
     else if (visible) docQuery = docQuery.or(visible);
@@ -1282,6 +1289,7 @@ export async function listMemos(input: { q: string | null; page: PageParams }) {
       .from("schedule_session_memos")
       .select("id, raw_date, body, author_name, created_at, updated_at", { count: "exact" })
       .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
       .range(from, to);
     if (!input.q) return query;
     const p = ilikePattern(input.q);

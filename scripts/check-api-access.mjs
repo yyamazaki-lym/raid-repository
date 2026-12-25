@@ -22,7 +22,8 @@
  *  11. 対照: 直した所を元に戻した写しで、上の結果が変わる
  *  12. DB の定義 (メモの上限を外部連携にも掛ける・関数は service role だけ・キーの列)。
  *      動きは PGlite で実際の schema.sql を流して確かめた (PR に結果を残した)
- *  13. 1000 行を超える読み取りを、印なしで切らない
+ *  13. 1000 行を超える読み取りを、印なしで切らない。一覧のページを送っても、行が
+ *      重ならず抜けない
  *  14. MCP の受け口: 形の違う本文・まとめ送り・返事の要らないメッセージ
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -172,8 +173,14 @@ function parseOr(text) {
   return (r) => tests.some((t) => t(r));
 }
 
-/** 使う動きだけを持つ偽の PostgREST。`fail(q)` が true を返した照会は失敗する。 */
-function makeDb(tables, { fail = () => false, rpc = null } = {}) {
+/**
+ * 使う動きだけを持つ偽の PostgREST。`fail(q)` が true を返した照会は失敗する。
+ *
+ * `looseTies` を渡すと、並びの決まらない行 (`order` の列がどれも同じ行) の順が、照会の
+ * たびに変わる。本物の Postgres も決めない。既定の「いつも置いた順」では、並びの列が
+ * 足りない一覧のページ送りも通ってしまう。
+ */
+function makeDb(tables, { fail = () => false, rpc = null, looseTies = false } = {}) {
   const log = [];
   const db = {
     tables,
@@ -207,6 +214,10 @@ function makeDb(tables, { fail = () => false, rpc = null } = {}) {
           rows = all.filter(hit);
           if (q.op === "update") rows.forEach((r) => Object.assign(r, q.payload));
           if (q.op === "delete") tables[table] = all.filter((r) => !hit(r));
+        }
+        if (looseTies && rows.length > 0) {
+          const turn = log.filter((x) => x.table === table).length % rows.length;
+          rows = [...rows.slice(turn), ...rows.slice(0, turn)];
         }
         rows = [...rows].sort(cmp);
         const total = rows.length;
@@ -1698,6 +1709,38 @@ try {
     }
     partial.native_schedule_attendances = (await nativeOf(real, busy(), { ...NATIVE, ...secondPage("native_schedule_attendances") })).status;
     check("2 ページ目だけ読めないときは、失敗で返す", partial, Object.fromEntries(Object.keys(partial).map((k) => [k, 500])));
+
+    // 並びの値が同じ 7 行を、2 行ずつ送る。r6 だけは、並びの値で先に来る。
+    const tied = (make) => Array.from({ length: 7 }, (_, i) => ({ id: `r${i}`, category_id: "c-open", ...make(i === 6) }));
+    const LISTS = {
+      loot: ["loot_items", "items", tied((first) => ({ name: "武器", sort_order: 0, created_at: ago(first ? HOUR : 1) }))],
+      docs: ["strategy_docs", "docs", tied((first) => ({ title: "t", body_md: "", updated_at: ago(first ? 1 : HOUR) }))],
+      memos: ["schedule_session_memos", "memos", tied((first) => ({ raw_date: "2026/12/20(日)", body: "b", created_at: ago(first ? 1 : HOUR) }))],
+      videos: ["category_links", "videos", tied((first) => ({ kind: "video", title: "t", url: "https://youtu.be/x", posted_at: null, created_at: ago(first ? 1 : HOUR) }))],
+      analysis: ["analysis_memos", "memos", tied((first) => ({ ...memoRow("x"), subject_key: first ? "2026-12-22" : "2026-12-15" })).map((r, i) => ({ ...r, id: `r${i}` }))],
+    };
+    const paged = async (mods) => {
+      const out = {};
+      for (const [name, [table, key, list]] of Object.entries(LISTS)) {
+        stage({ ...contentTables(), [table]: list }, { db: { looseTies: true } });
+        const seen = [];
+        for (let offset = 0; offset < list.length; offset += 2) {
+          const r = await get(mods, name, `?limit=2&offset=${offset}`);
+          seen.push(...r.data[key].map((x) => x.id));
+        }
+        out[name] = seen.join(" ");
+      }
+      return out;
+    };
+    const IN_ORDER = "r6 r0 r1 r2 r3 r4 r5";
+    check("並びの値が同じ行も、ページを送って 1 回ずつ・決まった順で出る", await paged(real), Object.fromEntries(Object.keys(LISTS).map((k) => [k, IN_ORDER])));
+    // 鍵の並びを外した写し (直す前の形) では、同じ行が 2 回出て、出ない行がある。
+    const keyless = await paged(
+      await build(join(outDir, "keyless"), {
+        "src/lib/server/read-api.ts": (s) => s.replace(/\n\s*\.order\("id", \{ ascending: true \}\)(?=\n\s*\.range\(from, to\);)/g, ""),
+      }),
+    );
+    check("対照: 鍵まで並べない写しは、行が重なって抜ける", ["loot", "docs", "memos", "videos"].map((k) => new Set(keyless[k].split(" ")).size < 7), [true, true, true, true]);
   }
 
   // ---- 14. MCP の受け口 ----
