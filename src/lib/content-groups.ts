@@ -65,11 +65,14 @@ export const CONTENT_GROUPS: Array<string[]> = [
   // カテゴリ名を「万魔殿パンデモニウム零式:辺獄編」にしている固定では、
   // FFLogs の zone 名 "Asphodelos" と突き合わせられず未分類になっていた。
   // 「万魔殿」「パンデモニウム」だけでは 3 ティアを区別できないので入れない。
-  ["アスフォデロス", "asphodelos", "辺獄編", "p1s", "p2s", "p3s", "p4s"],
+  // 2026-12-25: 動画の題名で使う略し方 (辺獄零式 / 煉獄零式 / 天獄零式) も追加。
+  // 無いと、2 つのコンテンツを書いた題名 (「煉獄零式2層＋絶竜詩42日目」) が
+  // 「絶竜詩だけの動画」になり、煉獄編の「クリアまで」から外れていた。
+  ["アスフォデロス", "asphodelos", "辺獄編", "辺獄零式", "p1s", "p2s", "p3s", "p4s"],
   // 8: Abyssos (P5-8S, EW Tier 2)
-  ["アビス", "abyssos", "煉獄編", "p5s", "p6s", "p7s", "p8s"],
+  ["アビス", "abyssos", "煉獄編", "煉獄零式", "p5s", "p6s", "p7s", "p8s"],
   // 9: Anabaseios (P9-12S, EW Tier 3)
-  ["アナバセイオス", "anabaseios", "天獄編", "p9s", "p10s", "p11s", "p12s"],
+  ["アナバセイオス", "anabaseios", "天獄編", "天獄零式", "p9s", "p10s", "p11s", "p12s"],
   // 10: Arcadion AAC Light-heavyweight Tier (DT M1-4S)
   // Abbreviations: 「LH級」 (1.9.17) / 「ライトヘビー」(no 級) for
   // titles that omit the suffix.
