@@ -8,7 +8,9 @@ import {
   type ContentScope,
 } from "./api-content-scope";
 import { ReadApiFailure } from "./api-error-text";
+import { readAllRows } from "./read-api-rows";
 import { fetchSheetTable } from "./sheet-table";
+import { chunk } from "@/lib/fetch-all-pages";
 import type { PageParams } from "@/lib/read-api-input";
 import { MAX_FIGHTS, fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
 import { isProgressModel, resolveProgressModel } from "@/lib/content-model";
@@ -890,29 +892,37 @@ export async function getMitigationSheet(
   const categoryId = categorySlug ? categories[0].id : undefined;
   const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
-  let phaseQuery = supabase
-    .from("mitigation_phases")
-    .select("id, category_id, name, sort_order")
-    .order("sort_order", { ascending: true })
-    .limit(500);
-  if (categoryId) phaseQuery = phaseQuery.eq("category_id", categoryId);
-  else if (visible) phaseQuery = phaseQuery.or(visible);
-  const { data: phases, error } = await phaseQuery;
-  if (error) throw new Error(error.message);
-  const phaseIds = ((phases ?? []) as Row[]).map((p) => p.id as string);
-  const { data: entries, error: entryError } = phaseIds.length
-    ? await supabase
-        .from("mitigation_entries")
-        .select("id, phase_id, time_label, mechanic, player_name, skill, note, sort_order")
-        .in("phase_id", phaseIds)
-        .order("sort_order", { ascending: true })
-        .limit(2000)
-    : { data: [], error: null };
-  if (entryError) throw new Error(entryError.message);
+  const phases = await readAllRows((from, to) => {
+    const query = supabase
+      .from("mitigation_phases")
+      .select("id, category_id, name, sort_order")
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+    if (categoryId) return query.eq("category_id", categoryId);
+    return visible ? query.or(visible) : query;
+  });
+  const entries = (
+    await Promise.all(
+      chunk(phases.map((p) => p.id as string)).map((ids) =>
+        readAllRows((from, to) =>
+          supabase
+            .from("mitigation_entries")
+            .select("id, phase_id, time_label, mechanic, player_name, skill, note, sort_order")
+            .in("phase_id", ids)
+            .order("sort_order", { ascending: true })
+            .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+      ),
+    )
+  ).flat();
   return {
-    sheets: ((phases ?? []) as Row[]).map((phase) => ({
+    sheets: phases.map((phase) => ({
       phase,
-      entries: ((entries ?? []) as Row[]).filter((e) => e.phase_id === phase.id),
+      entries: entries.filter((e) => e.phase_id === phase.id),
     })),
     sheetTables: await sheetTablesFor(categories, (c) => c.mitigation_sheet_url),
   };
@@ -949,19 +959,19 @@ export async function getLootHistory(input: {
     return itemQuery;
   }, input.page);
   const itemIds = items.map((i) => i.id as string);
-  let entryQuery = itemIds.length
-    ? supabase
-        .from("loot_entries")
-        .select("id, loot_item_id, player_name, status, note, updated_at")
-        .in("loot_item_id", itemIds)
-        .order("updated_at", { ascending: false })
-        .limit(2000)
-    : null;
-  if (entryQuery && input.status) entryQuery = entryQuery.eq("status", input.status);
-  const { data: entries, error: entryError } = entryQuery
-    ? await entryQuery
-    : { data: [], error: null };
-  if (entryError) throw new Error(entryError.message);
+  const entries = itemIds.length
+    ? await readAllRows((from, to) => {
+        const query = supabase
+          .from("loot_entries")
+          .select("id, loot_item_id, player_name, status, note, updated_at")
+          .in("loot_item_id", itemIds)
+          .order("updated_at", { ascending: false })
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to);
+        return input.status ? query.eq("status", input.status) : query;
+      })
+    : [];
 
   // 週制限チェックの直近週分 (カテゴリ指定時のみ)。
   let weeklyChecks: {
@@ -1001,7 +1011,7 @@ export async function getLootHistory(input: {
   return {
     items: items.map((item) => ({
       ...item,
-      entries: ((entries ?? []) as Row[]).filter((e) => e.loot_item_id === item.id),
+      entries: entries.filter((e) => e.loot_item_id === item.id),
     })),
     total,
     sheetTables: await sheetTablesFor(categories, (c) => c.loot_sheet_url),
@@ -1016,6 +1026,20 @@ function ilikePattern(q: string): string {
 }
 
 const LINK_KINDS = ["video", "strategy", "image", "gphoto"] as const;
+
+/**
+ * 動画の一覧の並び (投稿日の新しい順・空は最後 → 登録の新しい順 → id) を、読んだ後の
+ * 行に当てる。`listVideos` の照会の並びと同じにする。時刻は DB の返す文字列のまま
+ * 比べる (どれも UTC で、`Date` に直すとミリ秒より下が落ちる)。
+ */
+function newestLinkFirst(a: Row, b: Row): number {
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  for (const column of ["posted_at", "created_at"]) {
+    const [x, y] = [text(a[column]), text(b[column])];
+    if (x !== y) return x > y ? -1 : 1;
+  }
+  return text(a.id) < text(b.id) ? -1 : 1;
+}
 
 /**
  * 動画集積 (category_links) の一覧・検索。
@@ -1042,17 +1066,20 @@ export async function listVideos(input: {
   const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
 
-  // タグ絞り込みは先に該当 link id を引く (上限 2000 件)。
+  // タグ絞り込みは先に該当 link id を引く。
   let tagLinkIds: string[] | null = null;
-  if (input.tag) {
-    const { data, error } = await supabase
-      .from("tags")
-      .select("target_id")
-      .eq("target_type", "category_link")
-      .eq("label", input.tag)
-      .limit(2000);
-    if (error) throw new Error(error.message);
-    tagLinkIds = ((data ?? []) as Row[]).map((t) => t.target_id as string);
+  const { tag } = input;
+  if (tag) {
+    const tagged = await readAllRows((from, to) =>
+      supabase
+        .from("tags")
+        .select("target_id")
+        .eq("target_type", "category_link")
+        .eq("label", tag)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    tagLinkIds = [...new Set(tagged.map((t) => t.target_id as string))];
     if (tagLinkIds.length === 0) return { videos: [], total: 0 };
   }
 
@@ -1060,40 +1087,60 @@ export async function listVideos(input: {
   if (kind !== "all" && !(LINK_KINDS as readonly string[]).includes(kind)) {
     return { videos: [], total: 0 };
   }
-  const { rows, total } = await readPage((from, to) => {
+  const linkPage = (from: number, to: number) => {
     let query = supabase
       .from("category_links")
       .select(
-        "id, category_id, kind, title, url, description, logs_url, duration_seconds, posted_at, is_favorite, thumbnail_url, source",
+        "id, category_id, kind, title, url, description, logs_url, duration_seconds, posted_at, is_favorite, thumbnail_url, source, created_at",
         { count: "exact" },
       )
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
       .range(from, to);
     if (kind !== "all") query = query.eq("kind", kind);
     if (categoryId) query = query.eq("category_id", categoryId);
     else if (visible) query = query.or(visible);
     if (input.favorite !== null) query = query.eq("is_favorite", input.favorite);
-    if (tagLinkIds) query = query.in("id", tagLinkIds);
     if (input.q) {
       const p = ilikePattern(input.q);
       query = query.or(`title.ilike.${p},description.ilike.${p},url.ilike.${p}`);
     }
     return query;
-  }, input.page);
+  };
+  let rows: Row[];
+  let total: number;
+  if (tagLinkIds) {
+    // id は URL に載るので、塊 (200 件) に分けて全部読み、並べ直してからページに切る。
+    const found = (
+      await Promise.all(
+        chunk(tagLinkIds).map((ids) => readAllRows((from, to) => linkPage(from, to).in("id", ids))),
+      )
+    )
+      .flat()
+      .sort(newestLinkFirst);
+    total = found.length;
+    rows = found.slice(input.page.offset, input.page.offset + input.page.limit);
+  } else {
+    ({ rows, total } = await readPage(linkPage, input.page));
+  }
   const ids = rows.map((r) => r.id as string);
   const urls = [...new Set(rows.map((r) => r.url as string))];
 
   const categories = contentNames(scope);
   const [tags, reads, reportVideos] = await Promise.all([
     ids.length
-      ? supabase
-          .from("tags")
-          .select("target_id, label")
-          .eq("target_type", "category_link")
-          .in("target_id", ids)
-          .limit(2000)
-      : Promise.resolve({ data: [], error: null }),
+      ? readAllRows((from, to) =>
+          supabase
+            .from("tags")
+            .select("target_id, label")
+            .eq("target_type", "category_link")
+            .in("target_id", ids)
+            .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        )
+      : [],
     ids.length
       ? supabase
           .from("category_link_reads")
@@ -1102,17 +1149,19 @@ export async function listVideos(input: {
           .in("link_id", ids)
       : Promise.resolve({ data: [], error: null }),
     urls.length
-      ? supabase
-          .from("fflogs_report_videos")
-          .select("report_code, video_url, offset_seconds, label, sort_order")
-          .in("video_url", urls)
-          .order("sort_order", { ascending: true })
-          .limit(2000)
-      : Promise.resolve({ data: [], error: null }),
+      ? readAllRows((from, to) =>
+          supabase
+            .from("fflogs_report_videos")
+            .select("report_code, video_url, offset_seconds, label, sort_order")
+            .in("video_url", urls)
+            .order("sort_order", { ascending: true })
+            .order("updated_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        )
+      : [],
   ]);
-  if (tags.error) throw new Error(tags.error.message);
   if (reads.error) throw new Error(reads.error.message);
-  if (reportVideos.error) throw new Error(reportVideos.error.message);
 
   const readSet = new Set(((reads.data ?? []) as Row[]).map((r) => r.link_id as string));
   return {
@@ -1129,11 +1178,11 @@ export async function listVideos(input: {
       isFavorite: r.is_favorite,
       thumbnailUrl: r.thumbnail_url,
       source: r.source,
-      tags: ((tags.data ?? []) as Row[])
+      tags: tags
         .filter((t) => t.target_id === r.id)
         .map((t) => t.label as string),
       isRead: readSet.has(r.id as string),
-      reportVideos: ((reportVideos.data ?? []) as Row[])
+      reportVideos: reportVideos
         .filter((v) => v.video_url === r.url)
         .map((v) => ({
           reportCode: v.report_code,

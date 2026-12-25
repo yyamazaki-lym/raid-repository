@@ -102,6 +102,23 @@ export function sessionStartUnixSeconds(
 }
 
 /**
+ * 自前作成式の予定の開始の瞬間 (2026-12-23)。画面と外部連携で共用する。
+ *
+ * `parsed_date` は **予定を作った時の** 時刻で、後から時刻を変えても (日ごとの
+ * 時刻の編集・既定の時刻の変更) 書き換わらない。そのまま使うと、行の表示は新しい
+ * 時刻なのに、残り時間・「挑戦中」・カレンダーへの登録だけが古い時刻になる。
+ * 日付 (`raw_date`) は動かないので、日付といまの開始時刻から組み立てる
+ * (通知の `<t:…>` と同じ関数)。読めない形のときだけ保存した値に戻す。
+ */
+export function nativeSessionStart(
+  s: { raw_date: string; parsed_date: string; start_time: string | null },
+  defaultStartTime: string,
+): Date {
+  const sec = sessionStartUnixSeconds(s.raw_date, s.start_time ?? defaultStartTime);
+  return sec === null ? new Date(s.parsed_date) : new Date(sec * 1000);
+}
+
+/**
  * Discord の文面に出す日付 (`{date}`)。`rawDate` の末尾の時刻を、**いまの**
  * 開始・終了の時刻に合わせる (2026-12-10)。
  *
