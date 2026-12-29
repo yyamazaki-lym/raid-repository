@@ -152,9 +152,9 @@ export { isoToDateInput, dateInputToIso };`,
   check("UTC の日付を切り出さない", /firstClearAt!?\.slice\(/.test(list), false);
 
   console.log("4. トロフィーで飛んだ先");
-  await piece("clear-detection", read("src/lib/clear-detection.ts"));
-  await piece("title-date", read("src/lib/title-date.ts"));
   await piece("content-groups", read("src/lib/content-groups.ts"));
+  await piece("clear-detection", read("src/lib/clear-detection.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'));
+  await piece("title-date", read("src/lib/title-date.ts"));
   const { findClearVideo } = await piece(
     "clear-video",
     read("src/lib/clear-video.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'),
@@ -186,6 +186,14 @@ export { isoToDateInput, dateInputToIso };`,
       pick(["天獄零式 4層クリア"], SAVAGE),
     ],
     ["辺獄零式 4層クリア", "4層れんしゅう", "天獄零式 4層クリア"],
+  );
+  // 2026-12-29: 2 つのコンテンツを書いた題名の「クリア」は、語が付いている側だけのもの。
+  const TWO = "天獄零式4層クリア＋絶竜詩42日目";
+  const DSR = "絶竜詩戦争";
+  check(
+    "2 つのコンテンツを書いた題名では、「クリア」が付いた側の動画を選ぶ",
+    [pick([TWO, "絶竜詩クリア"], DSR), pick(["天獄零式4層消化", TWO], "万魔殿パンデモニウム零式:天獄編"), pick([TWO, "絶竜詩 練習"], DSR)],
+    ["絶竜詩クリア", TWO, TWO],
   );
   /** 題名・投稿日時・作成日時が 1 つの動画で、その日のものとして見つかるか。 */
   const LATER = "2026-04-01T03:00:00+00:00";
@@ -313,6 +321,7 @@ export function withFakes({ createCategoryLinkAction, createClient, maybeSetFirs
     [[true], [true], [true], [true]],
   );
   check("  └ 別のコンテンツのクリアでも入れない (「クリア再計算」と同じ)", [await clearOf("【12/20】天獄零式 4層クリア"), await clearOf("【12/20】絶竜詩クリア", { name: "絶アレキサンダー討滅戦" }), await clearOf("【12/20】辺獄零式 4層クリア")], [[true], [true], [true, "c", DEC20]]);
+  check("  └ 2 つのコンテンツを書いた題名では、「クリア」が付いた側だけに入れる", [await clearOf(`【12/20】${TWO}`, { name: DSR }), await clearOf(`【12/20】${TWO}`, { name: "万魔殿パンデモニウム零式:天獄編" })], [[true], [true, "c", DEC20]]);
   check("保存に失敗したら入れない", await clearOf("【12/20】4層クリア", { saved: { ok: false, reason: "x" } }), [false]);
   /** 動画の題名からクリアを判定しているファイル。日を決めるなら `earliestClearIso` を通す。 */
   const direct = readdirSync("src", { recursive: true, encoding: "utf8" })
