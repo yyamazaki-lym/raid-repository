@@ -46,7 +46,7 @@ import {
 } from "./api-content-scope";
 import type { ApiKeyPrincipal } from "./api-keys";
 import { readCategoryPullStarts } from "./category-pull-starts";
-import { listPracticeSessions, readPage } from "./read-api";
+import { listPracticeSessions, readPage, uncountedPullKeys } from "./read-api";
 
 /**
  * 分析メモ (`analysis_memos`、schema.sql 6b-14) の保存と読み取り (2026-12-23)。
@@ -150,17 +150,33 @@ async function periodStats(
 /**
  * 文の中の、メンバーの名前に当たる語。名簿を読めなければ投げ、名簿に探せる名前が
  * 1 つも無ければ null (「名前は無かった」と区別する)。
+ *
+ * 名簿のほかに、同期式のシートから夜ごとに保存した名前も探す (2026-12-29)。抜けた人・
+ * 代理の人は名簿に無いが、外部連携の `schedule` では送る側に名前が渡っている。
  */
 async function memberNamesFound(content: AnalysisMemoContent, extra = ""): Promise<string[] | null> {
-  const { data, error } = await createSupabaseServiceRoleClient()
-    .from("native_schedule_members")
-    .select("display_name, fflogs_character_name, schedule_aliases");
-  if (error) throw new Error(error.message);
-  const names = ((data ?? []) as Row[]).flatMap((m) =>
-    [m.display_name, m.fflogs_character_name, ...((m.schedule_aliases as string[] | null) ?? [])].filter(
-      (v): v is string => typeof v === "string",
+  const db = createSupabaseServiceRoleClient();
+  const [members, days] = await Promise.all([
+    db.from("native_schedule_members").select("display_name, fflogs_character_name, schedule_aliases"),
+    fetchAllPages<Row>(async (from, to) =>
+      db
+        .from("schedule_past_sessions")
+        .select("user_names")
+        .not("user_names", "is", null)
+        .order("raw_date", { ascending: true })
+        .range(from, to),
     ),
-  );
+  ]);
+  const error = members.error ?? days.error;
+  if (error) throw new Error(error.message);
+  const names = [
+    ...((members.data ?? []) as Row[]).flatMap((m) => [
+      m.display_name,
+      m.fflogs_character_name,
+      ...((m.schedule_aliases as string[] | null) ?? []),
+    ]),
+    ...new Set(days.rows.flatMap((d) => (Array.isArray(d.user_names) ? (d.user_names as unknown[]) : []))),
+  ].filter((v): v is string => typeof v === "string");
   return names.some(isCheckableName) ? memberNamesIn(content, names, extra) : null;
 }
 
@@ -552,6 +568,9 @@ export async function searchAnalysisMemos(
  * 日次が届いていない練習日 (`missingDailyMemos`)。補助なので、読めなければ空で返す。
  *
  * ログを初めて取り込んだ時刻は、pull の行を作った時刻で見る (取り直しでは変わらない)。
+ *
+ * 集計に数えない pull (別のログと同じ pull・混ざった別のコンテンツの pull) しか無い日は
+ * 出さない (2026-12-29)。送る側が読む `practice-sessions` にその日が無く、届きようがない。
  */
 async function readMissingDaily(categoryId: string): Promise<string[]> {
   const supabase = createSupabaseServiceRoleClient();
@@ -572,7 +591,7 @@ async function readMissingDaily(categoryId: string): Promise<string[]> {
     fetchAllPages<Row>(async (from, to) =>
       supabase
         .from("fflogs_fights")
-        .select("session_date, start_ms, created_at")
+        .select("report_code, fight_id, session_date, start_ms, created_at")
         .eq("category_id", categoryId)
         .gte("start_ms", sinceMs)
         .order("start_ms", { ascending: false })
@@ -585,17 +604,33 @@ async function readMissingDaily(categoryId: string): Promise<string[]> {
     console.warn("[analysis-memos] 日次が届いているかを確かめられない:", error.message);
     return [];
   }
-  const importedMs = new Map<string, number>();
-  for (const r of pulls.rows) {
-    const day = practiceDateOf(r);
-    const at = Date.parse(r.created_at as string);
-    importedMs.set(day, Math.min(at, importedMs.get(day) ?? at));
+  const missingIn = (rows: readonly Row[]) => {
+    const importedMs = new Map<string, number>();
+    for (const r of rows) {
+      const day = practiceDateOf(r);
+      const at = Date.parse(r.created_at as string);
+      importedMs.set(day, Math.min(at, importedMs.get(day) ?? at));
+    }
+    return missingDailyMemos({
+      importedMs,
+      received: memos.rows.map((r) => r.subject_key as string),
+      nowMs,
+    });
+  };
+  // 数えない pull の判定はコンテンツの全部の pull を読むので、出す日があるときだけ確かめる
+  // (pull を外して日が増えることは無い)。
+  if (missingIn(pulls.rows).length === 0) return [];
+  try {
+    const uncounted = await uncountedPullKeys([categoryId]);
+    return missingIn(
+      pulls.rows.filter(
+        (r) => !uncounted.has(pullKey({ reportCode: r.report_code as string, fightId: Number(r.fight_id) })),
+      ),
+    );
+  } catch (err) {
+    console.warn("[analysis-memos] 日次が届いているかを確かめられない:", err);
+    return [];
   }
-  return missingDailyMemos({
-    importedMs,
-    received: memos.rows.map((r) => r.subject_key as string),
-    nowMs,
-  });
 }
 
 /**
@@ -676,6 +711,15 @@ export type EvidenceVideo = {
 };
 
 export type AnalysisMemoDetail = {
+  /**
+   * 題名・要約・出力元も、開いたときに読んだものを使う (2026-12-29)。下書きは送り直しで
+   * 中身が替わるので、画面を開いたときの一覧の値と混ぜると、前の版の題名と要約に
+   * 新しい版の項目が付いたものを承認できてしまう (照合の値は新しい版のもの)。
+   */
+  title: string;
+  summary: string;
+  generator: string;
+  dataAsOf: string;
   findings: AnalysisFinding[];
   /** 根拠の pull の動画。鍵は `pullKey`。動画の無い pull は入らない。 */
   videos: Record<string, EvidenceVideo[]>;
@@ -709,7 +753,7 @@ export type StoredAnalysisMemo = {
 async function readVisibleMemo(id: string, viewer: { roles: readonly string[]; isAdmin: boolean }) {
   const { data, error } = await createSupabaseServiceRoleClient()
     .from(TABLE)
-    .select("id, category_id, kind, subject_key, status, archived_reason, title, summary, findings, body, generator, content_hash, pulls_at_post")
+    .select("id, category_id, kind, subject_key, status, archived_reason, title, summary, findings, body, generator, data_as_of, content_hash, pulls_at_post")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -809,6 +853,10 @@ export async function readAnalysisMemoDetail(
     }),
   ]);
   return {
+    title: content.title,
+    summary: content.summary,
+    generator: row.generator as string,
+    dataAsOf: row.data_as_of as string,
     findings: content.findings,
     videos,
     dates,

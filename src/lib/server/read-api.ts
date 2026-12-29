@@ -707,13 +707,14 @@ async function pullChecksForCategories(categoryIds: string[]): Promise<PullCheck
  * 集計に数えない pull (別のログと同じ pull の数えない側と、混ざった別の
  * コンテンツの pull) の鍵 (`pullKey`)。
  *
- * 集計の口 (`listPracticeSessions` / `getProgressSummary`) が使う。判定を
+ * 集計の口 (`listPracticeSessions` / `getProgressSummary`) と、日次の分析が届いて
+ * いるかの確かめ (`analysis-memos.ts`) が使う。判定を
  * 読めなければ投げる — 2 重に数えた数字を、正しい数字と同じ形で返さない
  * (pull そのものの読み取りの失敗と同じく、呼ぶ側には失敗で返る)。
  * コンテンツ未割り当ての pull (`category_id` が null) は、比べる相手を
  * コンテンツで決められないので判定しない (画面にも出ない pull)。
  */
-async function uncountedPullKeys(categoryIds: string[]): Promise<Set<string>> {
+export async function uncountedPullKeys(categoryIds: string[]): Promise<Set<string>> {
   if (categoryIds.length === 0) return new Set();
   const checks = await pullChecksForCategories(categoryIds);
   if (!checks) throw new Error("duplicate pull check failed");

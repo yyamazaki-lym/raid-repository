@@ -1182,6 +1182,13 @@ try {
     };
     check("自動でも、下書きのまま残して理由を返すもの", Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v.seen])), Object.fromEntries(Object.keys(held).map((k) => [k, OPEN_DRAFT])));
     check("  └ 名前がある・名前を確かめられない", [(await publish(real, { ...INPUT, summary: "旧たろうの位置" })).seen, (await publish(real, INPUT, { fail: (q) => q.table === "native_schedule_members" })).seen], [[201, "draft", ["member_name", "needs_approval"], false], [201, "draft", ["member_name_unchecked", "needs_approval"], false]]);
+    // 名簿に無い人 (抜けた人・代理の人) の名前も、同期式のシートから保存した日の分で見つける。
+    const PAST_NAMES = { tables: { schedule_past_sessions: [{ raw_date: "2026/12/01(火) 21:30~0:00", user_names: ["たろう", "助っ人さん"] }, { raw_date: "2026/12/02(水) 21:30~0:00", user_names: null }] } };
+    check(
+      "  └ 名簿に無くても、過去の日のシートにある名前・その名前を読めない",
+      [(await publish(real, { ...INPUT, summary: "助っ人さんの位置" }, PAST_NAMES)).seen, (await publish(real, INPUT, PAST_NAMES)).seen, (await publish(real, INPUT, { fail: (q) => q.table === "schedule_past_sessions" })).seen],
+      [[201, "draft", ["member_name", "needs_approval"], false], [201, "approved", [], true], [201, "draft", ["member_name_unchecked", "needs_approval"], false]],
+    );
     const NO_ROSTER = { tables: { native_schedule_members: [{ display_name: "位", fflogs_character_name: null, schedule_aliases: null }] } };
     check("  └ 名簿に探せる名前が無い・出力元の名前に入っている", [(await publish(real, INPUT, NO_ROSTER)).seen, (await publish(real, { ...INPUT, generator: "たろうの Muse" })).seen], [[201, "draft", ["member_name_unchecked", "needs_approval"], false], [201, "draft", ["member_name", "needs_approval"], false]]);
     const late = [];
@@ -1286,6 +1293,10 @@ try {
     check("  └ 同じ期間のポータルの数字と、届いたときの pull 数を付ける", [mine.detail?.stats?.pulls, mine.detail?.pullsAtPost], [1, 4]);
     check("メンバーは下書き・却下済み・ロール限定のメモを読めない", [(await seen(MEMO.draft, NOT_ADMIN)).ok, (await seen(MEMO.rejected, NOT_ADMIN)).ok, (await seen(MEMO.hidden, NOT_ADMIN)).ok], [false, false, false]);
     check("管理者は下書きを読める (照合の値つき)。ロール限定は管理者でも読めない", [(await seen(MEMO.draft)).detail?.contentHash, (await seen(MEMO.hidden)).ok], [HASH, false]);
+    // 画面を開いた後に送り直された下書き: 照合の値と同じ版の題名・要約・出力元を渡す。
+    stage(memoTables({ analysis_memos: [memoRow(MEMO.draft, { status: "draft", title: "2 版の題名", summary: "2 版の要約", generator: "2 版の出力元", data_as_of: ago(0), content_hash: "b".repeat(64) })] }));
+    const second = (await real.memoActions.fetchAnalysisMemoDetailAction(MEMO.draft)).detail;
+    check("  └ 題名・要約・出力元も、照合の値と同じ版のものを渡す", [second?.title, second?.summary, second?.generator, second?.dataAsOf, second?.contentHash], ["2 版の題名", "2 版の要約", "2 版の出力元", ago(0), "b".repeat(64)]);
     const guest = await act(real, "fetchAnalysisMemoDetailAction", MEMO.approved, { ...NOT_ADMIN, guest: () => "待ってください" });
     check("デモのゲストは回数で止まる (止まったら DB を読まない)", [guest.r, guest.queries], [{ ok: false, reason: "待ってください" }, 0]);
 
@@ -1517,6 +1528,21 @@ try {
     unreadable.push((await missingOf(real, true, { db: { fail } }))[0]);
   }
   check("  └ 確かめられないときは出さず、カードはそのまま出す", unreadable, [[], []]);
+  // 同じ夜を 2 人が上げた: 片方は予定 (12-21) に紐づき、もう片方は 0 時過ぎの録り直しで
+  // 始まった日 (12-22) に入る。12-22 は practice-sessions に出ず、日次も届きようがない。
+  const twoLogs = async (mods, over = {}) => {
+    const at = Date.parse("2026-12-21T15:30:00Z");
+    const log = (code, n, day) => pullOf("2026-12-21", "2026-12-21T19:00:00+00:00", { id: `${code}-${n}`, report_code: code, fight_id: n, session_date: day, start_ms: at + n * 10 * MIN, end_ms: at + n * 10 * MIN + MIN });
+    stage(memoTables({
+      fflogs_fights: [log("LONG", 1, "2026-12-21"), log("LONG", 2, "2026-12-21"), log("LONG", 3, "2026-12-21"), log("SHORT", 2, null), log("SHORT", 3, null)],
+      analysis_memos: [dailyOf("2026-12-17"), dailyOf("2026-12-21")],
+      ...over.tables,
+    }), over);
+    return (await mods.memoStore.fetchAnalysisMemoOverview("c-open", true)).missingDaily;
+  };
+  check("  └ 数えない pull しか無い日は「届いていない」に入れない", await twoLogs(real), []);
+  check("  └ 数える pull がある日は、これまでどおり出す", await twoLogs(real, { tables: { analysis_memos: [dailyOf("2026-12-17")] } }), ["2026-12-21"]);
+  check("  └ 数えない pull を確かめられないときは出さない", await twoLogs(real, { tables: { analysis_memos: [dailyOf("2026-12-17")] }, db: { fail: (q) => q.table === "categories" && q.inList > 0 } }), []);
   const mark = async (mods, input, { views = [VIEW()], ...over } = {}) => {
     const { db } = stage(viewTables(views), { ...NOT_ADMIN, ...over });
     const r = await mods.memoActions.markAnalysisMemosSeenAction(input);

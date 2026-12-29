@@ -55,8 +55,9 @@ export function AnalysisMemoReview({
 }) {
   const t = useMessages().logsAnalysis;
   const { busy, run } = useMemoAction();
-  const [title, setTitle] = useState(memo.title);
-  const [summary, setSummary] = useState(memo.summary);
+  // 一覧の値 (`memo`) は使わない。画面を開いた後に送り直されていると、前の版のもの。
+  const [title, setTitle] = useState(detail.title);
+  const [summary, setSummary] = useState(detail.summary);
   const [items, setItems] = useState(() => detail.findings.map((f) => ({ adopt: true, text: f.text })));
   const [includeBody, setIncludeBody] = useState(detail.body !== null);
   const id = useId();
@@ -81,7 +82,7 @@ export function AnalysisMemoReview({
   const namesInGenerator = memberNamesIn(
     { title: "", summary: "", findings: [], body: null },
     detail.memberNames ?? [],
-    memo.generator,
+    detail.generator,
   );
   const contentHash = detail.contentHash ?? "";
 
