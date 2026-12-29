@@ -66,10 +66,15 @@ export async function GET(req: NextRequest) {
     );
   }
   // 2026-12-23: 登録してあるシートを全部読む。裏のシートだけ読めなかった回は「一部」。
+  // 2026-12-29: 出欠を読めていない疑いがある回 (保存してある出欠を残した回) も「一部」。
+  const partly = [
+    ...(result.failedSheets > 0 ? [`${result.failedSheets} sheet(s) not read`] : []),
+    ...(result.keptAttendances > 0 ? [`${result.keptAttendances} day(s) without attendance, kept the saved ones`] : []),
+  ];
   await recordCronRun(
     "snapshot-schedule",
-    result.failedSheets > 0 ? "partial" : "ok",
-    result.failedSheets > 0 ? `${result.failedSheets} sheet(s) not read` : null,
+    partly.length > 0 ? "partial" : "ok",
+    partly.length > 0 ? partly.join(" / ") : null,
   );
   return NextResponse.json({
     ok: true,
@@ -78,5 +83,6 @@ export async function GET(req: NextRequest) {
     updated: result.updated,
     cleanedCandidates: result.cleanedCandidates,
     failedSheets: result.failedSheets,
+    keptAttendances: result.keptAttendances,
   });
 }

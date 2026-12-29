@@ -14,6 +14,8 @@
  *      分類・日付・通知・出席は変えない
  *   3c. URL から取り込んだだけのレポートも、保存の失敗と詳細の欠けを次の同期で取り直す
  *       (2026-12-29)
+ *   3d. 出欠の催促は、1 回の実行でシートを 1 度だけ取る。取れない・出欠の欄を読めない
+ *       ときは送らず、送信済みの印も変えない (2026-12-29)
  *   4. FFLogs の連携の期限は service role で書く (夜の自動処理でも残る)
  *   5. 3 日ぶりに複数のタブを同時に開いても、確かめ直しの結果を待って入れる
  *   6. 使わなかった画像は、管理者の操作のときだけ、使われていないものだけ消す
@@ -76,6 +78,15 @@ const BUILDS = {
     },
   },
   notify: { entry: "src/lib/server/logs-notify.ts", stubs: {} },
+  reminder: {
+    entry: "src/lib/server/attendance-reminder.ts",
+    stubs: {
+      "src/lib/schedule/source-mode.ts": 'export async function getScheduleSourceMode() { return "sync"; }\n',
+      "src/lib/schedule/next-session.ts": `export const fetchScheduleFresh = ${g("sheet")};\nexport const fetchScheduleRaw = ${g("sheet")};\n`,
+      "src/lib/server/native-schedule-discord.ts": "export async function fetchTimeDefaults() { return {}; }\n",
+      "src/lib/schedule/native-fetch.ts": "export const parseChoiceValues = () => ({ values: [] });\n",
+    },
+  },
   oauth: { entry: "src/lib/server/fflogs-oauth.ts", stubs: {} },
   membership: {
     entry: "src/lib/server/membership-revalidation.ts",
@@ -117,6 +128,13 @@ const BUILDS = {
         'export const FFLOGS_FIGHTS_LEASE_KEY = "lease";\nexport async function withSyncLease(_c, _k, run) { return run(); }\n',
     },
   },
+};
+
+const HOUR_MS = 3_600_000;
+/** 催促の印に入る今日の日付 (`jstDayKey` と同じ形)。 */
+const reminderDayKey = (ms) => {
+  const d = new Date(ms + 9 * HOUR_MS);
+  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
 };
 
 const outRoot = mkdtempSync(join(tmpdir(), "import-sync-login-"));
@@ -737,6 +755,57 @@ try {
     t.attendance = undefined;
   }
   globalThis.fetch = realFetch;
+
+  // ==== 3d. 出欠の催促 ========================================================
+  console.log("3d. 出欠の催促 (同期式)");
+  {
+    const reminder = await build("reminder");
+    const DAY = 24 * HOUR_MS;
+    const now = Date.now();
+    const jst = (ms) => new Date(ms + 9 * HOUR_MS).toISOString().slice(0, 10).replaceAll("-", "/");
+    const at = (days, attendances, status = "DECISION") => ({
+      rawDate: `${jst(now + days * DAY)}(月) 21:30~0:00`, date: new Date(now + days * DAY), dayOfWeek: "月", startTime: "21:30", endTime: "0:00", status, attendances,
+    });
+    const users = [{ userId: "u1", name: "アゼム" }, { userId: "u2", name: "エメト" }];
+    const ID = "123456789012345678";
+    const key = (s) => `${s.rawDate}#${reminderDayKey(now)}`;
+    const HELD = at(-1, { u1: "◯", u2: "－" });
+    const TODAY = at(0, { u1: "◯", u2: "－" });
+    const TOMORROW = at(1, { u1: "◯", u2: "－" });
+    /** `sheets` は、シートを取りに行くたびに順に返す表 (最後のものを繰り返す)。 */
+    const remind = async (mod, sheets, lastSent = "") => {
+      const posts = [];
+      let fetched = 0;
+      const settings = { attendance_reminder_enabled: "true", attendance_reminder_hour: "0", attendance_reminder_lead_days: "1", attendance_reminder_cadence: "once_plus_day_of", attendance_reminder_member_map: JSON.stringify({ エメト: ID }), attendance_reminder_channel_id: "ch" };
+      const db = fakeDb({ app_settings: [{ key: "attendance_reminder_last_sent_date", value: lastSent }] });
+      reset({
+        db,
+        setting: (k) => settings[k] ?? db.tables.app_settings.find((r) => r.key === k)?.value ?? null,
+        sheet: async () => sheets[Math.min(fetched++, sheets.length - 1)],
+        discord: async (_u, init) => (posts.push(JSON.parse(init.body).content), new Response("{}")),
+      });
+      const r = await mod.dispatchAttendanceReminder({ respectToggle: true, respectDedup: true, respectHour: true });
+      return { r: [r.ok, r.posted ?? null], fetched, posts, mark: db.tables.app_settings[0].value };
+    };
+    const ok = (...sessions) => ({ ok: true, data: { users, sessions } });
+    const DOWN = { ok: false, reason: "fetch-failed" };
+    const FULL = ok(HELD, TODAY, TOMORROW);
+    const first = await remind(reminder, [FULL]);
+    check("明日の分を送り、シートは 1 度だけ取る", [first.r, first.fetched, first.posts.length, first.mark], [[true, 1], 1, 1, key(TOMORROW)]);
+    const second = await remind(reminder, [FULL], first.mark);
+    check("次の回は今日の分を送り、明日の分の印も残す", [second.r, second.mark.split("\n").sort()], [[true, 1], [key(TODAY), key(TOMORROW)].sort()]);
+    const down = await remind(reminder, [DOWN, FULL], first.mark);
+    check("シートを取れなければ何も送らず、印も変えない", [down.r, down.posts.length, down.mark], [[true, 0], 0, first.mark]);
+    const blank = await remind(reminder, [ok(at(-1, {}), at(0, {}), at(1, {}))]);
+    check("出欠の欄を読めていなければ、全員にメンションしない", [blank.r, blank.posts.length, blank.mark], [[true, 0], 0, ""]);
+    const fresh = await remind(reminder, [ok(at(-1, {}, "CANDIDATE"), at(1, {}))]);
+    check("  作ったばかりで誰も入れていないシートなら送る", fresh.r, [true, 1]);
+    const oneBlank = await remind(reminder, [ok(at(-2, {}), HELD, TOMORROW)]);
+    check("  過ぎた確定の日のうち 1 日だけ誰も入れていないときも送る", oneBlank.r, [true, 1]);
+    const old = await build("reminder", (s) => s.replace("sheet ??= fetchScheduleFresh()", "fetchScheduleFresh()"));
+    const partial = await remind(old, [DOWN, FULL], first.mark);
+    check("  対照: 日ごとに取りに行くと、明日の分の印が落ちる", [partial.fetched, partial.mark.includes(key(TOMORROW))], [2, false]);
+  }
 
   // ==== 4. FFLogs の連携の期限 ================================================
   console.log("4. FFLogs の連携の期限");

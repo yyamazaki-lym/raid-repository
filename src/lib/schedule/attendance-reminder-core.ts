@@ -23,6 +23,26 @@ export function isUnanswered(symbol: string | undefined | null): boolean {
   return UNANSWERED_SYMBOLS.has(symbol.trim());
 }
 
+/**
+ * シートの出欠の欄を読めていないとみなすか (2026-12-29)。
+ *
+ * 過ぎた確定の日が 1 つ以上あるのに、その全部で誰の記号も (「－」さえも) 無いとき。相手の
+ * HTML の出欠の欄だけ形が変わると、日付は読めるのに全員が未回答に見え、全員に
+ * メンションが飛ぶ。作ったばかりで誰も入れていないシートは、過ぎた確定の日が
+ * 無いので当たらない。
+ */
+export function attendanceLooksUnreadable(
+  sessions: ReadonlyArray<{
+    date: Date;
+    status: string;
+    attendances: Readonly<Record<string, string>>;
+  }>,
+  nowMs: number,
+): boolean {
+  const held = sessions.filter((s) => s.status === "DECISION" && s.date.getTime() < nowMs);
+  return held.length > 0 && held.every((s) => Object.keys(s.attendances).length === 0);
+}
+
 /** JST 暦日キー "YYYY-M-D"。UTC ms を受け取る。 */
 export function jstDayKey(ms: number): string {
   const d = new Date(ms + JST_OFFSET_MS);

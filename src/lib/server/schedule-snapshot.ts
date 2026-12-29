@@ -38,9 +38,14 @@ export type ScheduleSnapshotRun = {
   cleanedCandidates: number;
   /** 読めなかったシートの数 (表示中のシートが読めなければ `ok: false`)。 */
   failedSheets: number;
+  /**
+   * シートの側に出欠が 1 つも無く、保存してある出欠を残した日の数 (2026-12-29)。
+   * 1 以上なら、シートの名前か出欠の欄を読めていない疑いがある。
+   */
+  keptAttendances: number;
 };
 
-const ZERO = { scanned: 0, inserted: 0, updated: 0, cleanedCandidates: 0, failedSheets: 0 };
+const ZERO = { scanned: 0, inserted: 0, updated: 0, cleanedCandidates: 0, failedSheets: 0, keptAttendances: 0 };
 
 type SheetRead = { url: string; key: string; displayed: boolean };
 
@@ -158,7 +163,7 @@ export async function runScheduleSnapshot(
   // (source='manual') を 'snapshot' で上書きし、別のシートの行も書き換える。
   // 読めなければ保存も片付けもしない。
   const sheetDates = [...new Set(sheets.flatMap((s) => [...s.decisions, ...s.candidates]))];
-  const COLUMNS = "raw_date, parsed_date, source, sheet_key, excluded_at";
+  const COLUMNS = "raw_date, parsed_date, source, sheet_key, excluded_at, attendances, user_names";
   const existingReads = await Promise.all([
     supabase
       .from("schedule_past_sessions")
@@ -178,7 +183,20 @@ export async function runScheduleSnapshot(
     };
   }
   const stored = new Map<string, SnapshotStoredRow>();
+  /** 出欠が 1 つでも入っている、保存済みの行。 */
+  const storedAttendances = new Map<
+    string,
+    { attendances: Record<string, string>; user_names: unknown; sheetKey: string | null }
+  >();
   for (const r of existingReads.flatMap((x) => x.data ?? [])) {
+    const saved = r.attendances as Record<string, string> | null;
+    if (saved && Object.keys(saved).length > 0) {
+      storedAttendances.set(r.raw_date as string, {
+        attendances: saved,
+        user_names: r.user_names,
+        sheetKey: (r.sheet_key as string | null) ?? null,
+      });
+    }
     stored.set(r.raw_date as string, {
       rawDate: r.raw_date as string,
       startMs: Date.parse(r.parsed_date as string),
@@ -219,6 +237,10 @@ export async function runScheduleSnapshot(
     for (const r of manualLogRows ?? []) protectedDates.add(r.raw_date as string);
   }
 
+  // 2026-12-29: シートの側に出欠が 1 つも無い日は、保存してある出欠を残す。相手の HTML の
+  // 名前か出欠の欄だけ形が変わると、日付は読めるので、過ぎた日の出欠を全部空で上書きして
+  // 「成功」と記録していた (保存した出欠は戻せない)。
+  let keptAttendances = 0;
   // Build name-keyed attendance maps for each session.
   const sessionOf = new Map(
     readable.map((s) => [
@@ -235,6 +257,10 @@ export async function runScheduleSnapshot(
       const sym = s.attendances[u.userId];
       if (sym) byName[u.name] = sym;
     }
+    const before = Object.keys(byName).length === 0 ? storedAttendances.get(w.rawDate) : undefined;
+    // 別のシートの出欠は引き継がない (切り替えた先の、まだ誰も入れていない日)。
+    const kept = before && (before.sheetKey === null || before.sheetKey === w.sheetKey) ? before : undefined;
+    if (kept) keptAttendances += 1;
     return [
       {
         raw_date: s.rawDate,
@@ -243,8 +269,8 @@ export async function runScheduleSnapshot(
         end_time: s.endTime,
         day_of_week: s.dayOfWeek,
         source: w.source,
-        attendances: byName,
-        user_names: sheet.users.map((u) => u.name),
+        attendances: kept?.attendances ?? byName,
+        user_names: kept?.user_names ?? sheet.users.map((u) => u.name),
         sheet_key: w.sheetKey,
       },
     ];
@@ -269,7 +295,7 @@ export async function runScheduleSnapshot(
     }
   }
   const inserted = plan.writes.filter((w) => w.isNew).length;
-  const saved = { scanned: rows.length, inserted, updated: rows.length - inserted };
+  const saved = { scanned: rows.length, inserted, updated: rows.length - inserted, keptAttendances };
 
   // 片付けは保存の後 (時刻や日をずらした予定の、新しい行を先に残す)。`source` を
   // もう一度絞るのは、読んでから消すまでに手で作り直した行を消さないため。
