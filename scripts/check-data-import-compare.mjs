@@ -18,6 +18,7 @@
  *   6. 対照: ページ送りを止めた写しでは、1・2 ページ目より後の行を「追加」に
  *      数え違える (この検査が、ページ送りが壊れたら赤くなることの確かめ)
  *   8. 分析メモ: 書き出した後に新しい版が公開されていても、塊ごと失敗しない
+ *   9. 練習ログの通知の「前回どこまで」: 今の記録を過去へ戻さない
  *
  * 偽の DB は PostgREST と同じく、`in()` で絞り、`order()` の列で並べ、`range()`
  * の範囲を **1 回 1000 行まで** 返す。
@@ -527,6 +528,19 @@ try {
       console.warn = warn;
     }
     check("今の公開中を読めなければ、書かずに失敗で返す", [failed.result, failing.state.writes.length], [{ ok: false, reason: "取り込みの確認に失敗しました" }, 0]);
+  }
+
+  // --- 9. 練習ログの通知の「前回どこまで」(2026-12-29) ---
+  console.log("\n9. 練習ログの通知の「前回どこまで」: 今の記録を過去へ戻さない (初討伐をもう一度投稿しない)");
+  {
+    const notify = (id, over = {}) => ({ category_id: id, best_phase: 1, best_percentage: 50, has_clear: false, ...over });
+    const db = makeDb({ fflogs_notify_state: [notify("C1", { best_phase: 4, best_percentage: 0, has_clear: true }), notify("C2")] });
+    const input = { part: "logs", table: "fflogs_notify_state", rows: [notify("C1"), notify("C2"), notify("C3", { has_clear: true })] };
+    check("この表の主キーは category_id (この検査が効く前提)", importKeyColumns("logs", "fflogs_notify_state"), ["category_id"]);
+    const counted = await run(db, input);
+    check("確認: 中身が違う行も「今と同じ」に数える", counted.result, { ok: true, added: 1, changed: 0, same: 2 });
+    const applied = await run(db, input, { action: applyImportBatchAction });
+    check("取り込み: 今の記録は残し、無い行だけを足す", [applied.result, db.state.writes.flatMap((w) => w.rows)], [{ ok: true, written: 1, unchanged: 2 }, [notify("C3", { has_clear: true })]]);
   }
 } finally {
   delete globalThis.__importCompareCheck;

@@ -97,6 +97,11 @@ function resolvePostedAt(
   return null;
 }
 
+/** 2 つの日時が、日本時間で同じ日か (2026-12-29)。 */
+function isSameJstDay(a: string, b: string): boolean {
+  return jstYmdKey(toJstYmd(Date.parse(a))) === jstYmdKey(toJstYmd(Date.parse(b)));
+}
+
 /**
  * 2 つの日時が同じ瞬間か (2026-12-25)。DB の返す `…+00:00` と JS の `….000Z` は
  * 同じ時刻でも文字が違うので、`===` で比べない (変わっていない行を「更新した」と
@@ -1111,7 +1116,10 @@ export async function backfillFirstClearFromExistingVideos(
 
     // In overwrite mode, skip if the new computed value matches the
     // existing one (avoids reporting "filled" for no-change rows).
-    if (overwrite && isSameInstant((cat.first_clear_at as string | null) ?? null, iso)) {
+    // 2026-12-29: 比べるのは JST の暦日。編集で入れた日は 0:00、ここで決めた日は 22:00 で、
+    // 同じ日でも「更新」に数えて書き直していた (使うのは日だけ)。
+    const current = (cat.first_clear_at as string | null) ?? null;
+    if (overwrite && current !== null && isSameJstDay(current, iso)) {
       alreadySet += 1;
       continue;
     }
@@ -2961,7 +2969,9 @@ export async function createCategoryLinkAction(input: {
     try {
       const meta = await fetchYouTubeMeta(input.url);
       durationSeconds = meta.durationSeconds;
-      postedAt = resolvePostedAt(input.title, meta, null);
+      // 3 つ目は、年の無い題名 (「【12/28】」) の年を決めるヒントだけに使う (2026-12-29。前は
+      // 公開日が取れない動画だと投稿日が空になり、TOP の日程に動画が付かなかった)。
+      postedAt = resolvePostedAt(input.title, meta, new Date().toISOString());
     } catch {
       // fall through — メタ取得失敗は登録自体を妨げない
     }
@@ -3052,6 +3062,29 @@ export async function createCategoryLinkAction(input: {
   return { ok: true, linkId: data.id as string };
 }
 
+/**
+ * 動画の題名を直したときの、新しい `posted_at` (2026-12-29)。変えないなら null。
+ *
+ * 決め直すのは、今の値が **前の題名の日付から決めたもの** (か空) のときだけ。公開日や
+ * Discord の投稿の時刻が入っている行は、そのまま残す。以前はどちらも残していたので、
+ * 年を書き間違えた題名を直しても、投稿日が 1 年前のままになり、Logs の結び付けと TOP の
+ * 動画の印が古い日で動いていた。
+ */
+async function postedAtForNewTitle(
+  row: { kind: string; title: string; url: string; posted_at: string | null; created_at: string },
+  title: string,
+): Promise<string | null> {
+  if (row.kind !== "video" || row.title === title) return null;
+  const now = row.posted_at;
+  if (now !== null && !isSameInstant(titleDateToIso(row.title, toJstYmd(Date.parse(now))), now)) return null;
+  // 年の無い日付の年は、前の題名の日付 (間違っていたかもしれない) でなく、行を作った日で決める。
+  const meta = extractDateFromTitle(title, toJstYmd(Date.parse(row.created_at)))
+    ? { uploadDate: null }
+    : await fetchYouTubeMeta(row.url).catch(() => ({ uploadDate: null }));
+  const next = resolvePostedAt(title, meta, row.created_at);
+  return isSameInstant(next, now) ? null : next;
+}
+
 export async function updateCategoryLinkAction(
   id: string,
   patch: Partial<{
@@ -3136,7 +3169,18 @@ export async function updateCategoryLinkAction(
   // 検証を迂回して任意値を保存できた (create 経路は `isSafeUrl` を通して
   // おり非対称だった)。`recruitment-templates-actions.ts` と同じ方式に統一。
   const dbPatch: Record<string, unknown> = {};
-  if (patch.title !== undefined) dbPatch.title = patch.title;
+  if (patch.title !== undefined) {
+    dbPatch.title = patch.title;
+    // 補助なので、読めなくても題名の保存は止めない。
+    const { data: row, error: rowErr } = await supabase
+      .from("category_links")
+      .select("kind, title, url, posted_at, created_at")
+      .eq("id", id)
+      .maybeSingle();
+    if (rowErr) console.warn("[category-links] 投稿日を決め直せない:", rowErr.message);
+    const postedAt = row ? await postedAtForNewTitle({ ...row, url: urlPatch ?? row.url }, patch.title) : null;
+    if (postedAt !== null) dbPatch.posted_at = postedAt;
+  }
   if (patch.description !== undefined) dbPatch.description = patch.description;
   if (patch.logs_url !== undefined) dbPatch.logs_url = patch.logs_url;
   // url / thumbnail_url は検証済みのローカル変数からのみ代入する。

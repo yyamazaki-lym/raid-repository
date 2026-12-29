@@ -17,7 +17,10 @@
  * 6. 動画を手で足した後の、動画の長さと投稿日の取り直し (2026-12-25)。題名の日付を先に
  *    見る。前は、登録したときに入れた題名の日付を、直後に YouTube の公開日で消していた
  * 7. メンテナンスの件数 (2026-12-25)。DB の `+00:00` と JS の `.000Z` を文字列で比べて
- *    いて、変わっていない行も「更新」と数え、同じ値を書き直していた
+ *    いて、変わっていない行も「更新」と数え、同じ値を書き直していた。同じ日 (JST) なら
+ *    時刻が違っても書かない (2026-12-29。編集で入れた日は 0:00、再計算で決めた日は 22:00)
+ * 8. 動画を足した・題名を直したときの投稿日 (2026-12-29)。前の題名の日付から決めた投稿日だけを
+ *    決め直す。前は残っていて、年を書き間違えた題名を直しても 1 年前のままだった
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -128,6 +131,13 @@ export { isoToDateInput, dateInputToIso };`,
 
   console.log("3. 一覧のトロフィー");
   const list = read("src/app/(portal)/category/category-list.tsx");
+  const plain = /category\.firstClearAt && (category\.tabConfig[^?]*\?\.\["videos"\]\?\.enabled === false) \? \(([\s\S]*?)\) : category\.firstClearAt \? \(/.exec(list);
+  const isPlain = (tabConfig) => new Function("category", `return ${plain?.[1]};`)({ tabConfig });
+  check(
+    "動画のタブを使わないコンテンツでは、リンクにしない (飛び先が 404 になる)",
+    [isPlain({ videos: { enabled: false } }), isPlain({ videos: { enabled: true } }), isPlain({ loot: { enabled: false } }), isPlain(null), /<span[\s\S]*<Trophy /.test(plain?.[2] ?? ""), /<Link/.test(plain?.[2] ?? "<Link")],
+    [true, false, false, false, true, false],
+  );
   // リンクにする。ボタン + router.push だと、ページが動き出す前に押したときに何も起きない。
   const trophyLink = /<Link\s([^<]*?)>\s*<Trophy /.exec(list)?.[1] ?? "";
   check(
@@ -144,6 +154,7 @@ export { isoToDateInput, dateInputToIso };`,
   console.log("4. トロフィーで飛んだ先");
   await piece("clear-detection", read("src/lib/clear-detection.ts"));
   await piece("title-date", read("src/lib/title-date.ts"));
+  await piece("content-groups", read("src/lib/content-groups.ts"));
   const { findClearVideo } = await piece(
     "clear-video",
     read("src/lib/clear-video.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'),
@@ -166,6 +177,15 @@ export { isoToDateInput, dateInputToIso };`,
     "  └ 最終層の語が無ければクリアの語で、それも無ければ先頭を選ぶ",
     [pick(["消化", "CW零式4 初クリア"], SAVAGE), pick(["未クリア", "消化"], SAVAGE), pick([], SAVAGE)],
     ["CW零式4 初クリア", "未クリア", null],
+  );
+  check(
+    "同じ日に別のコンテンツのクリアがあっても、このコンテンツの動画を選ぶ (それしか無ければ選ぶ)",
+    [
+      pick(["天獄零式 4層クリア", "辺獄零式 4層クリア"], SAVAGE),
+      pick(["天獄零式 4層クリア", "4層れんしゅう"], SAVAGE),
+      pick(["天獄零式 4層クリア"], SAVAGE),
+    ],
+    ["辺獄零式 4層クリア", "4層れんしゅう", "天獄零式 4層クリア"],
   );
   /** 題名・投稿日時・作成日時が 1 つの動画で、その日のものとして見つかるか。 */
   const LATER = "2026-04-01T03:00:00+00:00";
@@ -206,6 +226,41 @@ export { isoToDateInput, dateInputToIso };`,
       /addEventListener\("scroll"/.test(videos),
     ],
     [true, true, true, false],
+  );
+  // 2026-12-29: ★ のみの絞り込みは次に開いたときも残る。飛んで来た先の 1 本は出す。
+  const base = /const base = (favoritesOnly[\s\S]*?);\n/.exec(videos)?.[1] ?? "null";
+  const shown = (favoritesOnly, showFocused, focusedVideoId) =>
+    new Function("favoritesOnly", "showFocused", "focusedVideoId", "liveWithFav", `return ${base};`)(
+      favoritesOnly, showFocused, focusedVideoId, [{ id: "star", isFavorite: true }, { id: "clear", isFavorite: false }, { id: "other", isFavorite: false }],
+    )?.map((v) => v.id);
+  check(
+    "★ のみの絞り込み中でも、飛んで来た先の 1 本は出す (絞り込みを押した後・飛んで来ていないときは出さない)",
+    [shown(true, true, "clear"), shown(true, false, "clear"), shown(true, true, null), shown(false, false, null)],
+    [["star", "clear"], ["star"], ["star"], ["star", "clear", "other"]],
+  );
+  check(
+    "  └ 飛んで来たら出し、絞り込みのボタンを押したら戻す",
+    [
+      /setFocusActive\(true\);\n\s*setShowFocused\(true\);\n\s*\}, \[focusedVideoId, focusKey\]\);/.test(videos),
+      /const persistFavoritesOnly = \(next: boolean\) => \{\n\s*setFavoritesOnly\(next\);\n\s*setShowFocused\(false\);/.test(videos),
+    ],
+    [true, true],
+  );
+  /** 一覧のトロフィーから来たときに、実物の 2 つの式が出す知らせ。 */
+  const notified = (focusDate, focusId, foundId) => {
+    const body = /const notifyMissing = useEffectEvent\(\(dateIso: string\) => \{([\s\S]*?)\n  \}\);/.exec(videos)?.[1] ?? "";
+    const effect = /useEffect\(\(\) => \{\n\s*(if \(focusDate[^\n]*notifyMissing\(focusDate\);)\n\s*\}, \[focusDate, focusId\]\);/.exec(videos)?.[1] ?? "throw new Error('知らせる所が無い');";
+    const said = [];
+    new Function(
+      "focusDate", "focusId", "findClearVideoId", "toast", "m", "CLEAR_MISSING_TOAST",
+      `const notifyMissing = (dateIso) => {${body}}; ${effect}`,
+    )(focusDate, focusId, () => foundId, { error: (t, o) => said.push([t, o]) }, { videos: { clearVideoNotFound: (d) => d } }, "同じ ID");
+    return said;
+  };
+  check(
+    "一覧のトロフィーから来て、その日の動画が無ければ知らせる (重ねて出さない)",
+    [notified(DAY, null, null), notified(DAY, null, "v"), notified(null, "v", null), notified(null, null, null)],
+    [[[DAY, "同じ ID"]], [], [], []],
   );
 
   console.log("5. 動画を手で足したときの初クリアの日");
@@ -257,6 +312,7 @@ export function withFakes({ createCategoryLinkAction, createClient, maybeSetFirs
     [await clearOf("【12/20】4層練習"), await clearOf("【12/20】3層クリア"), await clearOf("【12/20】3層クリア", { name: null }), await clearOf("【12/20】4層クリア", { kind: "strategy" })],
     [[true], [true], [true], [true]],
   );
+  check("  └ 別のコンテンツのクリアでも入れない (「クリア再計算」と同じ)", [await clearOf("【12/20】天獄零式 4層クリア"), await clearOf("【12/20】絶竜詩クリア", { name: "絶アレキサンダー討滅戦" }), await clearOf("【12/20】辺獄零式 4層クリア")], [[true], [true], [true, "c", DEC20]]);
   check("保存に失敗したら入れない", await clearOf("【12/20】4層クリア", { saved: { ok: false, reason: "x" } }), [false]);
   /** 動画の題名からクリアを判定しているファイル。日を決めるなら `earliestClearIso` を通す。 */
   const direct = readdirSync("src", { recursive: true, encoding: "utf8" })
@@ -327,12 +383,11 @@ export function withDb({ createClient, fetchYouTubeMeta, assertAdminResult }) {
   );
 
   console.log("7. メンテナンスの件数");
-  await piece("content-groups", read("src/lib/content-groups.ts"));
   await piece("video-challenge-time", read("src/lib/video-challenge-time.ts").replace(/from "(\.\/[\w-]+)"/g, 'from "$1.js"'));
   // 実物の 3 つの関数を、DB・YouTube・認証だけ偽物にして動かす。
   const { maintenance } = await piece(
     "maintenance",
-    `import { toJstYmd } from "./video-jst-date.js";
+    `import { jstYmdKey, toJstYmd } from "./video-jst-date.js";
 import { extractDateFromTitle, titleDateToIso } from "./title-date.js";
 import { videoBelongsToCategory } from "./content-groups.js";
 import { isClearTitleForCategory } from "./clear-detection.js";
@@ -341,7 +396,7 @@ export function maintenance({ createClient, fetchYouTubeMeta }) {
   const assertAdminResult = async () => ({ ok: true });
   const dbError = (what) => what;
   const pmap = async (rows, _n, fn) => Promise.all(rows.map(fn));
-  ${["resolvePostedAt", "isSameInstant", "backfillFirstClearFromExistingVideos", "backfillVideoDurations", "backfillVideoDurationsChunk"].map((n) => functionSource(ACTIONS, n)).join("\n  ")}
+  ${["resolvePostedAt", "isSameInstant", "isSameJstDay", "backfillFirstClearFromExistingVideos", "backfillVideoDurations", "backfillVideoDurationsChunk"].map((n) => functionSource(ACTIONS, n)).join("\n  ")}
   return { recalc: backfillFirstClearFromExistingVideos, durations: backfillVideoDurations, chunk: backfillVideoDurationsChunk };
 }`,
   );
@@ -372,7 +427,8 @@ export function maintenance({ createClient, fetchYouTubeMeta }) {
     return [filled, alreadySet, filledDetails.map((d) => d.timeToClearSeconds), r.writes];
   };
   check("クリア再計算: 同じ日時なら「設定済み」に数え、書かない (DB の +00:00 と JS の .000Z)", [await recalc("2026-12-20T13:00:00+00:00"), await recalc("2026-12-20T13:00:00.000Z")], [[0, 1, [], []], [0, 1, [], []]]);
-  check("  └ 違う日時・まだ空なら「更新」に数えて書く", [await recalc("2026-12-20T15:00:00+00:00"), await recalc(null)], [[1, 0, [60], [{ first_clear_at: DEC20 }]], [1, 0, [60], [{ first_clear_at: DEC20 }]]]);
+  check("  └ 同じ日 (JST) なら、時刻が違っても書かない (編集で入れた日は 0:00)", [await recalc("2026-12-19T15:00:00+00:00"), await recalc("2026-12-20T14:59:59+00:00"), await recalc("2026-12-19T14:59:59+00:00")], [[0, 1, [], []], [0, 1, [], []], [1, 0, [60], [{ first_clear_at: DEC20 }]]]);
+  check("  └ 違う日・まだ空なら「更新」に数えて書く", [await recalc("2026-12-20T15:00:00+00:00"), await recalc(null)], [[1, 0, [60], [{ first_clear_at: DEC20 }]], [1, 0, [60], [{ first_clear_at: DEC20 }]]]);
   check("  └ 上書きしない指定なら、違っていても触らない", await recalc("2026-12-01T13:00:00+00:00", false), [0, 1, [], []]);
   const link = (title, posted_at, duration_seconds = 60) => ({ id: title, title, url: "https://youtu.be/x", posted_at, duration_seconds });
   const meta = async (rows) => {
@@ -396,6 +452,64 @@ export function maintenance({ createClient, fetchYouTubeMeta }) {
     both([3, 0, 0, [{ posted_at: DEC20 }, { posted_at: "2026-12-23T03:00:00.000Z" }, { duration_seconds: 60 }]]),
   );
   check("DB の日時を、文字のまま等しいか比べる所が無い", (read(ACTIONS).match(/(?:first_clear_at|posted_at)(?: as string \| null)?\)?(?: \?\? null\))? ?[!=]== ?(?!null)|[!=]== ?\(?(?:row|cat)\.(?:first_clear_at|posted_at)/g) ?? []), []);
+
+  console.log("8. 動画を足した・題名を直したときの投稿日");
+  // 2026-12-29: 足すときも、年の無い日付は「今日に最も近い年」で読む。公開日が取れない動画
+  // (限定公開など) では、年が決まらず投稿日が空になっていた。
+  const createHint = /postedAt = resolvePostedAt\(input\.title, meta, ([^;]+)\);/.exec(read(ACTIONS))?.[1] ?? "null";
+  const { postedAtOnCreate, retitle } = await piece(
+    "retitle",
+    `import { toJstYmd } from "./video-jst-date.js";
+import { extractDateFromTitle, titleDateToIso } from "./title-date.js";
+let fetchYouTubeMeta;
+${["resolvePostedAt", "isSameInstant", "postedAtForNewTitle"].map((n) => functionSource(ACTIONS, n)).join("\n")}
+export const postedAtOnCreate = (now, input, meta) => { const Date = class extends globalThis.Date { constructor(...a) { super(...(a.length ? a : [now])); } }; return resolvePostedAt(input.title, meta, ${createHint}); };
+export const retitle = (row, title, fetchMeta) => { fetchYouTubeMeta = fetchMeta; return postedAtForNewTitle(row, title); };`,
+  );
+  const created = (now, title, uploadDate = null) => postedAtOnCreate(now, { title }, { uploadDate });
+  check(
+    "動画を足すとき、公開日が取れなくても、年の無い題名の日付を投稿日にする",
+    [created("2026-12-29T03:00:00Z", "【12/28】4層練習"), created("2027-01-01T03:00:00Z", "【12/31】4層練習"), created("2026-12-29T03:00:00Z", "4層練習"), created("2026-12-29T03:00:00Z", "4層練習", "2026-12-23T03:00:00.000Z")],
+    ["2026-12-28T13:00:00.000Z", "2026-12-31T13:00:00.000Z", null, "2026-12-23T03:00:00.000Z"],
+  );
+
+  /** 前の題名と投稿日の行を、新しい題名に直したときに書く投稿日と、YouTube を見に行った回数。 */
+  const retitled = async (before, posted_at, after, over = {}) => {
+    const { uploadDate = "2026-12-23T03:00:00.000Z", fails = false, ...row } = over;
+    let asked = 0;
+    const at = await retitle(
+      { kind: "video", title: before, url: "https://youtu.be/x", posted_at, created_at: "2026-12-25T06:00:00+00:00", ...row },
+      after,
+      async () => {
+        asked += 1;
+        if (fails) throw new Error("取れない");
+        return { durationSeconds: 60, uploadDate };
+      },
+    );
+    return [at, asked];
+  };
+  const WRONG = "【2025 12 20】4層練習";
+  const WRONG_AT = "2025-12-20T13:00:00+00:00";
+  check("年を書き間違えた題名を直したら、投稿日も直る", await retitled(WRONG, WRONG_AT, "【2026 12 20】4層練習"), [DEC20, 0]);
+  check("  └ 年の無い日付に直したら、行を作った日に近い年にする (前の間違いを引きずらない)", await retitled(WRONG, WRONG_AT, "【12/20】4層練習"), [DEC20, 0]);
+  check("  └ 日付を消したら、公開日にする。取れなければ今のまま", [await retitled(WRONG, WRONG_AT, "4層練習"), await retitled(WRONG, WRONG_AT, "4層練習", { uploadDate: null }), await retitled(WRONG, WRONG_AT, "4層練習", { fails: true })], [["2026-12-23T03:00:00.000Z", 1], [null, 1], [null, 1]]);
+  check("  └ 投稿日が空の行に日付を足したら、入れる", await retitled("4層練習", null, "【12/20】4層練習"), [DEC20, 0]);
+  check(
+    "題名の日付から決めたのでない投稿日 (公開日・Discord の時刻) は、そのまま残す",
+    [await retitled("4層練習", "2026-12-23T03:00:00+00:00", "【2026 12 20】4層練習"), await retitled(WRONG, "2026-12-23T03:00:00+00:00", "【2026 12 20】4層練習")],
+    [[null, 0], [null, 0]],
+  );
+  check(
+    "日付が同じ・題名が同じ・動画でないものでは、何も書かない",
+    [await retitled("【2026 12 20】4層練習", DEC20, "【2026 12 20】4層クリア"), await retitled(WRONG, WRONG_AT, WRONG), await retitled(WRONG, WRONG_AT, "【2026 12 20】4層練習", { kind: "strategy" })],
+    [[null, 0], [null, 0], [null, 0]],
+  );
+  const save = functionSource(ACTIONS, "updateCategoryLinkAction");
+  check(
+    "題名の保存が、この決め方を使う (URL も一緒に直したら新しい URL を見る)",
+    [save.includes("await postedAtForNewTitle({ ...row, url: urlPatch ?? row.url }, patch.title)"), save.includes("if (postedAt !== null) dbPatch.posted_at = postedAt;"), save.includes('.select("kind, title, url, posted_at, created_at")')],
+    [true, true, true],
+  );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

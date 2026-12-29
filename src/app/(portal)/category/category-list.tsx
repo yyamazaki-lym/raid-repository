@@ -455,7 +455,16 @@ function SortableCategoryCard({
             高さを固定 (ユーザー要望、2026-04-29)。 */}
         <div className="relative z-10 flex flex-col items-end justify-between gap-1 p-2">
           <div className="flex flex-col items-end gap-1">
-            {category.firstClearAt ? (
+            {category.firstClearAt && category.tabConfig?.["videos"]?.enabled === false ? (
+              // 2026-12-29: 動画のタブを使わないコンテンツでは、日付だけを出す (飛び先が 404 になる)。
+              <span
+                className="inline-flex items-center gap-1 rounded-sm border border-badge-accent/45 bg-badge-accent/10 px-1.5 py-px font-mono text-[11px] tracking-[0.18em] text-badge-accent-fg uppercase"
+                title={formatFirstClear(category.firstClearAt, "long", locale)}
+              >
+                <Trophy className="h-2.5 w-2.5" aria-hidden />
+                {formatFirstClear(category.firstClearAt, "short", locale)}
+              </span>
+            ) : category.firstClearAt ? (
               // 2026-12-25: ボタン + `router.push` からリンクへ。ボタンは、ページが
               // 動き出す (React が付く) 前に押すと何も起きなかった。
               // - 日付は JST の暦日で渡す (動画タブの同じボタンと同じ形)。UTC の

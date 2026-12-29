@@ -35,9 +35,9 @@ function hasFinalFloorMarker(title: string): boolean {
   if (title.includes("四層")) return true;
   // FFXIV Savage final-fight IDs by tier:
   //   - P4S / P8S / P12S — Endwalker savage tiers
-  //   - M4S / M8S — Arcadion savage tiers (current)
+  //   - M4S / M8S / M12S — Arcadion savage tiers
   if (/\b[pPmM](4|8|12)S\b/.test(title)) return true;
-  if (/\b(P4S|P8S|P12S|M4S|M8S)\b/i.test(title)) return true;
+  if (/\b(P4S|P8S|P12S|M4S|M8S|M12S)\b/i.test(title)) return true;
   return false;
 }
 
@@ -137,7 +137,7 @@ export function isFirstFloorPracticeTitle(
   if (/\bF1\b/i.test(title)) return true;
   // Tier-specific entry-floor IDs:
   //   - Endwalker Savage: P1S, P5S, P9S
-  //   - Arcadion Savage: M1S, M5S
-  if (/\b(P1S|P5S|P9S|M1S|M5S)\b/i.test(title)) return true;
+  //   - Arcadion Savage: M1S, M5S, M9S
+  if (/\b(P1S|P5S|P9S|M1S|M5S|M9S)\b/i.test(title)) return true;
   return false;
 }

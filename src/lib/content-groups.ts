@@ -115,6 +115,10 @@ export const CONTENT_GROUPS: Array<string[]> = [
     "ヘビ級",
     "aac heavyweight",
     "heavyweight",
+    "m9s",
+    "m10s",
+    "m11s",
+    "m12s",
   ],
   // 13: Arcadion AAC Welterweight Tier
   [

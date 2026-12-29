@@ -140,8 +140,9 @@ export function nudgeStart(start: number, delta: number): number {
 
 /** 秒 → `m:ss` (1 時間以上は `h:mm:ss`)。負の値は `-m:ss`。 */
 export function formatPrepClock(seconds: number): string {
-  const neg = seconds < 0;
   const s = Math.floor(Math.abs(seconds));
+  // 1 秒未満の負の値を「-0:00」と出さない。
+  const neg = seconds < 0 && s > 0;
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;

@@ -608,6 +608,7 @@ console.log("取り込みで覚える時間・印 (DNS / 件数の上限 / 動�
       "閉じるボタンの名前は表示言語で出す",
       has(src("src/components/ui/sonner.tsx"), "closeButtonAriaLabel: m.common.close"),
     );
+    check("閉じるボタンは、指で押せる範囲を広げる", has(src("src/components/ui/sonner.tsx"), 'closeButton: "tap-target",'));
     const layout = src("src/app/layout.tsx");
     check(
       "トーストは LocaleProvider の中に置く (名前を訳すため)",

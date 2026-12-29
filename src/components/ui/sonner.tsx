@@ -55,6 +55,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          // 見た目は 20px のまま、指で押せる範囲だけを 40px に広げる。
+          closeButton: "tap-target",
         },
         // 既定は英語の "Close toast"。表示言語に合わせる。
         closeButtonAriaLabel: m.common.close,

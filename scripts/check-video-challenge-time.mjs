@@ -339,6 +339,13 @@ try {
       [5, 0, 0],
     );
     const before = at("2023 05 20 下見", 11, "2023-05-20T14:00:00Z");
+    const heavy = "至天の座アルカディア零式：ヘビー級";
+    const h = (title, min) => at(title, min, "2027-01-01T14:00:00Z");
+    check(
+      "  └ 後からまとめて上げた動画も、題名の日付で数える (始まりは M9S の動画から)",
+      m.timeToClear([h("2026 01 10 顔合わせ", 5), h("2026 01 13 M9S", 20), h("2026 02 01 M12S クリア", 30)], heavy, "2026-02-01T13:00:00Z").totalSeconds / MIN,
+      50,
+    );
     const again = at("2023 07 01 天獄1層 復習", 3, "2023-07-01T14:00:00Z");
     check("零式は最初の 1 層の動画から数える (それより前は入れない)", [min([before, ...all, again]), min([again, before, ...all])], [173, 173]);
     check("  └ クリアの日までに 1 層の動画が無ければ、いちばん古い動画から", min([before, mid, clear, at("2023 09 14 天獄1層", 9, "2023-09-14T14:00:00Z")]), 151);
@@ -432,6 +439,15 @@ check(
     /<= info\.firstClearAt|localeCompare/.test(aggregates),
   ],
   [true, false],
+);
+// 2026-12-29: 投稿日で先に絞らない。昔の録画を後からまとめて上げると、動画のページは
+// 数えるのに一覧だけ数えなかった。
+check(
+  "一覧カードのクリアまでの時間: 動画の行を投稿日で先に落とさない",
+  /fetchAllPages\([\s\S]*?\.in\("category_id", catIds\)\s*\.eq\("kind", "video"\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\);/.test(
+    fnBody(aggregates, "fetchTimeToClearByCategory"),
+  ),
+  true,
 );
 check(
   "メンテの結果パネル: timeToClear",

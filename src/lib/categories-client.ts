@@ -70,9 +70,8 @@ export async function updateCategory(
  * given timestamp. No-op otherwise (we never overwrite an existing value
  * automatically — only manual edits via the dialog can change it once set).
  *
- * **Not admin-gated**: any member's video upload should be able to mark
- * a clear (this is auto-fired from the link form when a clear-keyword
- * title is detected). The server action skips the admin check by design.
+ * Auto-fired from the link form when a clear-keyword title is detected.
+ * 書けるのは管理者だけ (Server Action が確かめる。動画を足せるのも管理者だけ)。
  */
 export async function maybeSetFirstClearAt(
   categoryId: string,

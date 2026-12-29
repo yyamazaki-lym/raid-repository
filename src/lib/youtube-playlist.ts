@@ -17,6 +17,7 @@
  */
 import { parseYouTubeId } from "./youtube";
 import { isClearTitleForCategory } from "./clear-detection";
+import { videoBelongsToCategory } from "./content-groups";
 import { titleDateToIso } from "./title-date";
 import { jstYmd } from "./jst-date";
 
@@ -263,6 +264,8 @@ export function mergeImportRunSummaries(
  *   再生リストは公開日時がまとめて上げた日になりがち (実データで 11 本中
  *   10 本が同じ日)。タイトルの年が無い形は公開日時の年 (JST) で補う
  * - 2026-12-23: Discord 取り込みもこの関数を使う (`publishedAt` = 投稿の時刻)
+ * - 2026-12-29: 別のコンテンツの動画 (`videoBelongsToCategory`) は見ない。「クリア
+ *   再計算」は前から外していて、混ざった動画で入った日が再計算でも消えなかった
  */
 export function earliestClearIso(
   videos: ReadonlyArray<{ title: string; publishedAt: string }>,
@@ -271,6 +274,7 @@ export function earliestClearIso(
   let best: string | null = null;
   for (const v of videos) {
     if (!isClearTitleForCategory(v.title, categoryName)) continue;
+    if (!videoBelongsToCategory(v.title, categoryName)) continue;
     const t = Date.parse(v.publishedAt);
     // 2026-12-08: 暦日を渡す (年なしの日付は投稿日に最も近い年)。
     const yearHint = Number.isFinite(t) ? jstYmd(new Date(t)) : undefined;
