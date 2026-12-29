@@ -127,6 +127,7 @@ export default async function StrategyPage({
         initialImages={images}
         initialGphotos={gphotos}
         initialAlbums={albums}
+        canEdit={canEdit}
       />
     </div>
   );

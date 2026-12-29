@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { findCategoryBySlug } from "@/lib/supabase/categories";
 import { fetchCategoryLinks } from "@/lib/supabase/category-links";
 import { VideosList } from "./videos-list";
+import { getCurrentUserCanEdit } from "@/lib/server/auth";
 import { getMessages } from "@/lib/i18n/server";
 
 // TODO #54 part3: Edge → Node runtime 個別 override で cold start 短縮を試験。
@@ -38,7 +39,10 @@ export default async function VideosPage({
   // ナビ非表示と到達性を一致させるため無効タブは 404 にする。
   if (category.tabConfig?.["videos"]?.enabled === false) notFound();
 
-  const videos = await fetchCategoryLinks(category.id, "video");
+  const [videos, canEdit] = await Promise.all([
+    fetchCategoryLinks(category.id, "video"),
+    getCurrentUserCanEdit(),
+  ]);
   return (
     <VideosList
       categoryId={category.id}
@@ -47,6 +51,7 @@ export default async function VideosPage({
       firstClearAt={category.firstClearAt}
       status={category.status}
       manualTimeToClearSeconds={category.manualTimeToClearSeconds}
+      canEdit={canEdit}
     />
   );
 }

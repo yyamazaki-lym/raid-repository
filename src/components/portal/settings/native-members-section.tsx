@@ -393,7 +393,9 @@ export function NativeMembersSection({
               draft.characterName.trim() !== (mem.fflogs_character_name ?? "") ||
               aliasesKey(draft.scheduleAliases) !==
                 aliasesKey((mem.schedule_aliases ?? []).join(",")) ||
-              draft.role !== (mem.role ?? "");
+              draft.role !== (mem.role ?? "") ||
+              // 2026-12-29: ジョブが抜けていて、ジョブだけを変えると「保存」が出なかった。
+              draft.job !== (mem.job ?? "");
             return (
               <li
                 key={mem.discord_user_id}

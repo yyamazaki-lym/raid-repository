@@ -67,6 +67,8 @@ type Props = {
   initialImages: CategoryLink[];
   initialGphotos: CategoryLink[];
   initialAlbums: CategoryGphotoAlbum[];
+  /** 管理者か。追加・編集・削除・並べ替え・アルバムの同期は管理者にだけ出す (2026-12-29)。 */
+  canEdit: boolean;
 };
 
 export function StrategyImagesList({
@@ -74,6 +76,7 @@ export function StrategyImagesList({
   initialImages,
   initialGphotos,
   initialAlbums,
+  canEdit,
 }: Props) {
   const m = useMessages();
   const liveImages = useRealtimeCategoryLinks(
@@ -191,7 +194,7 @@ export function StrategyImagesList({
           <span>
             Images · {totalCount} image{totalCount === 1 ? "" : "s"}
           </span>
-          {!collapsed && looseLinks.length > 1 && (
+          {canEdit && !collapsed && looseLinks.length > 1 && (
             <span className="ml-2 hidden text-muted-foreground/60 sm:inline">
               {m.crud.dragToReorderBullet}
             </span>
@@ -201,9 +204,11 @@ export function StrategyImagesList({
             portal される (strategy-list の「サムネ + 攻略リンク追加」と同じ
             target を共有。Phase 16 で Google フォト URL 判定を
             ImageFormDialog 内に統合したため、ボタンは 1 つに集約。 */}
-        <ActionSlot>
-          <ImageFormDialog categoryId={categoryId} />
-        </ActionSlot>
+        {canEdit && (
+          <ActionSlot>
+            <ImageFormDialog categoryId={categoryId} />
+          </ActionSlot>
+        )}
       </div>
 
       {!collapsed && (
@@ -216,9 +221,11 @@ export function StrategyImagesList({
           <p className="font-display text-foreground text-sm">
             {m.images.emptyTitle}
           </p>
-          <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
-            {m.images.emptyBody}
-          </p>
+          {canEdit && (
+            <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
+              {m.images.emptyBody}
+            </p>
+          )}
         </Card>
       ) : (
         <>
@@ -231,7 +238,7 @@ export function StrategyImagesList({
               sensors={sensors}
               accessibility={dndAccessibility}
               collisionDetection={closestCenter}
-              onDragEnd={(e) => handleDragEnd(e, looseLinks)}
+              onDragEnd={canEdit ? (e) => handleDragEnd(e, looseLinks) : undefined}
             >
               <SortableContext items={looseIds} strategy={rectSortingStrategy}>
                 <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -239,6 +246,7 @@ export function StrategyImagesList({
                     <SortableImageCard
                       key={link.id}
                       link={link}
+                      canEdit={canEdit}
                       onOpen={() => onOpenLooseLightbox(link.id)}
                       onEdit={() => setEditTarget(link)}
                     />
@@ -253,6 +261,7 @@ export function StrategyImagesList({
               key={album.id}
               album={album}
               links={albumChildren.get(album.id) ?? []}
+              canEdit={canEdit}
               onOpenImage={(id) => onOpenAlbumLightbox(album.id, id)}
               onEditImage={(link) => setEditTarget(link)}
             />
@@ -262,14 +271,16 @@ export function StrategyImagesList({
         </div>
       )}
 
-      <ImageFormDialog
-        categoryId={categoryId}
-        link={editTarget ?? undefined}
-        open={editTarget !== null}
-        onOpenChange={(o) => {
-          if (!o) setEditTarget(null);
-        }}
-      />
+      {canEdit && (
+        <ImageFormDialog
+          categoryId={categoryId}
+          link={editTarget ?? undefined}
+          open={editTarget !== null}
+          onOpenChange={(o) => {
+            if (!o) setEditTarget(null);
+          }}
+        />
+      )}
 
       <ImageLightbox
         links={lightboxLinks}
@@ -286,10 +297,12 @@ export function StrategyImagesList({
 
 function SortableImageCard({
   link,
+  canEdit,
   onOpen,
   onEdit,
 }: {
   link: CategoryLink;
+  canEdit: boolean;
   onOpen: () => void;
   onEdit: () => void;
 }) {
@@ -319,16 +332,18 @@ function SortableImageCard({
   return (
     <li ref={setNodeRef} style={style}>
       <Card className="glass neon-edge group flex items-stretch gap-0 overflow-hidden p-0 transition-transform hover:-translate-y-0.5">
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={m.crud.sortHandleAria(link.title)}
-          className="flex shrink-0 cursor-grab items-center justify-center border-r border-border/40 bg-secondary/30 px-2 text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-        >
-          <GripVertical className="h-4 w-4" aria-hidden />
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={m.crud.sortHandleAria(link.title)}
+            className="flex shrink-0 cursor-grab items-center justify-center border-r border-border/40 bg-secondary/30 px-2 text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-4 w-4" aria-hidden />
+          </button>
+        )}
 
         <div className="flex min-w-0 flex-1 flex-col">
           {src ? (
@@ -360,7 +375,7 @@ function SortableImageCard({
             <span className="min-w-0 flex-1 break-words font-display text-sm text-foreground">
               {link.title}
             </span>
-            <LinkCardMenu link={link} onEdit={onEdit} />
+            {canEdit && <LinkCardMenu link={link} onEdit={onEdit} />}
           </div>
           {link.description && (
             // break-words: メモに貼った長い URL でカードが横に伸びないように (RC-10)
@@ -594,11 +609,13 @@ function ImageLightbox({
 function AlbumSection({
   album,
   links,
+  canEdit,
   onOpenImage,
   onEditImage,
 }: {
   album: CategoryGphotoAlbum;
   links: CategoryLink[];
+  canEdit: boolean;
   onOpenImage: (id: string) => void;
   onEditImage: (link: CategoryLink) => void;
 }) {
@@ -695,32 +712,36 @@ function AlbumSection({
               {m.images.shareSource}
             </a>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onSync}
-            disabled={syncing}
-            className="gap-1 text-[11px] tracking-normal"
-          >
-            {syncing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-            )}
-            {m.images.sync}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onDelete}
-            disabled={deleting}
-            className="gap-1 text-[11px] tracking-normal text-destructive hover:text-destructive"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-            {m.common.delete}
-          </Button>
+          {canEdit && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onSync}
+              disabled={syncing}
+              className="gap-1 text-[11px] tracking-normal"
+            >
+              {syncing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              )}
+              {m.images.sync}
+            </Button>
+          )}
+          {canEdit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onDelete}
+              disabled={deleting}
+              className="gap-1 text-[11px] tracking-normal text-destructive hover:text-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              {m.common.delete}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -728,7 +749,7 @@ function AlbumSection({
         <div id={`gphoto-album-body-${album.id}`}>
           {links.length === 0 ? (
             <p className="px-1 py-3 text-xs text-muted-foreground">
-              {m.images.albumEmpty}
+              {canEdit ? m.images.albumEmpty : m.images.emptyTitle}
             </p>
           ) : (
             <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -736,6 +757,7 @@ function AlbumSection({
                 <AlbumImageCard
                   key={link.id}
                   link={link}
+                  canEdit={canEdit}
                   onOpen={() => onOpenImage(link.id)}
                   onEdit={() => onEditImage(link)}
                 />
@@ -750,10 +772,12 @@ function AlbumSection({
 
 function AlbumImageCard({
   link,
+  canEdit,
   onOpen,
   onEdit,
 }: {
   link: CategoryLink;
+  canEdit: boolean;
   onOpen: () => void;
   onEdit: () => void;
 }) {
@@ -788,7 +812,7 @@ function AlbumImageCard({
           <span className="min-w-0 flex-1 break-words font-display text-xs text-foreground">
             {link.title}
           </span>
-          <LinkCardMenu link={link} onEdit={onEdit} />
+          {canEdit && <LinkCardMenu link={link} onEdit={onEdit} />}
         </div>
       </Card>
     </li>

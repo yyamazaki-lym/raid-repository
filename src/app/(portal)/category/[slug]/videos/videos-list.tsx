@@ -98,6 +98,11 @@ type Props = {
    * セットされていれば status に関係なくこの値を表示する。
    */
   manualTimeToClearSeconds?: number | null;
+  /**
+   * 管理者か (2026-12-29)。追加・編集・削除・並べ替え・お気に入り・まとめての操作は
+   * 管理者だけのもので、それ以外の人には描かない (前は出ていて、押すと断られた)。
+   */
+  canEdit: boolean;
 };
 
 /**
@@ -129,6 +134,7 @@ export function VideosList({
   firstClearAt,
   status,
   manualTimeToClearSeconds = null,
+  canEdit,
 }: Props) {
   const m = useMessages();
   const locale = useLocale();
@@ -763,7 +769,7 @@ export function VideosList({
               {formatFirstClear(firstClearAt, "short", locale)}
             </button>
           )}
-          {videos.length > 1 && sortMode === "custom" && (
+          {canEdit && videos.length > 1 && sortMode === "custom" && (
             // 2.1 (2026-04-29): "·" 文字はフォント依存で baseline が
             // 微妙にズレるので円形 div の bullet に置換し、隣接する
             // バッジ群と垂直中央が確実に揃うようにする。
@@ -787,32 +793,34 @@ export function VideosList({
               YouTube 再生 / 編集など通常動作。オン時はカード上に
               チェックボックスが現れ、クリックで選択切替。複数選択時は
               ヘッダー右端に「N 件削除」ボタンが追加表示される */}
-          <button
-            type="button"
-            onClick={() => {
-              setSelectMode((m) => {
-                if (m) setSelectedIds(new Set());
-                return !m;
-              });
-            }}
-            className={
-              "inline-flex h-7 items-center whitespace-nowrap gap-1 rounded-md border px-2 text-[11px] tracking-normal transition-colors " +
-              (selectMode
-                ? "border-[var(--neon-cyan)]/60 bg-[var(--neon-cyan)]/12 text-[var(--neon-cyan)]"
-                : "border-border/40 bg-background/30 text-muted-foreground hover:text-foreground")
-            }
-            title={
-              selectMode ? m.videos.selectModeOff : m.videos.selectModeOn
-            }
-            aria-pressed={selectMode}
-          >
-            {selectMode ? (
-              <CheckSquare className="h-3 w-3" aria-hidden />
-            ) : (
-              <Square className="h-3 w-3" aria-hidden />
-            )}
-            {m.videos.select}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode((m) => {
+                  if (m) setSelectedIds(new Set());
+                  return !m;
+                });
+              }}
+              className={
+                "inline-flex h-7 items-center whitespace-nowrap gap-1 rounded-md border px-2 text-[11px] tracking-normal transition-colors " +
+                (selectMode
+                  ? "border-[var(--neon-cyan)]/60 bg-[var(--neon-cyan)]/12 text-[var(--neon-cyan)]"
+                  : "border-border/40 bg-background/30 text-muted-foreground hover:text-foreground")
+              }
+              title={
+                selectMode ? m.videos.selectModeOff : m.videos.selectModeOn
+              }
+              aria-pressed={selectMode}
+            >
+              {selectMode ? (
+                <CheckSquare className="h-3 w-3" aria-hidden />
+              ) : (
+                <Square className="h-3 w-3" aria-hidden />
+              )}
+              {m.videos.select}
+            </button>
+          )}
           {/* TODO #47 follow-up (2.1, 2026-04-30): bulk 系操作 (削除 / クリア
               時間 / お気に入り一括) は画面下部の floating bar に集約。
               ツールバーは選択モード中もレイアウト不変。 */}
@@ -879,7 +887,7 @@ export function VideosList({
               {m.videos.sortCustom}
             </button>
           </div>
-          <LinkFormDialog categoryId={categoryId} kind="video" />
+          {canEdit && <LinkFormDialog categoryId={categoryId} kind="video" />}
         </div>
         </ActionSlot>
       </div>
@@ -898,20 +906,24 @@ export function VideosList({
               <p className="font-display text-foreground text-sm">
                 {m.videos.emptyFavTitle}
               </p>
-              <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
-                {m.videos.emptyFavBody}
-              </p>
+              {canEdit && (
+                <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
+                  {m.videos.emptyFavBody}
+                </p>
+              )}
             </>
           ) : (
             <>
               <p className="font-display text-foreground text-sm">
                 {m.videos.emptyTitle}
               </p>
-              <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
-                {m.videos.emptyBody1}
-                <br />
-                {m.videos.emptyBody2}
-              </p>
+              {canEdit && (
+                <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
+                  {m.videos.emptyBody1}
+                  <br />
+                  {m.videos.emptyBody2}
+                </p>
+              )}
             </>
           )}
         </Card>
@@ -925,7 +937,7 @@ export function VideosList({
           sensors={sensors}
           accessibility={dndAccessibility}
           collisionDetection={closestCenter}
-          onDragEnd={(e) => handleDragEnd(e, videos, (ids) => [...ids].reverse())}
+          onDragEnd={canEdit ? (e) => handleDragEnd(e, videos, (ids) => [...ids].reverse()) : undefined}
         >
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             {/* 2026-12-21: スマホの幅も grid-cols-1 (列の最小 0) にする。列を指定しないと
@@ -937,6 +949,7 @@ export function VideosList({
                 <SortableVideoCard
                   key={v.id}
                   video={v}
+                  canEdit={canEdit}
                   onEdit={setEditTarget}
                   onToggleFavorite={onToggleFavorite}
                   focused={focusActive && v.id === focusedVideoId}
@@ -969,6 +982,7 @@ export function VideosList({
             >
               <VideoCard
                 video={v}
+                canEdit={canEdit}
                 onEdit={setEditTarget}
                 onToggleFavorite={onToggleFavorite}
                 selectMode={selectMode}
@@ -983,21 +997,23 @@ export function VideosList({
         </ul>
       )}
 
-      <LinkFormDialog
-        categoryId={categoryId}
-        kind="video"
-        link={editTarget ?? undefined}
-        open={editTarget !== null}
-        onOpenChange={(o) => {
-          if (!o) setEditTarget(null);
-        }}
-      />
+      {canEdit && (
+        <LinkFormDialog
+          categoryId={categoryId}
+          kind="video"
+          link={editTarget ?? undefined}
+          open={editTarget !== null}
+          onOpenChange={(o) => {
+            if (!o) setEditTarget(null);
+          }}
+        />
+      )}
 
       {/* TODO #47 follow-up (2.1, 2026-04-30): 選択中の bulk 操作を集約する
           画面下部固定 action bar。スクロール位置に関係なく常時押せる。
           ツールバーから bulk 系を移したのでカード一覧の右上はレイアウト
           不変になる。selectMode 解除 / 0 件選択時は非表示。 */}
-      {selectMode && selectedIds.size > 0 && (
+      {canEdit && selectMode && selectedIds.size > 0 && (
         <div
           className="pointer-events-none fixed inset-x-0 bottom-3 z-40 flex justify-center px-3"
           aria-live="polite"
@@ -1083,6 +1099,7 @@ export function VideosList({
 
 const SortableVideoCard = memo(function SortableVideoCard({
   video,
+  canEdit,
   onEdit,
   onToggleFavorite,
   focused = false,
@@ -1095,6 +1112,7 @@ const SortableVideoCard = memo(function SortableVideoCard({
   onClose,
 }: {
   video: CategoryLink;
+  canEdit: boolean;
   onEdit: (video: CategoryLink) => void;
   onToggleFavorite?: (video: CategoryLink) => void;
   focused?: boolean;
@@ -1148,6 +1166,7 @@ const SortableVideoCard = memo(function SortableVideoCard({
     >
       <VideoCard
         video={video}
+        canEdit={canEdit}
         onEdit={onEdit}
         onToggleFavorite={onToggleFavorite}
         dragListeners={listeners}
@@ -1166,6 +1185,7 @@ const SortableVideoCard = memo(function SortableVideoCard({
 
 const VideoCard = memo(function VideoCard({
   video,
+  canEdit,
   onEdit,
   onToggleFavorite,
   dragListeners,
@@ -1179,6 +1199,7 @@ const VideoCard = memo(function VideoCard({
   onClose,
 }: {
   video: CategoryLink;
+  canEdit: boolean;
   onEdit: (video: CategoryLink) => void;
   onToggleFavorite?: (video: CategoryLink) => void;
   dragListeners?: ReturnType<typeof useSortable>["listeners"];
@@ -1324,7 +1345,7 @@ const VideoCard = memo(function VideoCard({
         )}
 
         {/* Drag handle floats over the top-left corner of the thumbnail. */}
-        {dragListeners && !selectMode && (
+        {canEdit && dragListeners && !selectMode && (
           <button
             type="button"
             ref={dragHandleRef}
@@ -1371,37 +1392,52 @@ const VideoCard = memo(function VideoCard({
         {/* TODO #47 (2.1, 2026-04-30): お気に入りトグル。アイコンのみ表示で
             on/off は色 + fill で表現。data-card-no-nav で背景クリック時の
             動画ナビを抑止。stopPropagation で iframe クリックも妨げない。 */}
-        <button
-          type="button"
-          data-card-no-nav
-          onClick={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            handleToggleFavorite();
-          }}
-          aria-pressed={video.isFavorite}
-          aria-label={
-            video.isFavorite
-              ? m.videos.unfavAria(video.title)
-              : m.videos.favAria(video.title)
-          }
-          title={video.isFavorite ? m.videos.unfavTitle : m.videos.favTitle}
-          className={
-            "flex tap-target relative h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors " +
-            (video.isFavorite
-              ? "text-amber-300 hover:text-amber-200"
-              : "text-muted-foreground/60 hover:text-amber-300")
-          }
-        >
-          <Star
-            className={
-              "h-3.5 w-3.5 " +
-              (video.isFavorite ? "fill-amber-300" : "")
+        {canEdit ? (
+          <button
+            type="button"
+            data-card-no-nav
+            onClick={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              handleToggleFavorite();
+            }}
+            aria-pressed={video.isFavorite}
+            aria-label={
+              video.isFavorite
+                ? m.videos.unfavAria(video.title)
+                : m.videos.favAria(video.title)
             }
-            aria-hidden
-          />
-        </button>
-        <LinkCardMenu link={video} onEdit={handleEdit} />
+            title={video.isFavorite ? m.videos.unfavTitle : m.videos.favTitle}
+            className={
+              "flex tap-target relative h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors " +
+              (video.isFavorite
+                ? "text-amber-300 hover:text-amber-200"
+                : "text-muted-foreground/60 hover:text-amber-300")
+            }
+          >
+            <Star
+              className={
+                "h-3.5 w-3.5 " +
+                (video.isFavorite ? "fill-amber-300" : "")
+              }
+              aria-hidden
+            />
+          </button>
+        ) : (
+          video.isFavorite && (
+            // 2026-12-29: お気に入りは全員に共通で、変えられるのは管理者だけ。ほかの人には
+            // 付いている動画に印だけを出す。
+            <span
+              role="img"
+              aria-label={m.videos.favMark}
+              title={m.videos.favMark}
+              className="flex h-7 w-7 shrink-0 items-center justify-center text-amber-300"
+            >
+              <Star className="h-3.5 w-3.5 fill-amber-300" aria-hidden />
+            </span>
+          )
+        )}
+        {canEdit && <LinkCardMenu link={video} onEdit={handleEdit} />}
       </div>
       {/* Description は無くても 1 行分を確保してカード高さを揃える
           (text-xs 0.75rem × leading-relaxed 1.625 = 1.21875rem/line)。

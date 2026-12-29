@@ -95,6 +95,11 @@ type Props = {
   initialTemplates: RecruitmentTemplateLite[];
   /** TODO #94 / A-5: 同タブに並べるウェイマーク (markercode) 一覧。 */
   initialWaymarks: CategoryWaymark[];
+  /**
+   * 管理者か (2026-12-29)。追加・編集・削除・並べ替え・「採用中」の切り替えは管理者にだけ
+   * 出す。前は「UI では隠さず、失敗を知らせで返す」方針で全員に出していた。
+   */
+  canEdit: boolean;
 };
 
 function toHalfWidth(s: string): string {
@@ -121,6 +126,7 @@ export function MacrosList({
   initialMacros,
   initialTemplates,
   initialWaymarks,
+  canEdit,
 }: Props) {
   const macros = useRealtimeCategoryMacros(categoryId, initialMacros);
 
@@ -130,11 +136,13 @@ export function MacrosList({
         categoryId={categoryId}
         categoryName={categoryName}
         macros={macros}
+        canEdit={canEdit}
       />
       <TemplatesSection
         categoryId={categoryId}
         categoryName={categoryName}
         initialTemplates={initialTemplates}
+        canEdit={canEdit}
       />
       {/* 2026-08-28 ユーザー指摘: ウェイマークは募集文テンプレより使用頻度が
           低いので末尾に置く。
@@ -146,12 +154,14 @@ export function MacrosList({
         categoryName={categoryName}
         initialWaymarks={initialWaymarks}
         kind="board"
+        canEdit={canEdit}
       />
       <WaymarksSection
         categoryId={categoryId}
         categoryName={categoryName}
         initialWaymarks={initialWaymarks}
         kind="waymark"
+        canEdit={canEdit}
       />
     </div>
   );
@@ -163,10 +173,12 @@ function MacrosSection({
   categoryId,
   categoryName,
   macros,
+  canEdit,
 }: {
   categoryId: string;
   categoryName: string;
   macros: CategoryMacro[];
+  canEdit: boolean;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -200,8 +212,8 @@ function MacrosSection({
   /**
    * 採用中を切り替える。既に採用中のものを押したら解除 (null)。
    *
-   * ⚠ 書き込みは admin ゲート。編集 / 削除と同じで UI では隠さず、
-   * 失敗をトーストで返す (このファイルの既存の方針に合わせる)。
+   * ⚠ 書き込みは admin ゲート。編集 / 削除と同じく、ボタンは管理者にだけ出す
+   * (2026-12-29。前は全員に出して、失敗を知らせで返していた)。
    */
   const onSetCurrent = async (target: CategoryMacro) => {
     setBusy(true);
@@ -279,35 +291,39 @@ function MacrosSection({
             消す (移動) のではなく、元位置はそのまま + 上部 SubTabs 右端に同じ
             アクションの「複製ボタン」を追加表示する形に変更。両ボタンとも startNew
             を発火するため state は親の `editing` で一元管理される。 */}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={startNew}
-          className="gap-1.5 text-[11px] tracking-normal"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-          {m.macros.addMacro}
-        </Button>
-        <MirrorActionSlot>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={startNew}
-            className="gap-1.5 text-[11px] tracking-normal"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden />
-            {m.macros.addMacro}
-          </Button>
-        </MirrorActionSlot>
+        {canEdit && (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={startNew}
+              className="gap-1.5 text-[11px] tracking-normal"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              {m.macros.addMacro}
+            </Button>
+            <MirrorActionSlot>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={startNew}
+                className="gap-1.5 text-[11px] tracking-normal"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                {m.macros.addMacro}
+              </Button>
+            </MirrorActionSlot>
+          </>
+        )}
       </header>
 
       {ordered.length === 0 ? (
         <EmptyState
           icon={Terminal}
           title={m.macros.emptyTitle}
-          description={m.macros.emptyBody}
+          description={canEdit ? m.macros.emptyBody : undefined}
         />
       ) : (
         <DndContext
@@ -318,7 +334,7 @@ function MacrosSection({
           sensors={sensors}
           accessibility={dndAccessibility}
           collisionDetection={closestCenter}
-          onDragEnd={(e) => handleDragEnd(e, ordered)}
+          onDragEnd={canEdit ? (e) => handleDragEnd(e, ordered) : undefined}
         >
           <SortableContext items={ids} strategy={verticalListSortingStrategy}>
             <ul className="flex flex-col gap-2">
@@ -333,6 +349,7 @@ function MacrosSection({
                       ? currentMacro.body
                       : null
                   }
+                  canEdit={canEdit}
                   onSetCurrent={() => onSetCurrent(macro)}
                   onEdit={() => startEdit(macro)}
                   onDelete={() => onDelete(macro)}
@@ -350,13 +367,15 @@ function MacrosSection({
         </DndContext>
       )}
 
-      <EditDialog
-        kind="macro"
-        value={editing}
-        onChange={setEditing}
-        onSave={onSave}
-        busy={busy}
-      />
+      {canEdit && (
+        <EditDialog
+          kind="macro"
+          value={editing}
+          onChange={setEditing}
+          onSave={onSave}
+          busy={busy}
+        />
+      )}
     </section>
   );
 }
@@ -364,6 +383,7 @@ function MacrosSection({
 function SortableMacroRow({
   macro,
   currentBody,
+  canEdit,
   onSetCurrent,
   onEdit,
   onDelete,
@@ -375,8 +395,9 @@ function SortableMacroRow({
    * 自分が採用中のとき / 採用中が無いときは null。
    */
   currentBody: string | null;
-  /** admin だけ。押すとこのマクロを採用中にする (もう一度押すと解除)。 */
-  onSetCurrent?: () => void;
+  canEdit: boolean;
+  /** 押すとこのマクロを採用中にする (もう一度押すと解除)。 */
+  onSetCurrent: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onCopy: () => void;
@@ -438,17 +459,19 @@ function SortableMacroRow({
         {/* ハンドルは開閉ボタンの外に置く (2026-12-10 監査 RI-2)。以前は開閉
             ボタンの中の <span> で、フォーカスが載らないのでキーボードでは
             並べ替えられなかった (ボタンの中にボタンは入れられない)。 */}
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={m.crud.dragHandleAria(name)}
-          title={m.crud.dragToReorder}
-          className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-        >
-          <GripVertical className="h-3.5 w-3.5" aria-hidden />
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={m.crud.dragHandleAria(name)}
+            title={m.crud.dragToReorder}
+            className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -486,7 +509,7 @@ function SortableMacroRow({
           ) : null}
         </button>
         <div className="flex items-center gap-1">
-          {onSetCurrent && (
+          {canEdit && (
             <button
               type="button"
               onClick={onSetCurrent}
@@ -515,24 +538,28 @@ function SortableMacroRow({
           >
             <ClipboardCopy className="h-3.5 w-3.5" aria-hidden />
           </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label={m.crud.editAria(name)}
-            title={m.common.edit}
-            className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={m.crud.deleteAria(name)}
-            title={m.common.delete}
-            className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={onEdit}
+                aria-label={m.crud.editAria(name)}
+                title={m.common.edit}
+                className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={m.crud.deleteAria(name)}
+                title={m.common.delete}
+                className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </>
+          )}
         </div>
       </div>
       {expanded && (
@@ -556,10 +583,12 @@ function TemplatesSection({
   categoryId,
   categoryName,
   initialTemplates,
+  canEdit,
 }: {
   categoryId: string;
   categoryName: string;
   initialTemplates: RecruitmentTemplateLite[];
+  canEdit: boolean;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -691,28 +720,32 @@ function TemplatesSection({
         </div>
         {/* TODO #58 part2: 元位置 in-flow + stuck 時 SubTabs 右端に複製ボタン。
             macros section と同方針 (元位置のボタンは常時表示 / 複製を上部に追加)。 */}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={startNew}
-          className="gap-1.5 text-[11px] tracking-normal"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-          {m.macros.addTemplate}
-        </Button>
-        <MirrorActionSlot>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={startNew}
-            className="gap-1.5 text-[11px] tracking-normal"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden />
-            {m.macros.addTemplate}
-          </Button>
-        </MirrorActionSlot>
+        {canEdit && (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={startNew}
+              className="gap-1.5 text-[11px] tracking-normal"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              {m.macros.addTemplate}
+            </Button>
+            <MirrorActionSlot>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={startNew}
+                className="gap-1.5 text-[11px] tracking-normal"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                {m.macros.addTemplate}
+              </Button>
+            </MirrorActionSlot>
+          </>
+        )}
       </header>
 
       {orderedTemplates.length === 0 ? (
@@ -720,8 +753,12 @@ function TemplatesSection({
           description={
             <>
               {m.macros.templatesEmpty1}
-              <br />
-              {m.macros.templatesEmpty2}
+              {canEdit && (
+                <>
+                  <br />
+                  {m.macros.templatesEmpty2}
+                </>
+              )}
             </>
           }
         />
@@ -734,7 +771,7 @@ function TemplatesSection({
           sensors={dndSensors}
           accessibility={dndAccessibility}
           collisionDetection={closestCenter}
-          onDragEnd={(e) => handleDragEnd(e, orderedTemplates, toGlobalOrder)}
+          onDragEnd={canEdit ? (e) => handleDragEnd(e, orderedTemplates, toGlobalOrder) : undefined}
         >
           <SortableContext
             items={orderedTemplates.map((t) => t.id)}
@@ -747,6 +784,7 @@ function TemplatesSection({
                   template={t}
                   fallbackLabel={categoryName}
                   isGlobalTop={t.id === globalTopId}
+                  canEdit={canEdit}
                   onCopy={() => copyText(t.body, t.label || categoryName, m)}
                   onEdit={() => startEdit(t)}
                   onDelete={() => onDelete(t)}
@@ -757,13 +795,15 @@ function TemplatesSection({
         </DndContext>
       )}
 
-      <EditDialog
-        kind="template"
-        value={editing}
-        onChange={setEditing}
-        onSave={onSave}
-        busy={busy}
-      />
+      {canEdit && (
+        <EditDialog
+          kind="template"
+          value={editing}
+          onChange={setEditing}
+          onSave={onSave}
+          busy={busy}
+        />
+      )}
     </section>
   );
 }
@@ -772,6 +812,7 @@ function SortableTemplateRow({
   template,
   fallbackLabel,
   isGlobalTop,
+  canEdit,
   onCopy,
   onEdit,
   onDelete,
@@ -781,6 +822,7 @@ function SortableTemplateRow({
   /** `recruitment_templates` グローバル先頭 (sort_order 最小) のテンプレ
       で、トップページの「募集」ボタンがコピー対象にしているもの */
   isGlobalTop: boolean;
+  canEdit: boolean;
   onCopy: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -829,17 +871,19 @@ function SortableTemplateRow({
         }
       >
         {/* Drag handle — クリックターゲットを expand toggle と分離 */}
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={m.crud.dragHandleAria(heading)}
-          title={m.macros.templateHandleTitle}
-          className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-        >
-          <GripVertical className="h-3.5 w-3.5" aria-hidden />
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={m.crud.dragHandleAria(heading)}
+            title={m.macros.templateHandleTitle}
+            className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -883,24 +927,28 @@ function SortableTemplateRow({
           >
             <ClipboardCopy className="h-3.5 w-3.5" aria-hidden />
           </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label={m.crud.editAria(heading)}
-            title={m.common.edit}
-            className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={m.crud.deleteAria(heading)}
-            title={m.common.delete}
-            className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={onEdit}
+                aria-label={m.crud.editAria(heading)}
+                title={m.common.edit}
+                className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={m.crud.deleteAria(heading)}
+                title={m.common.delete}
+                className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </>
+          )}
         </div>
       </div>
       {expanded && (

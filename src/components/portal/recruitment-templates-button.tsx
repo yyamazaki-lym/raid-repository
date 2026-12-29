@@ -82,9 +82,11 @@ type Props = {
   templates: RecruitmentTemplate[];
   /** Categories used to look up slugs for the per-category link icons. */
   categories: CategoryOption[];
+  /** 管理者か (並べ替えのつかむ所を出すか)。 */
+  canEdit: boolean;
 };
 
-export function RecruitmentTemplatesButton({ templates, categories }: Props) {
+export function RecruitmentTemplatesButton({ templates, categories, canEdit }: Props) {
   const m = useMessages();
   return (
     <Popover>
@@ -112,6 +114,7 @@ export function RecruitmentTemplatesButton({ templates, categories }: Props) {
         <RecruitmentTemplatesPopoverBody
           templates={templates}
           categories={categories}
+          canEdit={canEdit}
         />
       </PopoverContent>
     </Popover>
