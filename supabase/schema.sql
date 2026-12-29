@@ -2780,7 +2780,9 @@ GRANT ALL ON public.analysis_memos TO service_role;
 -- 返すのは { id, status, result }。result は created / updated / unchanged。
 --
 -- - 同じ内容 (content_hash) を同じ連携先がもう送っていれば、書かずにそれを返す。
---   **却下したメモは、再送では下書きに戻らない**
+--   **却下したメモは、再送では下書きに戻らない**。承認待ちの別の版があっても、その版は
+--   変えない (2026-12-29。前は先に上書きしていて、却下した内容が承認待ちに戻り、
+--   待っていた版が消えた)
 -- - 別の連携先の下書きは上書きしない (`analysis_memo_draft_taken`)
 -- - 承認されないまま溜められる数は p_draft_limit まで (`analysis_memo_draft_limit`)
 CREATE OR REPLACE FUNCTION public.save_analysis_memo_draft(
@@ -2805,6 +2807,7 @@ SET search_path = public, pg_temp
 AS $fn$
 DECLARE
   found_row public.analysis_memos;
+  past_row public.analysis_memos;
   open_drafts integer;
 BEGIN
   -- 書いた相手が決まらない下書きは受けない (誰の上限にも数えられない)。
@@ -2832,20 +2835,10 @@ BEGIN
     IF found_row.content_hash = p_content_hash THEN
       RETURN jsonb_build_object('id', found_row.id, 'status', 'draft', 'result', 'unchanged');
     END IF;
-    UPDATE public.analysis_memos m
-       SET title = p_title,
-           summary = p_summary,
-           findings = p_findings,
-           body = p_body,
-           generator = p_generator,
-           data_as_of = p_data_as_of,
-           pulls_at_post = p_pulls_at_post,
-           content_hash = p_content_hash
-     WHERE m.id = found_row.id;
-    RETURN jsonb_build_object('id', found_row.id, 'status', 'draft', 'result', 'updated');
   END IF;
 
-  SELECT * INTO found_row
+  -- もう受けて、却下・取り下げ・承認が済んだ内容か。⚠ 下の下書きの更新より先に見る。
+  SELECT * INTO past_row
     FROM public.analysis_memos m
    WHERE m.category_id = p_category_id
      AND m.kind = p_kind
@@ -2858,7 +2851,22 @@ BEGIN
    ORDER BY m.created_at DESC
    LIMIT 1;
   IF FOUND THEN
-    RETURN jsonb_build_object('id', found_row.id, 'status', found_row.status, 'result', 'unchanged');
+    RETURN jsonb_build_object('id', past_row.id, 'status', past_row.status, 'result', 'unchanged');
+  END IF;
+
+  -- 新しい内容で、承認待ちがあれば、それを書き換える (無ければ id は NULL)。
+  IF found_row.id IS NOT NULL THEN
+    UPDATE public.analysis_memos m
+       SET title = p_title,
+           summary = p_summary,
+           findings = p_findings,
+           body = p_body,
+           generator = p_generator,
+           data_as_of = p_data_as_of,
+           pulls_at_post = p_pulls_at_post,
+           content_hash = p_content_hash
+     WHERE m.id = found_row.id;
+    RETURN jsonb_build_object('id', found_row.id, 'status', 'draft', 'result', 'updated');
   END IF;
 
   SELECT count(*) INTO open_drafts

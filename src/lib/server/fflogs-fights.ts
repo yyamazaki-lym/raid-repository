@@ -68,10 +68,12 @@ import {
 } from "@/lib/fflogs-sync-reason";
 import {
   attachLastHits,
+  deathAbilities,
   describeDeathTable,
   extractDeathEvents,
   extractPlayerNames,
   isEnvironmentDeath,
+  keepAbilityNames,
   keepLastHits,
   normalizePhaseTransitions,
   type LastHitPull,
@@ -79,6 +81,7 @@ import {
   type StoredDeathEvent,
   type StoredPhaseTransition,
 } from "@/lib/fflogs-fight-detail";
+import { collectLookupIds } from "@/lib/xivapi-actions";
 import { attachBothAbilityNames } from "./xivapi-action-names";
 import { APP_UTC_OFFSET_ISO } from "@/lib/app-timezone";
 import { readCategoryPullStarts } from "./category-pull-starts";
@@ -1074,7 +1077,7 @@ async function syncFflogsFightsUnlocked(opts?: {
       detailsArchivedHere = fetchedDetails.archived;
       detailsTruncatedHere = fetchedDetails.truncated;
       lastHitsDoneHere = fetchedDetails.lastHitsDone;
-      if (!lastHitsDoneHere) await keepSavedLastHits(db, ref.code, details);
+      await keepSavedDeathInfo(db, ref.code, details, lastHitsDoneHere);
       const reportStartMs = res.startMs;
       // 2026-09-06 W-2: フェーズ遷移はクエリに含められた時だけ列を送る。
       // PostgREST の一括 upsert は全行で同じキー集合を要求するので、
@@ -2283,13 +2286,11 @@ async function fetchFightDetails(
   // 2026-09-06: 致命技の名前を XIVAPI で解決する (ワイプ原因の表示 / 集計)。
   // L-7 (2026-09-08): **ja と en の両方**を入れる — 表示言語を切り替えた
   // ときに片方の言語しか無いと、もう片方で元の名前 (FFLogs のクライアント
-  // 言語) が出てしまう。失敗しても元の名前のまま保存されるだけ。
+  // 言語) が出てしまう。引けなかった技には、呼び出し側が保存してある名前を写す
+  // (`keepSavedDeathInfo`)。それも無ければ元の名前のまま保存されるだけ。
   if (out.size > 0 && Date.now() <= deadlineAtMs) {
     const deaths = [...out.values()].flatMap((d) => d.deathEvents ?? []);
-    await attachBothAbilityNames(
-      [...deaths, ...deaths.flatMap((d) => (d.hit ? [d.hit] : []))],
-      deadlineAtMs,
-    );
+    await attachBothAbilityNames(deathAbilities(deaths), deadlineAtMs);
   }
   return { details: out, archived, truncated, lastHitsDone };
 }
@@ -2304,7 +2305,7 @@ async function fetchFightDetails(
  *
  * **best-effort**: 期限・HTTP・GraphQL のエラーでは何も付けずに戻る。死亡の記録は
  * そのまま保存される (直近 14 日のレポートは毎晩取り直すので、次の回で埋まる)。前の回に
- * 付いた分は、呼び出し側が写して残す (`keepSavedLastHits`)。
+ * 付いた分は、呼び出し側が写して残す (`keepSavedDeathInfo`)。
  * 詳細の打ち切り (`truncated`) や台帳の印には数えない。戻り値は最後まで読めたか
  * (1 回だけの取り直しを、読めなかったまま済みにしないため)。
  *
@@ -2384,26 +2385,44 @@ async function fetchLastHits(
 }
 
 /**
- * 「最後に受けた技」を最後まで読めなかった回に、保存してある分を残す (2026-12-29)。
+ * 今回取れなかった補助の情報に、保存してある分を写す (2026-12-29)。死亡の記録は毎回
+ * まるごと書き換えるので、写さないと前の回に付いた分が消える。
+ *
+ *   - 「最後に受けた技」: Deaths の表を最後まで読めなかった回
+ *   - 技名の日本語・英語: 技名の辞書 (XIVAPI) を引けなかった技がある回
+ *
  * 補助なので、読めなければ何もしない (死亡の記録の保存は止めない)。
  */
-async function keepSavedLastHits(
+async function keepSavedDeathInfo(
   db: Db,
   code: string,
   details: ReadonlyMap<number, FightDetail>,
+  lastHitsDone: boolean,
 ): Promise<void> {
+  const fresh = [...details.values()].flatMap((d) => d.deathEvents ?? []);
+  const abilities = deathAbilities(fresh);
+  const lacksName =
+    collectLookupIds(abilities, "ja").length > 0 || collectLookupIds(abilities, "en").length > 0;
+  if (lastHitsDone && !lacksName) return;
   const { data, error } = await db
     .from("fflogs_fights")
     .select("fight_id, death_events")
     .eq("report_code", code);
   if (error) {
-    console.warn(`[fflogs-fights] saved last hits unreadable for ${code}:`, error.message);
+    console.warn(`[fflogs-fights] saved death info unreadable for ${code}:`, error.message);
     return;
   }
-  for (const row of data ?? []) {
-    const deaths = details.get(Number(row.fight_id))?.deathEvents;
-    if (deaths) keepLastHits(deaths, row.death_events);
+  const saved = data ?? [];
+  if (!lastHitsDone) {
+    for (const row of saved) {
+      const deaths = details.get(Number(row.fight_id))?.deathEvents;
+      if (deaths) keepLastHits(deaths, row.death_events);
+    }
   }
+  keepAbilityNames(
+    fresh,
+    saved.map((row) => row.death_events),
+  );
 }
 
 /**

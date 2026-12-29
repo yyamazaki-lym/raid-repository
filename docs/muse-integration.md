@@ -305,7 +305,8 @@ MCP に書き込みツールは出さない。
   - 応答は `{ "id", "status", "result", "warnings" }`。`status` は `approved`（公開した）/
     `draft`（承認待ち）/ `archived`（同じ内容を前に却下・取り下げている）。`result` は `created`（201）/
     `updated`（同じ対象の自分の下書きを上書き、200）/ `unchanged`（同じ内容を
-    もう送っている、200。却下したものは再送では戻らない）。`warnings` の
+    もう送っている、200。却下したものは再送では戻らない。承認待ちの別の版が
+    あっても、その版は変わらない）。`warnings` の
     `member_name` は、メンバーの名前に当たる語があったこと
   - 409: `draft_exists` = 別の連携先（作った人か名前の違うキー）の下書きがある。
     `limit_reached` = 承認を待つ下書きが 30 件

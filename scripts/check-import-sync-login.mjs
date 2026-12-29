@@ -14,6 +14,8 @@
  *      分類・日付・通知・出席は変えない
  *   3c. URL から取り込んだだけのレポートも、保存の失敗と詳細の欠けを次の同期で取り直す
  *       (2026-12-29)
+ *   3b の終わり. 技名の辞書 (XIVAPI) を引けない回に、保存済みの日本語・英語の技名を
+ *       消さない (2026-12-29)
  *   3d. 出欠の催促は、1 回の実行でシートを 1 度だけ取る。取れない・出欠の欄を読めない
  *       ときは送らず、送信済みの印も変えない (2026-12-29)
  *   4. FFLogs の連携の期限は service role で書く (夜の自動処理でも残る)
@@ -121,7 +123,7 @@ const BUILDS = {
       "src/lib/server/logs-notify.ts": `export const notifyLogsEvents = ${g("notified")};\n`,
       "src/lib/server/pull-note-category-sync.ts": "export async function realignPullNoteCategories() {}\n",
       "src/lib/server/xivapi-action-names.ts":
-        "export async function attachBothAbilityNames(x) { return x; }\n",
+        "export async function attachBothAbilityNames(x) { return globalThis.__t.names?.(x); }\n",
       "src/lib/server/attendance-actuals.ts":
         "export async function recordAttendanceActuals(...a) { globalThis.__t.attendance?.(a); return { matched: 0, unresolved: 0, unresolvedNames: [] }; }\n",
       "src/lib/server/sync-lease-db.ts":
@@ -682,8 +684,49 @@ try {
       const busy = () => new Response("busy", { status: 429 });
       check("Deaths の表だけ読めなかった回は、前に付いた分を残す", await again(fights, busy), HIT);
       check("  読めた回は、読めた分に替わる (前の分を残さない)", [await again(fights, TABLE, [{ ...PLAIN[0], hit: { ability: "前の技", gap: 1 } }]), await again(fights, (reply) => reply({ table: { data: { entries: [] } } }))], [HIT, PLAIN]);
-      const old = await build("fights", (s) => s.replace("if (!lastHitsDoneHere) await keepSavedLastHits(db, ref.code, details);", ""));
+      const old = await build("fights", (s) => s.replace("await keepSavedDeathInfo(db, ref.code, details, lastHitsDoneHere);", ""));
       check("  対照: 写さないと消える", await again(old, busy), PLAIN);
+
+      // 技名の辞書を引けなかった回。死亡の記録はまるごと書き換わるので、前に付いた名前を写す。
+      const EN_HIT = { ability: "光の津波", id: 40187, en: "Luminous Hammer", gap: 2_100 };
+      const NAMED_BLOW = [{ ...BLOW[0], en: "Akh Morn" }];
+      const NAMED_HIT = [{ ...PLAIN[0], hit: EN_HIT }];
+      /** 死亡 1 件を [致命の一撃, その英語, [最後に受けた技, その英語, 間隔]] にする (欄の並びに左右されない)。 */
+      const brief = (deaths) => deaths.map((d) => [d.ability, d.en ?? null, d.hit ? [d.hit.ability, d.hit.en ?? null, d.hit.gap] : null]);
+      const BOTH = [[["アク・モーン", "Akh Morn", null]], [[null, null, ["光の津波", "Luminous Hammer", 2_100]]]];
+      const NONE = [[["アク・モーン", null, null]], [[null, null, ["光の津波", null, 2_100]]]];
+      /** 名前の付いた 2 つの pull を取り直す。`names` は辞書の返事 (無ければ引けない)。 */
+      const rename = async (mod, { names, deathsTable = TABLE, fail = null } = {}) => {
+        const w = oldWorld();
+        w.db.tables.fflogs_fights[0].death_events = NAMED_BLOW;
+        w.db.tables.fflogs_fights[1].death_events = NAMED_HIT;
+        let read = 0;
+        const base = w.db.fail;
+        w.db.fail = (table, op) => {
+          if (table === "fflogs_fights" && op === "select") {
+            read += 1;
+            if (fail) return fail;
+          }
+          return base(table, op);
+        };
+        answer(deathsTable);
+        t.names = names;
+        await sync(mod, { onlyCodes: [CODE] });
+        t.names = undefined;
+        w.db.fail = base;
+        return { deaths: [1, 2].map((id) => brief(w.db.tables.fflogs_fights.find((f) => f.fight_id === id).death_events)), read };
+      };
+      const lost = await rename(fights);
+      check("技名の辞書を引けない回は、保存してある名前を残す", lost.deaths, BOTH);
+      check("  Deaths の表も読めない回は、最後に受けた技ごと残す", (await rename(fights, { deathsTable: busy })).deaths, BOTH);
+      const all = (abilities) => { for (const a of abilities) if (a.ability) a.en = `新 ${a.id}`; };
+      const got = await rename(fights, { names: all });
+      check("  引けた回は、引けた名前に替わる", got.deaths, [[["アク・モーン", "新 26814", null]], [[null, null, ["光の津波", "新 40187", 2_100]]]]);
+      check("  全部引けた回は、保存してある分を読みに行かない", [lost.read - got.read, got.read < lost.read], [1, true]);
+      const some = (abilities) => { for (const a of abilities) if (a.id === 40187) a.en = "新"; };
+      check("  片方だけ引けた回は、引けなかった技にだけ写す", (await rename(fights, { names: some })).deaths.map(([d]) => d[1] ?? d[2]?.[1]), ["Akh Morn", "新"]);
+      check("  保存してある分を読めなくても、死亡の記録は入る", (await rename(fights, { fail: "boom" })).deaths, NONE);
+      check("  対照: 写さないと名前が消える", (await rename(old)).deaths, NONE);
     }
 
     // ==== 3c. URL から取り込んだだけのレポート ================================

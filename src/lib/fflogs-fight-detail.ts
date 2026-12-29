@@ -424,6 +424,41 @@ export function keepLastHits(deaths: StoredDeathEvent[], saved: unknown): number
   return kept;
 }
 
+/** 死亡の記録の中の、技名を持つもの (致命の一撃と、最後に受けた技)。 */
+export function deathAbilities(
+  deaths: readonly StoredDeathEvent[],
+): Array<StoredDeathEvent | StoredLastHit> {
+  return deaths.flatMap((d) => (d.hit ? [d, d.hit] : [d]));
+}
+
+/**
+ * 保存してある日本語・英語の技名を、名前の付いていない技へ写す (in place、2026-12-29)。
+ * 写した数を返す。`saved` は同じレポートの pull ごとの `death_events`。
+ *
+ * 技名の辞書 (XIVAPI) を引けなかった回に使う。`keepLastHits` と同じ理由で、写さないと
+ * 前の回に付いた名前が消える。名前は技の ID で決まるので、同じレポートのどの死亡に
+ * 付いていた名前でも写せる。今回引けた名前は変えない。
+ */
+export function keepAbilityNames(deaths: StoredDeathEvent[], saved: readonly unknown[]): number {
+  const known = { ja: new Map<number, string>(), en: new Map<number, string>() };
+  for (const a of saved.flatMap((v) => deathAbilities(asDeathEvents(v) ?? []))) {
+    if (typeof a.id !== "number" || a.id <= 0) continue;
+    if (a.ja) known.ja.set(a.id, a.ja);
+    if (a.en) known.en.set(a.id, a.en);
+  }
+  let kept = 0;
+  for (const a of deathAbilities(deaths)) {
+    if (typeof a.id !== "number") continue;
+    for (const lang of ["ja", "en"] as const) {
+      const name = known[lang].get(a.id);
+      if (!name || a[lang] || name === a.ability) continue;
+      a[lang] = name;
+      kept += 1;
+    }
+  }
+  return kept;
+}
+
 function deathTableEntries(raw: unknown): Array<Record<string, unknown>> {
   if (!raw || typeof raw !== "object") return [];
   const root = raw as Record<string, unknown>;

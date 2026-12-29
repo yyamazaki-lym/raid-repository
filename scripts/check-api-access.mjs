@@ -1838,6 +1838,22 @@ try {
         [true, true],
       );
     }
+    {
+      // 2026-12-29: 却下した内容の再送が、承認待ちの別の版を上書きしていた。
+      const save = /CREATE OR REPLACE FUNCTION public\.save_analysis_memo_draft\([\s\S]*?\$fn\$;/.exec(schema)?.[0] ?? "";
+      const at = (text) => save.indexOf(text);
+      check(
+        "済んだ内容の再送かどうかを、承認待ちの書き換えと新しい下書きより先に見る",
+        [
+          at("m.content_hash = p_content_hash") > 0,
+          at("m.content_hash = p_content_hash") < at("'status', past_row.status, 'result', 'unchanged'"),
+          at("'status', past_row.status, 'result', 'unchanged'") < at("UPDATE public.analysis_memos m"),
+          at("UPDATE public.analysis_memos m") < at("INSERT INTO public.analysis_memos"),
+          save.split("UPDATE public.analysis_memos m").length - 1,
+        ],
+        [true, true, true, true, 1],
+      );
+    }
     check(
       "分析メモの表は service role だけ (権限を外し、RLS を有効にし、ポリシーを張らない)",
       [
