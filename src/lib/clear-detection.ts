@@ -20,6 +20,8 @@
  * actually meaning a clear happened.
  */
 
+import { titlePartForCategory } from "./content-groups";
+
 /** Returns true if the text contains a generic "cleared" keyword. */
 function hasClearKeyword(title: string): boolean {
   if (title.includes("未クリア")) return false;
@@ -84,6 +86,10 @@ export function isClearTitle(title: string | null | undefined): boolean {
  *     M8S etc.) AND a clear keyword. Avoids "1層クリア" / "3層クリア"
  *     prematurely setting the tier's first_clear_at.
  *
+ * 2026-12-29: 2 つのコンテンツを書いた題名 (「天獄零式4層クリア＋絶竜詩42日目」) では、
+ * このコンテンツのことを書いた所だけを見る (`titlePartForCategory`)。以前は、書いてある
+ * どちらのコンテンツでもクリアになっていた。
+ *
  * If `categoryName` is null/undefined, falls back to the simple
  * `isClearTitle` semantics so callers that haven't been migrated to
  * pass category info don't regress.
@@ -93,7 +99,8 @@ export function isClearTitleForCategory(
   categoryName: string | null | undefined,
 ): boolean {
   if (!title) return false;
-  if (!hasClearKeyword(title)) return false;
+  const own = titlePartForCategory(title, categoryName);
+  if (!hasClearKeyword(own)) return false;
   // Ultimate / 4-person → keyword is enough.
   if (
     isUltimateCategory(categoryName) ||
@@ -105,7 +112,7 @@ export function isClearTitleForCategory(
   // the final-floor marker. Treating unclassified as "Savage-like" is
   // the conservative default — better to miss an auto-detect than to
   // mark a tier cleared after a stage-1 clear.
-  return hasFinalFloorMarker(title);
+  return hasFinalFloorMarker(own);
 }
 
 /**

@@ -158,14 +158,10 @@ export function normalizeContentText(text: string): string {
   );
 }
 
-/**
- * Returns the set of content group ids that the given text matches.
- * Uses longest-match-wins masking so a more specific keyword (e.g.
- * "ライトヘビー級") prevents a more general one (e.g. "ヘビー級") from
- * spuriously matching the same characters.
- */
-export function findContentGroups(text: string): Set<number> {
-  const norm = normalizeContentText(text);
+type ContentMention = { group: number; start: number; end: number };
+
+/** コンテンツの名前が、(ならした) 文のどこに出てくるか。長い語が先に当たる。 */
+function contentMentions(norm: string): ContentMention[] {
   const all: Array<{ group: number; kw: string }> = [];
   for (let i = 0; i < CONTENT_GROUPS.length; i++) {
     for (const kw of CONTENT_GROUPS[i]!) {
@@ -173,15 +169,66 @@ export function findContentGroups(text: string): Set<number> {
     }
   }
   all.sort((a, b) => b.kw.length - a.kw.length);
-  const groups = new Set<number>();
+  const mentions: ContentMention[] = [];
   let masked = norm;
   for (const { group, kw } of all) {
-    if (masked.includes(kw)) {
-      groups.add(group);
-      masked = masked.split(kw).join(" ".repeat(kw.length));
+    for (let at = masked.indexOf(kw); at >= 0; at = masked.indexOf(kw, at + kw.length)) {
+      mentions.push({ group, start: at, end: at + kw.length });
     }
+    masked = masked.split(kw).join(" ".repeat(kw.length));
   }
-  return groups;
+  return mentions;
+}
+
+/**
+ * Returns the set of content group ids that the given text matches.
+ * Uses longest-match-wins masking so a more specific keyword (e.g.
+ * "ライトヘビー級") prevents a more general one (e.g. "ヘビー級") from
+ * spuriously matching the same characters.
+ */
+export function findContentGroups(text: string): Set<number> {
+  return new Set(contentMentions(normalizeContentText(text)).map((m) => m.group));
+}
+
+/** 英数字の略称 (`tea`・`m10s`) が、別の語 (`team`・`3m10s`) の一部でないか。 */
+function isWholeWord(norm: string, { start, end }: ContentMention): boolean {
+  const word = /[a-z0-9]/;
+  const cut = (a: string | undefined, b: string | undefined) => !(a && b && word.test(a) && word.test(b));
+  return cut(norm[start - 1], norm[start]) && cut(norm[end - 1], norm[end]);
+}
+
+/**
+ * 2 つ以上のコンテンツを書いた題名のうち、このコンテンツのことを書いた所 (2026-12-29)。
+ * 「天獄零式4層クリア＋絶竜詩42日目」なら、天獄編は「天獄零式4層クリア」、絶竜詩は
+ * 「絶竜詩42日目」。
+ *
+ * - 名前と名前の間に「＋」(無ければ「/」「、」など) があれば、いちばん後ろのそこで切る。
+ *   どれも無ければ、次の名前の手前で切る。最初の名前より前は、最初のコンテンツに入れる
+ * - 書いてあるコンテンツが 1 つだけ・このコンテンツの名前が無い題名は、全体を返す
+ */
+export function titlePartForCategory(
+  title: string,
+  categoryName: string | null | undefined,
+): string {
+  const wanted = categoryName ? findContentGroups(categoryName) : new Set<number>();
+  const norm = normalizeContentText(title);
+  // 位置は、ならした文のもの。長さが変わる文字があれば、切らずに全体を見る。
+  if (wanted.size === 0 || norm.length !== title.length) return title;
+  const named = contentMentions(norm)
+    .filter((m) => isWholeWord(norm, m))
+    .sort((a, b) => a.start - b.start);
+  if (new Set(named.map((m) => m.group)).size < 2 || !named.some((m) => wanted.has(m.group))) return title;
+  const starts = named.map((m, i) => {
+    if (i === 0) return 0;
+    const from = named[i - 1]!.end;
+    const gap = norm.slice(from, m.start);
+    const plus = gap.lastIndexOf("+");
+    const mark = plus >= 0 ? plus : Math.max(...["/", "&", "、", ",", "|"].map((c) => gap.lastIndexOf(c)));
+    return mark >= 0 ? from + mark + 1 : m.start;
+  });
+  return named
+    .flatMap((m, i) => (wanted.has(m.group) ? [title.slice(starts[i], starts[i + 1])] : []))
+    .join(" ");
 }
 
 /**
