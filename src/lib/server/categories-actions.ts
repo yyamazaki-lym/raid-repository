@@ -1215,6 +1215,8 @@ export type ScheduleSnapshotResult = {
   cleanedCandidates: number;
   /** 登録してあるシートのうち、読めなかった数 (2026-12-23)。 */
   failedSheets?: number;
+  /** シートに出欠が 1 つも無く、保存してある出欠を残した日の数 (2026-12-29)。 */
+  keptAttendances?: number;
 };
 
 /**

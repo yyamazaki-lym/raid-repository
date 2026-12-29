@@ -21,6 +21,7 @@ import {
 } from "@/lib/discord-interactions";
 import {
   DISCORD_ID_RE,
+  attendanceLooksUnreadable,
   getJstHour,
   isUnanswered,
   jstDayKey,
@@ -227,6 +228,8 @@ async function fetchMemberNames(): Promise<string[]> {
 export async function buildReminderPreviews(opts?: {
   /** 何日前を見るか。省略時は設定値。 */
   leadDays?: number;
+  /** 同期式のシートの読み方 (何日か分を見る呼び出しが、1 度だけ取るために渡す)。 */
+  readSheet?: () => ReturnType<typeof fetchScheduleFresh>;
 }): Promise<ReminderPreview[]> {
   const [leadRaw, mapRaw, excludedRaw] = await Promise.all([
     fetchAppSetting(REMINDER_LEAD_DAYS_KEY),
@@ -247,7 +250,7 @@ export async function buildReminderPreviews(opts?: {
     mode === "native"
       ? await collectFromNative(targetMs)
       : mode === "sync"
-        ? await collectFromSync(targetDayKey)
+        ? await collectFromSync(targetDayKey, opts?.readSheet ?? fetchScheduleFresh)
         : [];
 
   // 誰に飛ぶかの決定は純粋関数 (attendance-reminder-core) に委譲する。
@@ -287,12 +290,20 @@ type Collected = {
  *
  * 2026-12-23: 保存済みの HTML ではなく、その場で取った表を見る。描画用のキャッシュは
  * 最長 24 時間前の表も返すので、回答済みの人にメンションを飛ばしうる (取り消せない)。
- * 取れなければ今までどおり対象なし (skipped) にする。
+ * 取れなければ今までどおり対象なし (skipped) にする。日付は読めても出欠の欄を
+ * 読めていないときも同じ (`attendanceLooksUnreadable`)。
  */
-async function collectFromSync(targetDayKey: string): Promise<Collected[]> {
-  const result = await fetchScheduleFresh();
+async function collectFromSync(
+  targetDayKey: string,
+  readSheet: () => ReturnType<typeof fetchScheduleFresh>,
+): Promise<Collected[]> {
+  const result = await readSheet();
   if (!result.ok) return [];
   const { users, sessions } = result.data;
+  if (attendanceLooksUnreadable(sessions, Date.now())) {
+    console.warn("[attendance-reminder] シートの出欠の欄を読めていないので、催促しない");
+    return [];
+  }
   // 対象日 (JST 暦日) の候補行。確定 (DECISION) / 候補 (CANDIDATE) の
   // どちらも催促対象にする — 候補日こそ入力が要るため。
   const session = sessions.find(
@@ -543,10 +554,15 @@ export async function dispatchAttendanceReminder(input: {
   type Candidate = { lead: number; preview: ReminderPreview; marker: string };
   const candidates: Candidate[] = [];
   let lastReason = "対象の開催予定なし";
+  // 2026-12-29: 同期式のシートは、1 回の実行で 1 度だけ取る。日ごとに取りに行くと、
+  // 1 日分だけ失敗したときに、その日の送信済みの印が書き換えで落ち、次の回に同じ人へ
+  // もう一度メンションしていた。取れなければ、どの日の分も送らない (印も変えない)。
+  let sheet: ReturnType<typeof fetchScheduleFresh> | null = null;
+  const readSheet = () => (sheet ??= fetchScheduleFresh());
   for (const lead of reminderLeadDaysToTry(cadence, leadDays)) {
     let previews: ReminderPreview[];
     try {
-      previews = await buildReminderPreviews({ leadDays: lead });
+      previews = await buildReminderPreviews({ leadDays: lead, readSheet });
     } catch (e) {
       // RD-2 (2026-12-08 監査): 読めなかったのを「対象なし」(skipped) に
       // しない。route は ok:false を cron の error として記録する。

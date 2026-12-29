@@ -211,6 +211,8 @@ export const ja = {
     snapshotCleanup: "/ 無くなった日の片付け",
     snapshotFailedSheets: (n: number) =>
       `登録してあるシートのうち ${n} 枚を読めませんでした。その分は次の自動の保存 (毎日 21:50) でもう一度読みます。`,
+    snapshotKept: (n: number) =>
+      `${n} 日は、シートの側に出欠が 1 つもありませんでした。前に保存した出欠を残しています (出欠の欄を読めていないかもしれません。TOP の表と見比べてください)。`,
     snapshotNote:
       "登録してあるシートの確定の日を、出欠ごと保存します (候補の日は保存しません)。保存した後で候補に戻した日と、日をずらす・消すでシートから無くなったこれからの日は、保存した分も片付けます。",
     excludedCountBefore: "除外中:",
@@ -1334,6 +1336,8 @@ export const en: SettingsMessages = {
     snapshotCleanup: "/ removed dates cleaned up",
     snapshotFailedSheets: (n) =>
       `${n} registered ${plural(n, "sheet")} could not be read. They are read again at the next automatic save (daily at 21:50 JST).`,
+    snapshotKept: (n) =>
+      `${n} ${plural(n, "date")} had no attendance on the sheet, so the attendance saved earlier was kept (the attendance cells may not be readable; compare with the table on the home page).`,
     snapshotNote:
       "Saves the confirmed dates of every registered sheet, including attendance (candidate dates are not saved). Dates that were set back to candidate, and upcoming dates that were moved or deleted on the sheet, are removed from the saved history as well.",
     excludedCountBefore: "Excluded:",

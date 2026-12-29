@@ -10,7 +10,8 @@
  *   2. 切り替えた後の掃除で、別のシートの過ぎた行を消さない・書き換えない
  *   3. シートから無くなったこれからの日を片付ける (手入力の Logs・手で作った行・
  *      外した日・読めなかったシートの行は残す)
- *   4. 読み取りの失敗では、書かず・消さない
+ *   4. 読み取りの失敗では、書かず・消さない。出欠の欄だけ読めないときは、保存してある
+ *      出欠を空で上書きしない (2026-12-29)
  *   5. 対照: 決まりを 1 つずつ外した写しでは、2・3 の結果が変わる
  * を固定する。
  *
@@ -225,7 +226,7 @@ try {
     check("確定の日だけを保存する", r.dates, [raw("2026-12-30"), raw("2027-01-03")]);
     check("行に、どのシートの行かを付ける", r.dates.map((d) => r.rows[d].sheet_key), [keyA, keyB]);
     check("出欠は名前で持つ", r.rows[raw("2026-12-30")].attendances, { アゼム: "◯", エメト: "×" });
-    check("件数", r.result, { ok: true, scanned: 2, inserted: 2, updated: 0, cleanedCandidates: 0, failedSheets: 0 });
+    check("件数", r.result, { ok: true, scanned: 2, inserted: 2, updated: 0, keptAttendances: 0, cleanedCandidates: 0, failedSheets: 0 });
     check("印は URL の key をそのまま含まない", /AAAA/.test(keyA) || keyA.length !== 16, false);
     check(
       "同じシートの URL の書き方の違いでは、印が変わらない",
@@ -327,6 +328,28 @@ try {
       check(`${name}を読めなければ、書かず・消さない`, [r.result.ok, r.log.length], [false, 0]);
     }
     check("URL が無ければ失敗", (await run({ active: "", registered: [], sheets: {} })).result.reason, "no-url");
+    // 名前の列か出欠の欄だけ読めない (日付は読める)。
+    const SAVED = { attendances: { アゼム: "◯", エメト: "×" }, user_names: ["アゼム", "エメト"], sheet_key: keyA };
+    const held = [row("2026-12-27", { set: SAVED }), row("2026-12-28", { set: { ...SAVED, sheet_key: null } }), row("2026-12-29", { set: { attendances: {}, user_names: [] } })];
+    const days = (att) => [session("2026-12-27", D, att), session("2026-12-28", D, att), session("2026-12-29", D, att), session("2026-12-30", D, att)];
+    const names = (r) => ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30"].map((d) => [r.rows[raw(d)].attendances, r.rows[raw(d)].user_names]);
+    const KEPT = [[SAVED.attendances, SAVED.user_names], [SAVED.attendances, SAVED.user_names]];
+    const noNames = await run({ stored: held, sheets: { [A]: { ok: true, data: { ...sheet(...days({ u1: "◯" })).data, users: [] } } } });
+    check("名前の列を読めないとき、保存してある出欠と名前を残す", names(noNames), [...KEPT, [{}, []], [{}, []]]);
+    check("  └ 残した日の数を返す", [noNames.result.ok, noNames.result.keptAttendances], [true, 2]);
+    const noCells = await run({ stored: held, sheets: { [A]: sheet(...days({})) } });
+    check("出欠の欄を読めないときも同じ", [names(noCells).slice(0, 2), noCells.result.keptAttendances], [KEPT, 2]);
+    const answered = await run({ stored: held, sheets: { [A]: sheet(...days({ u1: "△" })) } });
+    check("  └ 読めた日は、今の出欠に替わる", [names(answered)[0], answered.result.keptAttendances], [[{ アゼム: "△" }, ["アゼム", "エメト"]], 0]);
+    const other = await run({
+      active: B,
+      registered: [A, B],
+      stored: [row("2027-01-05", { set: SAVED })],
+      sheets: { [A]: sheet(), [B]: sheet(session("2027-01-05", D, {})) },
+    });
+    check("  └ 別のシートの出欠は引き継がない", [other.rows[raw("2027-01-05")].sheet_key, other.rows[raw("2027-01-05")].attendances, other.result.keptAttendances], [keyB, {}, 0]);
+    const route = read("src/app/api/cron/snapshot-schedule/route.ts");
+    check("  └ 自動処理の記録は「一部」", /result\.keptAttendances > 0 \? \[[^\]]*\] : \[\]\),\s*\];\s*await recordCronRun\(\s*"snapshot-schedule",\s*partly\.length > 0 \? "partial" : "ok",/.test(route), true);
   }
 
   console.log("5. 対照 (決まりを外した写し)");
@@ -359,7 +382,7 @@ try {
     check("保存と催促の取得は、保存済みの HTML を使わない", /await loadScheduleHtml\(url\)/.test(fresh) && !/scheduleHtmlSwr|fetchHtmlOrNull/.test(fresh), true);
     check("  └ 無効な key のページ (HTTP 200) は失敗にする", /return r\.ok \? parseSheetHtml\(r\.value\) :/.test(fresh) && /function parseSheetHtml\([^)]*\)[^{]*\{\s*if \(isMissingSchedulePage\(html\)\) return \{ ok: false,/.test(next), true);
     const reminder = read("src/lib/server/attendance-reminder.ts");
-    check("催促の対象は、その場で取った表から決める", /async function collectFromSync\([^)]*\)[^{]*\{\s*const result = await fetchScheduleFresh\(\);/.test(reminder), true);
+    check("催促の対象は、その場で取った表から決める", /collectFromSync\(targetDayKey, opts\?\.readSheet \?\? fetchScheduleFresh\)/.test(reminder) && /async function collectFromSync\([\s\S]{0,160}?\{\s*const result = await readSheet\(\);/.test(reminder) && !/fetchScheduleRaw\(\)[\s\S]{0,200}?collectFromSync/.test(reminder), true);
     check("表示: 別のシートの行を、表示中のシートの行の証拠にしない", /fromOtherSheet: s\.sheetKey !== null && sheetKey !== null && s\.sheetKey !== sheetKey,/.test(next), true);
     const stored = read("src/lib/server/discord-schedule.ts");
     check("表示: 列が無い DB では、列なしで読み直す", /if \(res\.error\?\.code === "42703"\) res = await read\(BASE_COLUMNS\);/.test(stored), true);
