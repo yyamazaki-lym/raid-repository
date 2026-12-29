@@ -71,6 +71,7 @@ function makeFight(i, ultimate) {
     name: ultimate ? "Dragonsong's Reprise" : "Zeromus",
     kill: false,
     fightPercentage: Math.round((100 - (i % 100)) * 100) / 100,
+    bossPercentage: ultimate ? Math.round(((i * 7919) % 10000)) / 100 : null,
     lastPhase: ultimate ? phases : null,
     encounterId: ultimate ? 1065 : 1081,
     difficulty: 100,

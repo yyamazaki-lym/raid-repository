@@ -239,7 +239,7 @@ async function categoriesPracticedIn(db: Db, week: RaidWeek): Promise<CategoryMe
 /** 集計に要る列だけ読む (明細の表示用の重い列は読まない)。 */
 // 2026-10-07: report_start_ms を追加 (ログ合計 `totalLogMs` がログの開始を使う)。
 const FIGHT_COLUMNS =
-  "report_code, fight_id, session_date, kill, fight_percentage, last_phase, encounter_id, deaths, start_ms, end_ms, report_start_ms";
+  "report_code, fight_id, session_date, kill, fight_percentage, boss_percentage, last_phase, encounter_id, deaths, start_ms, end_ms, report_start_ms";
 
 async function buildCategoryMessage(
   db: Db,
@@ -261,6 +261,7 @@ async function buildCategoryMessage(
     name: null,
     kill: r.kill === true,
     fightPercentage: normalizePercentage(numberOrNull(r.fight_percentage)),
+    bossPercentage: normalizePercentage(numberOrNull(r.boss_percentage)),
     lastPhase: numberOrNull(r.last_phase),
     encounterId: numberOrNull(r.encounter_id),
     difficulty: null,

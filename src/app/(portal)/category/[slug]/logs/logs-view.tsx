@@ -38,12 +38,12 @@ import {
   floorTextToneClass,
   floorToneClass,
   formatFightDuration,
-  formatPercentage,
   isClearFight,
   observedPhaseCount,
   percentageToneClass,
   phaseTextToneClass,
   phaseToneClass,
+  phaseBoundaries,
   progressTimeline,
   pullBreakdown,
   summarize,
@@ -100,6 +100,7 @@ import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { DayRow, type DayAnalysis } from "@/components/portal/logs/day-row";
 import { pullAnchorId } from "@/components/portal/logs/pull-row";
+import { remainingLabel } from "@/components/portal/logs/remaining-label";
 import { onShowPull, type ShowPullDetail } from "@/lib/portal-commands";
 import { FailedList } from "@/components/portal/logs/failed-list";
 import { OffsetDialog } from "@/components/portal/logs/offset-dialog";
@@ -476,6 +477,24 @@ export function LogsView({
   }, [countedFights, floors, manualDays]);
   // バーを区切る区間数 = 層数 (零式) / フェーズ数 (絶)。
   const segmentCount = floors ? floors.floorCount : phaseCount;
+  // 境目の縦線の位置 (バーの左からの %)。層は等分、絶は戦闘全体の中での実際の位置
+  // (2026-12-29。フェーズの重みは同じではない。分からない境目には引かない)。
+  const barMarks = useMemo(
+    () =>
+      floors
+        ? Array.from(
+            { length: Math.max(0, floors.floorCount - 1) },
+            (_, i) => ((i + 1) / floors.floorCount) * 100,
+          )
+        : phaseBoundaries(summary.phaseScale, phaseCount),
+    [floors, summary.phaseScale, phaseCount],
+  );
+  const totalBest = remainingLabel(
+    m,
+    showPhase,
+    summary.bestPercentage,
+    summary.bestBossPercentage,
+  );
   // 死亡数の列を確保するか (1 pull も取得できていないカテゴリでは幅を取らない)。
   const anyDeaths = useMemo(
     () => tierFights.some((f) => f.deaths !== null),
@@ -852,9 +871,11 @@ export function LogsView({
       showPhase,
       duplicateOf,
       filterManualToSegment(manualDays, floors, showPhase, segment),
+      summary.phaseScale,
     ).days;
   }, [
     summary.days,
+    summary.phaseScale,
     tierFights,
     floors,
     floorFilter,
@@ -1717,18 +1738,19 @@ export function LogsView({
                       return maxIdx > 0 ? floorLabel(floors, maxIdx, locale) : "—";
                     })()
                   : summary.bestPercentage !== null
-                    ? m.logs.hpLeft(formatPercentage(summary.bestPercentage))
+                    ? totalBest.full
                     : "—"
           }
           sub={
             shownTotalClears > 0
               ? undefined
               : showPhase && summary.bestPhase !== null
-                ? m.logs.hpLeft(formatPercentage(summary.bestPercentage))
+                ? totalBest.full
                 : floors
-                  ? m.logs.hpLeft(formatPercentage(summary.bestPercentage))
+                  ? totalBest.full
                   : undefined
           }
+          title={shownTotalClears > 0 ? undefined : totalBest.title}
         />
         <StatCard
           label={floors ? m.logs.statFloorClear(floors.finalFloorLabel) : m.logs.statClear}
@@ -1834,7 +1856,7 @@ export function LogsView({
       )}
 
       {/* A-1: 日ごとの到達度の推移。
-          バーの長さ = その日のベスト到達度 (100 − 残 HP%)。バーが右端に
+          バーの長さ = その日のベスト到達度 (100 − 戦闘全体の残り)。バーが右端に
           届いたらクリア、伸びていく様子がそのまま「進んでいる実感」になる。
           旧実装はバー = pull 数で「量」しか見えず、肝心の「どこまで行けたか」
           が読み取れなかった (2026-08-28 ユーザー指摘)。 */}
@@ -1845,7 +1867,7 @@ export function LogsView({
           </h3>
           <span className="font-mono text-[11px] tracking-[0.12em] text-muted-foreground/70">
             {m.logs.timelineLegend}
-            {segmentCount !== null &&
+            {barMarks.length > 0 &&
               (floors ? m.logs.timelineLegendFloors : m.logs.timelineLegendPhases)}
           </span>
         </div>
@@ -1853,6 +1875,10 @@ export function LogsView({
           {[...timeline]
             .reverse()
             .slice(0, showAllTimeline ? undefined : 10)
+            .map((t) => ({
+              ...t,
+              best: remainingLabel(m, showPhase, t.bestPercentage, t.bestBossPercentage),
+            }))
             .map((t) => (
               <li key={t.date} className="flex items-center gap-1.5 sm:gap-2">
                 {/* 2026-08-30: 10px の灰色一辺倒で読みにくい (実機報告) —
@@ -1874,15 +1900,14 @@ export function LogsView({
                       実機要望「絶も P 毎に線を引いて見やすくできるか」)。
                       バーの上にも乗るよう明色 (border/60 では薄すぎた —
                       2026-08-28 指摘)。 */}
-                  {segmentCount !== null &&
-                    Array.from({ length: segmentCount - 1 }, (_, i) => (
-                      <span
-                        key={i}
-                        className="absolute top-0 h-full w-px bg-foreground/50"
-                        style={{ left: `${((i + 1) / segmentCount) * 100}%` }}
-                        aria-hidden
-                      />
-                    ))}
+                  {barMarks.map((left, i) => (
+                    <span
+                      key={i}
+                      className="absolute top-0 h-full w-px bg-foreground/50"
+                      style={{ left: `${left}%` }}
+                      aria-hidden
+                    />
+                  ))}
                   {/* 2026-09-06 (UI-12): バーの色は到達度を 5 段階スケール
                       (perf-tone.ts) に乗せる。記録更新の日は濃く、それ以外は
                       薄く (旧実装の cyan 濃淡の役割を引き継ぐ)。討伐 = best。 */}
@@ -1909,7 +1934,7 @@ export function LogsView({
                       ? floors
                         ? m.logs.statFloorClear(floors.finalFloorLabel)
                         : m.logs.kill
-                      : m.logs.dayBestTitle
+                      : [m.logs.dayBestTitle, t.best.title].filter(Boolean).join(" — ")
                   }
                 >
                   {/* 残% は値に応じた熱量色 (討伐 = emerald)。層ラベルは
@@ -1939,7 +1964,7 @@ export function LogsView({
                         </span>
                       )}
                       <span className={percentageToneClass(t.bestPercentage)}>
-                        {m.logs.hpLeftCompact(formatPercentage(t.bestPercentage))}
+                        {t.best.compact}
                       </span>
                     </>
                   )}

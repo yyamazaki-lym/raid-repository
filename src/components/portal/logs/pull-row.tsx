@@ -72,7 +72,6 @@ import {
   floorToneClass,
   formatFightDuration,
   formatPartyDps,
-  formatPercentage,
   isClearFight,
   percentageToneClass,
   phaseToneClass,
@@ -90,6 +89,7 @@ import { type ReportVideoLink } from "@/lib/supabase/fflogs-fights";
 import { isBeforeVideoStart, videoSecondsForPull } from "@/lib/video-sync";
 import { PhaseSpanBar } from "./phase-span-bar";
 import { PullDetailPanel } from "./pull-detail-panel";
+import { remainingLabel } from "./remaining-label";
 import { videoName } from "./video-link";
 import { APP_TIME_ZONE } from "@/lib/app-timezone";
 
@@ -311,6 +311,7 @@ export function PullRow({
         // 零式・絶で同じ幅)。
         const resultWidth = "w-[4.25rem]";
         // kill は層を問わず CLEAR 表記 (最終層 = 濃い緑 / 他層 = 淡い緑)。
+        const remaining = remainingLabel(m, showPhase, fight.fightPercentage, fight.bossPercentage);
         const resultChip = fight.kill ? (
           <span
             className={
@@ -325,10 +326,10 @@ export function PullRow({
         ) : (
           <span
             className={`${resultWidth} shrink-0 rounded-sm bg-secondary/50 px-1 py-0.5 text-center font-mono text-[11px] whitespace-nowrap tabular-nums`}
+            title={remaining.title}
           >
-            <span className={percentageToneClass(fight.fightPercentage)}>
-              {m.logs.hpLeftCompact(formatPercentage(fight.fightPercentage))}
-            </span>
+            {/* 色は戦闘全体の残りで決める (P1 のボスを削っただけで「討伐寸前」にしない)。 */}
+            <span className={percentageToneClass(fight.fightPercentage)}>{remaining.compact}</span>
           </span>
         );
         // 2026-09-03: 残 HP% の横に PT 合計 DPS と死亡数 (取得済みの pull のみ)。

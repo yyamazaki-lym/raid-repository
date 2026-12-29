@@ -8,7 +8,8 @@
  * 見え方が同時にずれるので、境界を固定しておく。
  *
  * 重点:
- *   - 区間モデルがあるとき「突破済み区間数 + 現在区間の削り」になること
+ *   - 層のあるコンテンツで「突破済みの層数 + いまの層の削り」になること
+ *   - 絶は戦闘全体の残りだけで決まり、フェーズの数で割らないこと (2026-12-29)
  *   - 区間が取れない pull を **最も浅い区間**に倒すこと (過大にしない)
  *   - 層モデルで **最終層以外の討伐は 100 にしない** こと
  *     (消化で 1 層を倒した pull が 100 になると箱列が緑に埋まる)
@@ -81,6 +82,14 @@ try {
     filterToFloorCluster,
     pullSpanByReport,
     totalLogMs,
+    phaseScale,
+    wholeRemaining,
+    phaseBoundaries,
+    bestReachOf,
+    shownRemaining,
+    summarize,
+    progressTimeline,
+    observedPhaseCount,
   } = mod;
 
   console.log("到達度の計算式 (progressValue)");
@@ -200,6 +209,7 @@ try {
     name: null,
     kill: o.kill ?? false,
     fightPercentage: o.pct ?? null,
+    bossPercentage: o.boss ?? null,
     lastPhase: o.phase ?? null,
     encounterId: o.enc ?? null,
     difficulty: null,
@@ -259,18 +269,68 @@ try {
   );
 
   console.log("\nフェーズモデル (絶)");
-  // 層マップが無いコンテンツでは lastPhase が区間になる。
+  // 2026-12-29: 絶の % は戦闘全体の残りなので、フェーズの数で割らない (前は P3 で
+  // 残 50% を (2 + 0.5) / 7 = 35.7% としていた)。
   check(
-    "P3 で残 50% (全 7 フェーズ)",
-    Math.round(
-      pullProgress(fight({ enc: null, phase: 3, pct: 50 }), null, 7) * 100,
-    ) / 100,
-    Math.round(((3 - 1 + 0.5) / 7) * 100 * 100) / 100,
+    "P3 で全体の残 50% は 50 (フェーズの数で割らない)",
+    pullProgress(fight({ enc: null, phase: 3, pct: 50 }), null, 7),
+    50,
   );
   check(
     "討伐は 100",
     pullProgress(fight({ enc: null, phase: 7, kill: true }), null, 7),
     100,
+  );
+
+  // 2026-12-29: FFLogs の画面から写した本物の値 [フェーズ, ボスの残り, 戦闘全体の残り]。
+  console.log("\n戦闘全体の残りと、そのフェーズのボスの残り HP");
+  const r2 = (v) => (v === null ? null : Math.round(v * 100) / 100);
+  const pullsOf = (rows) => rows.map(([phase, boss, pct], i) => fight({ fightId: i + 1, phase, boss, pct, enc: 1079 }));
+  const FRU = pullsOf([
+    [1, 1.71, 90.17], [4, 2.57, 40.25], [3, 43.79, 58.75], [5, 73.88, 29.55], [3, 72.13, 64.42],
+    [5, 68.23, 27.29], [1, 58.8, 95.88], [2, 19.51, 73.9], [4, 0.01, 40], [4, 11.23, 41.12],
+  ]);
+  const TOP = pullsOf([
+    [5, 85.43, 46.35], [5, 85.98, 46.49], [2, 58.99, 85.89], [1, 55.74, 95.57], [3, 0.34, 60.06], [5, 59.22, 39.8],
+    [2, 60.49, 86.04], [1, 7.61, 90.76], [1, 15.2, 91.52], [2, 57.47, 85.74], [2, 18.43, 81.84], [3, 33.39, 66.67],
+  ]);
+  const DSR = pullsOf([
+    [1, 60.84, 97.06], [1, 52.83, 96.46], [1, 49.62, 96.22], [2, 98.38, 89.59], [2, 78.95, 84.73], [2, 66.42, 81.6], [2, 48.36, 77.09],
+  ]);
+  for (const [name, list] of [["絶もうひとつの未来", FRU], ["絶オメガ", TOP], ["絶竜詩", DSR]]) {
+    const scale = phaseScale(list);
+    const worst = Math.max(
+      ...list.filter((f) => scale.get(f.lastPhase).slope !== null).map((f) => Math.abs(wholeRemaining(scale, f.lastPhase, f.bossPercentage) - f.fightPercentage)),
+    );
+    check(`${name}: フェーズの中は直線 (当てた値との差が 0.02 以内)`, worst < 0.02, true);
+  }
+  {
+    const scale = phaseScale(FRU);
+    const span = (p) => [100, 0].map((b) => Math.round(wholeRemaining(scale, p, b)));
+    check("フェーズの範囲 (P1 100〜90 / P3 70〜50 / P4 50〜40 / P5 40〜0)", [1, 3, 4, 5].map(span), [[100, 90], [70, 50], [50, 40], [40, 0]]);
+    // P2 は 1 本しか無いので直線を当てられない。次のフェーズの入口 (70) から境目を出す。
+    check("境目の縦線は実際の位置 (等分ではない)。分からない境目は引かない", phaseBoundaries(scale, 5).map((v) => Math.round(v)), [10, 30, 50, 60]);
+    check("  P1 と P3 しか取れていなければ、分かる分だけ", phaseBoundaries(phaseScale(FRU.filter((f) => f.lastPhase === 1)), 5).map((v) => Math.round(v)), [10]);
+    check("  層のコンテンツ・ボスの残りが 1 本も無いとき", [phaseBoundaries(null, 5), phaseBoundaries(phaseScale(FRU.map((f) => ({ ...f, bossPercentage: null }))), 5)], [[], []]);
+    check("残りが分からなければ、そのフェーズに着いたところとみなす", r2(wholeRemaining(scale, 5, null)) >= 39.9, true);
+    check("直線を当てられないフェーズは、そこで終わった pull のいちばん手前", wholeRemaining(scale, 2, 50), 73.9);
+    check("1 本も無いフェーズは、前のフェーズのいちばん奥", wholeRemaining(scale, 6, 30), 27.29);
+    check("フェーズが分からなければ null", wholeRemaining(scale, null, 30), null);
+    // 討伐の pull は、FFLogs が残りを返さないことがある (0 や null が混ざる)。一覧の SQL も除いている。
+    check("討伐の pull は位置の計算に入れない", [...phaseScale([...FRU, { ...FRU[0], kill: true, lastPhase: 5, fightPercentage: 0, bossPercentage: 50 }])], [...scale]);
+
+    const s = summarize(FRU, null, true);
+    check("ベストは FFLogs の「68% P5」の pull", [s.bestPhase, s.bestPercentage, s.bestBossPercentage], [5, 27.29, 68.23]);
+    const tl = progressTimeline(s.days, null, observedPhaseCount(FRU));
+    check("最高到達は 73% (前は 95%)", [r2(tl[0].progress), tl[0].bestBossPercentage], [72.71, 68.23]);
+    check("零式にはボスの残りを出さない", summarize(tierFights, floors).bestBossPercentage, null);
+  }
+  check("同じ全体の残りなら、ボスの残りが少ないほう", bestReachOf([{ segment: 5, pct: 40, boss: 80 }, { segment: 5, pct: 40, boss: 30 }, { segment: 5, pct: 40, boss: null }]), { pct: 40, boss: 30 });
+  check("浅いフェーズは、ボスの残りが少なくても選ばない", bestReachOf([{ segment: 1, pct: 90.17, boss: 1.71 }, { segment: 5, pct: 27.29, boss: 68.23 }]), { pct: 27.29, boss: 68.23 });
+  check(
+    "出す値: 絶はボスの残り / 取れていなければ全体と分かる印 / 零式は今までどおり / どちらも無い",
+    [shownRemaining(true, 27.29, 68.23), shownRemaining(true, 27.29, null), shownRemaining(false, 58.15, 16.31), shownRemaining(true, null, null)],
+    [{ pct: 68.23, whole: false }, { pct: 27.29, whole: true }, { pct: 58.15, whole: false }, { pct: null, whole: false }],
   );
 
   console.log("\nレポートごとの最初と最後の pull (pullSpanByReport、2026-10-02)");

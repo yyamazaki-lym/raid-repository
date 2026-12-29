@@ -43,6 +43,15 @@ export const ja = {
     kill: "討伐",
     hpLeft: (pct: string) => `残 ${pct}`,
     hpLeftCompact: (pct: string) => `残${pct}`,
+    // 2026-12-29: 絶でフェーズと並べる「残」は、そのフェーズのボスの残り HP (FFLogs の
+    // 画面と同じ)。取れていない pull は戦闘全体の残りだと分かるように書き分ける。
+    // ⚠ 幅は残の列 (4.25rem) に収まる長さにする。
+    hpLeftWhole: (pct: string): string => `全体の残 ${pct}`,
+    hpLeftWholeCompact: (pct: string): string => `全体${pct}`,
+    hpLeftBossTitle: (whole: string): string =>
+      `そのフェーズのボスの残り HP (戦闘全体では残 ${whole})`,
+    hpLeftWholeTitle:
+      "戦闘全体の残り (このログは、そのフェーズのボスの残り HP をまだ取れていません)",
     statClear: "クリア",
     statFloorClear: (floor: string) => `${floor}クリア`,
     clearCount: (n: number) => `${n} 回`,
@@ -627,7 +636,7 @@ export const ja = {
     buttonTitle: "FFLogs にログが無い日の分を手動で足す",
     titleNew: "手動の記録を足す",
     titleEdit: "手動の記録を直す",
-    desc: "ACT が使えず FFLogs にログが無い日の分を、日の要約で足します。総 pull・層ごとの pull・練習日数・ログ合計・到達度・討伐数に入ります。戦闘時間・ワイプ原因・最速討伐・ノーデスには入りません。",
+    desc: "ACT が使えず FFLogs にログが無い日の分を、日の要約で足します。総 pull・層ごとの pull・練習日数・ログ合計・到達度・討伐数に入ります。戦闘時間・ワイプ原因・最速討伐・ノーデスには入りません。残% は、その層・フェーズのボスの残り HP を入れます。",
     dateLabel: "練習日",
     segmentsLabel: "区間ごとの pull",
     segmentFloor: "層",
@@ -878,6 +887,11 @@ export const en: LogsMessages = {
     kill: "Kill",
     hpLeft: (pct) => `HP ${pct}`,
     hpLeftCompact: (pct) => `HP ${pct}`,
+    hpLeftWhole: (pct) => `HP ${pct} overall`,
+    hpLeftWholeCompact: (pct) => `all ${pct}`,
+    hpLeftBossTitle: (whole) => `Boss HP left in that phase (${whole} left of the whole fight)`,
+    hpLeftWholeTitle:
+      "HP left of the whole fight (the boss HP of that phase has not been fetched for this log yet)",
     statClear: "Clears",
     statFloorClear: (floor) => `${floor} clears`,
     clearCount: (n) => `${n}`,
@@ -1379,7 +1393,7 @@ export const en: LogsMessages = {
     buttonTitle: "Add a day that has no log on FFLogs",
     titleNew: "Add a manual record",
     titleEdit: "Edit the manual record",
-    desc: "For a day you couldn't run ACT and have no FFLogs log, add a summary of the day. It counts toward total pulls, pulls per floor, practice days, log total, progress and clears. It does not count toward combat time, wipe causes, fastest clear or deathless clears.",
+    desc: "For a day you couldn't run ACT and have no FFLogs log, add a summary of the day. It counts toward total pulls, pulls per floor, practice days, log total, progress and clears. It does not count toward combat time, wipe causes, fastest clear or deathless clears. For HP%, enter the HP left on the boss of that floor or phase.",
     dateLabel: "Practice day",
     segmentsLabel: "Pulls per segment",
     segmentFloor: "Floor",

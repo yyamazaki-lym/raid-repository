@@ -301,6 +301,7 @@ function fight(code, id, startS, durS, extra = {}) {
     name: "Futures Rewritten",
     kill: false,
     fight_percentage: 60,
+    boss_percentage: null,
     last_phase: 2,
     difficulty: 100,
     encounter_id: 1079,
@@ -337,6 +338,7 @@ const NIGHT_FIGHTS = [
   fight(A, 2, 600, 420, { death_events: [], phase_transitions: [{ id: 1, t: 0 }], deaths: 0 }),
   fight(A, 3, 1200, 480, {
     fight_percentage: 5550,
+    boss_percentage: 2775,
     deaths: 2,
     death_events: [
       { t: 65432, job: "WhiteMage", ability: "Cyclonic Break", id: 40144, ja: "サイクロニックブレイク" },
@@ -366,6 +368,7 @@ const NIGHT_FIGHTS = [
   fight(A, 6, 3000, 620, {
     kill: true,
     fight_percentage: 0,
+    boss_percentage: 0.01,
     last_phase: 5,
     death_events: [{ t: 500000, job: "Bard", ability: "Paradise Regained" }],
   }),
@@ -556,6 +559,7 @@ try {
     kill: false,
     lastPhase: 2,
     fightPercentage: 55.5,
+    bossPercentage: 27.75,
     partyDps: 150000,
     deaths: 2,
     deathEvents: [
@@ -610,6 +614,11 @@ try {
     [true, 0, null, 1],
   );
   check(
+    "ボスの残り HP: 討伐は 0、取れていない pull は null (戦闘全体の残りで埋めない)",
+    [p1.get(`${A}:6`).bossPercentage, p1.get(`${A}:1`).bossPercentage],
+    [0, null],
+  );
+  check(
     "5 本目: 数値が文字列で来ても読む (numeric / bigint)",
     [p1.get(`${A}:5`).fightPercentage, p1.get(`${A}:5`).startedAt, p1.get(`${A}:5`).durationSeconds],
     [33.3, "2026-12-20T12:40:00.000Z", 510],
@@ -631,7 +640,7 @@ try {
   check(
     "選ぶ列に、内部の ID・レポートの開始を入れない",
     main1.columns,
-    "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms",
+    "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms",
   );
   const r2a = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", from: "2026-12-01", to: "2026-12-19" }));
   check(
@@ -929,6 +938,7 @@ try {
         ...f,
         last_phase: twin.last_phase,
         fight_percentage: twin.fight_percentage,
+        boss_percentage: twin.boss_percentage,
         deaths: twin.deaths,
         death_events: twin.death_events,
         phase_transitions: twin.phase_transitions,
@@ -945,6 +955,7 @@ try {
     kills: 1,
     bestLastPhase: 5,
     bestFightPercentage: 0,
+    bestBossPercentage: 0,
     totalMinutes: 47,
     phaseReachCounts: { 1: 6, 2: 6, 3: 2, 4: 1, 5: 1 },
   };
@@ -955,6 +966,7 @@ try {
     kills: 0,
     bestLastPhase: 2,
     bestFightPercentage: 60,
+    bestBossPercentage: null,
     totalMinutes: 3,
     phaseReachCounts: { 1: 1, 2: 1 },
   };
@@ -975,7 +987,7 @@ try {
   check(
     "日ごとの集計で選ぶ列に、pull の鍵 (レポートと番号) がある",
     r8.requests.filter((q) => q.table === "fflogs_fights" && !isDupCheck(q)).map((q) => q.columns),
-    ["report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms"],
+    ["report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, start_ms, end_ms"],
   );
   const r8raw = await run(aggDb(), sessionsInput(), listPracticeSessionsRaw);
   check(
@@ -1215,7 +1227,7 @@ try {
   // --- 9. 1000 本を超える集計 ---
   console.log("\n9. 集計の口は、pull が 1000 本を超えても全部の日を数える");
   const SESSION_COLUMNS =
-    "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms";
+    "report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, start_ms, end_ms";
   const isSessionRead = (q) => q.table === "fflogs_fights" && q.columns === SESSION_COLUMNS;
   // ヘビー級を 8 日 × 150 本 = 1200 本。1000 本目 (ページの境目) は、新しい方から 7 日目の途中に来る。
   // どの日も最後の 1 本だけが討伐。表には古い順に入れる。
@@ -1249,6 +1261,7 @@ try {
     kills: 1,
     bestLastPhase: 1,
     bestFightPercentage: 60,
+    bestBossPercentage: 0,
     totalMinutes: 600,
     phaseReachCounts: { 1: PER_DAY },
     ...over,
@@ -1518,6 +1531,22 @@ try {
     "対照 8: 直さずに比べる写しでは、34.21% を見落とし、100 倍の値がそのまま出る",
     pctOf(await run(mixedPct(), "m9s", getProgressSummaryRawPct)),
     [55.5, [55.5, 5000]],
+  );
+
+  // (4) ボスの残り HP は、いちばん先まで進んだ pull のもの (いちばん小さい値ではない)。
+  const bossOf = await run(
+    m9Db([
+      m9Fight(0, 0, { fight_percentage: 90.17, boss_percentage: 1.71, last_phase: 1 }),
+      m9Fight(0, 1, { fight_percentage: 27.29, boss_percentage: 68.23, last_phase: 5 }),
+      m9Fight(1, 0, { fight_percentage: 29.55, boss_percentage: 73.88, last_phase: 5 }),
+    ]),
+    "m9s",
+    getProgressSummary,
+  );
+  check(
+    "ボスの残り HP は、いちばん先まで進んだ pull のもの (P1 の残 1.7% を拾わない)",
+    [bossOf.result[0].bestBossPercentage, bossOf.result[0].recentSessions.map((s) => s.bestBossPercentage)],
+    [68.23, [68.23, 73.88]],
   );
 
   // --- 11. 混ざった別のコンテンツの pull (2026-12-23) ---

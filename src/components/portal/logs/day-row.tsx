@@ -46,6 +46,7 @@ import { requestShowAnalysis } from "@/lib/portal-commands";
 import { type ReportVideoLink } from "@/lib/supabase/fflogs-fights";
 import { PullBoxRow } from "./pull-box-row";
 import { PullRow, pullAnchorId } from "./pull-row";
+import { remainingLabel } from "./remaining-label";
 import { formatSignedOffset, videoName } from "./video-link";
 
 /** その日の、公開中の日次の分析 (「AI の分析」のカードの 1 件)。 */
@@ -113,6 +114,7 @@ export function DayRow({
   // `summarize` が足し込み済み。区間の範囲チップにもここで足す。
   const manual = day.manual;
   const manualSegs: ManualSegment[] = manual?.segments ?? [];
+  const dayBest = remainingLabel(m, showPhase, day.bestPercentage, day.bestBossPercentage);
   const manualLabel = (s: ManualSegment): string => {
     if (floors) {
       const idx = manualSegmentIndex(s, floors, false);
@@ -365,8 +367,9 @@ export function DayRow({
                 "w-[4.5rem] shrink-0 text-center font-mono text-[11px] whitespace-nowrap tabular-nums " +
                 percentageToneClass(day.bestPercentage)
               }
+              title={dayBest.title}
             >
-              {m.logs.hpLeftCompact(formatPercentage(day.bestPercentage))}
+              {dayBest.compact}
             </span>
           )}
         </span>

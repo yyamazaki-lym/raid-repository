@@ -136,12 +136,9 @@ export async function notifyLogsEvents(input: {
 type Db = ReturnType<typeof createSupabaseServiceRoleClient>;
 
 /**
- * いまの到達度。最深フェーズは `last_phase` の最大、残 HP% は**その最深
- * フェーズの pull だけ**の最小を採る。
- *
- * フェーズを絞らずに最小の残 HP% を採ると、浅いフェーズで粘った pull
- * (P2 で 1% など) が「ベスト」になってしまい、フェーズが進んでも
- * 「後退」と判定される。
+ * いまの到達度。最深フェーズは `last_phase` の最大、残りは**その最深フェーズの
+ * pull だけ**から、戦闘全体の残りが最小の 1 本を採る (文面に出すボスの残り HP も
+ * 同じ 1 本から)。
  *
  * `last_phase` が 1 つも取れていないカテゴリ (零式で層情報だけの古いログ)
  * では最深フェーズが null になり、残 HP% は全 pull の最小になる。この場合
@@ -178,7 +175,7 @@ async function readSnapshot(
 
   let pctQuery = db
     .from("fflogs_fights")
-    .select("fight_percentage")
+    .select("fight_percentage, boss_percentage, kill")
     .eq("category_id", categoryId)
     .not("fight_percentage", "is", null)
     .order("fight_percentage", { ascending: true })
@@ -189,16 +186,21 @@ async function readSnapshot(
     console.warn("[logs-notify] percentage read failed:", pctRes.error.message);
     return null;
   }
-  const raw =
-    ((pctRes.data ?? []) as Array<{ fight_percentage: number | null }>)[0]
-      ?.fight_percentage ?? null;
+  const best = (
+    (pctRes.data ?? []) as Array<{
+      fight_percentage: number | null;
+      boss_percentage: number | null;
+      kill: boolean | null;
+    }>
+  )[0];
   // 100 倍値で入っている環境があるので読み出し側と同じ正規化をかける。
-  const bestPercentage =
+  const toPercent = (raw: number | null) =>
     raw === null ? null : raw > 100 ? Math.min(100, raw / 100) : raw;
 
   return {
     bestPhase,
-    bestPercentage,
+    bestPercentage: toPercent(best?.fight_percentage ?? null),
+    bestBossPercentage: best?.kill === true ? 0 : toPercent(best?.boss_percentage ?? null),
     hasClear: (clearRes.count ?? 0) > 0,
   };
 }

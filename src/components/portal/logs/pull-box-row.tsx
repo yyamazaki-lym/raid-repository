@@ -61,7 +61,6 @@
 import {
   floorLabel,
   formatFightDuration,
-  formatPercentage,
   pullProgress,
   type FightRow,
   type FloorMap,
@@ -69,6 +68,7 @@ import {
 import { PERF_BOX, perfForProgress } from "@/lib/perf-tone";
 import { APP_TIME_ZONE } from "@/lib/app-timezone";
 import { useLocale, useMessages } from "@/lib/i18n/client";
+import { remainingLabel } from "./remaining-label";
 
 export function PullBoxRow({
   fights,
@@ -129,7 +129,7 @@ export function PullBoxRow({
           segment: segmentFull,
           result: f.kill
             ? m.logs.kill
-            : m.logs.hpLeftCompact(formatPercentage(f.fightPercentage)),
+            : remainingLabel(m, showPhase, f.fightPercentage, f.bossPercentage).compact,
           duration: formatFightDuration(
             Math.max(0, Math.round((f.endMs - f.startMs) / 1000)),
           ),

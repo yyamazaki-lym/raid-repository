@@ -11,7 +11,7 @@
  *   - 通知が既定 OFF であること
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -189,7 +189,7 @@ try {
     formatLogsNotifyMessage({
       categoryName: "絶オメガ",
       events: [
-        { kind: "bestUpdate", phase: 5, percentage: 88.5, phaseAdvanced: true },
+        { kind: "bestUpdate", phase: 5, percentage: 44.25, bossPercentage: 88.5, phaseAdvanced: true },
       ],
     }),
     "📈 **絶オメガ** の到達フェーズが更新されました (P5 / 残り 88.5%)",
@@ -199,11 +199,21 @@ try {
     formatLogsNotifyMessage({
       categoryName: "絶オメガ",
       events: [
-        { kind: "bestUpdate", phase: 5, percentage: 12.3, phaseAdvanced: false },
+        { kind: "bestUpdate", phase: 5, percentage: 4.92, bossPercentage: 12.3, phaseAdvanced: false },
       ],
     }),
     "📈 **絶オメガ** のベスト到達が更新されました (P5 / 残り 12.3%)",
   );
+  // 2026-12-29: 絶のフェーズと並べるのは、そのフェーズのボスの残り HP。取れていない
+  // ときは、戦闘全体の残りだと分かるように書く。
+  const best = (over) =>
+    formatLogsNotifyMessage({ categoryName: "X", events: [{ kind: "bestUpdate", phase: 5, percentage: 27.29, bossPercentage: null, phaseAdvanced: false, ...over }] }).split("更新されました")[1];
+  check("ボスの残りが取れていなければ「全体の残り」", best({}), " (P5 / 全体の残り 27.29%)");
+  check("フェーズの無いコンテンツは今までどおり", [best({ phase: null }), best({ phase: 0 })], [" (残り 27.29%)", " (P0 / 残り 27.29%)"]);
+  check("ボスの残りは「前回」と比べない (全体の残りだけで決める)", [
+    detectLogsEvents(snap(5, 27.29), { ...snap(5, 27.29), bestBossPercentage: 68.23 }, 0),
+    detectLogsEvents(snap(5, 30), { ...snap(5, 27.29), bestBossPercentage: 68.23 }, 0)[0].bossPercentage,
+  ], [[], 68.23]);
   check(
     "新レポート + URL",
     formatLogsNotifyMessage({
@@ -220,6 +230,15 @@ try {
       events: [{ kind: "firstClear" }, { kind: "newReport", reports: 1 }],
     }).split("\n").length,
     2,
+  );
+  const server = readFileSync("src/lib/server/logs-notify.ts", "utf8").replace(/\r\n/g, "\n");
+  check(
+    "いまの到達度は、ボスの残り HP も同じ 1 本から読む (討伐は 0)",
+    [
+      /\.select\("fight_percentage, boss_percentage, kill"\)/.test(server),
+      /bestBossPercentage: best\?\.kill === true \? 0 : toPercent\(best\?\.boss_percentage \?\? null\),/.test(server),
+    ],
+    [true, true],
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
