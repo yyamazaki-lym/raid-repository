@@ -407,6 +407,11 @@ export function filterManualToSegment(
  * 重みは FFLogs が公開していないので、**両方の値がある pull から直線を当てて**出す
  * (絶もうひとつの未来・絶オメガ・絶竜詩で、当てた直線と実際の値の差は 0.01 以内)。
  *
+ * ⚠ 幕間で終わった pull は、フェーズの番号が幕間の通し番号 (1) で入っている。絶竜詩の
+ * P4 と P5 の間の幕間 (全体の 30〜25%) が「P1」になり、混ぜると P1 の直線が大きくずれる。
+ * 後のフェーズで終わった pull より全体の残りが少ないものは、そのフェーズの pull では
+ * ないので計算に入れない (2026-12-29、本番の絶竜詩の 15 本で見つけた)。
+ *
  * 使うのは 3 か所: フェーズの境目の縦線 / 手動の記録 (フェーズのボスの残り HP しか
  * 分からない) を pull と同じ物差しに直す / 一覧のカードの SQL
  * (`category_progress_by_day` の phase_scale が同じ計算をする。片方だけ変えないこと)。
@@ -428,8 +433,16 @@ export function phaseScale(
   fights: ReadonlyArray<Pick<FightRow, "kill" | "lastPhase" | "fightPercentage" | "bossPercentage">>,
 ): PhaseScale {
   const byPhase = new Map<number, Array<{ whole: number; boss: number | null }>>();
-  for (const f of fights) {
-    if (f.kill || f.lastPhase === null || f.fightPercentage === null) continue;
+  const wipes = fights.filter((f) => !f.kill && f.lastPhase !== null && f.fightPercentage !== null);
+  const phaseMax = new Map<number, number>();
+  for (const f of wipes) {
+    phaseMax.set(f.lastPhase!, Math.max(phaseMax.get(f.lastPhase!) ?? 0, f.fightPercentage!));
+  }
+  for (const f of wipes) {
+    if (f.lastPhase === null || f.fightPercentage === null) continue;
+    const { lastPhase, fightPercentage } = f;
+    // 境目は 2 つのフェーズで同じ値になるので、丸めのぶん (0.05) は許す。
+    if ([...phaseMax].some(([p, max]) => p > lastPhase && fightPercentage < max - 0.05)) continue;
     const list = byPhase.get(f.lastPhase) ?? [];
     list.push({ whole: f.fightPercentage, boss: f.bossPercentage ?? null });
     byPhase.set(f.lastPhase, list);
@@ -486,12 +499,13 @@ export function phaseBoundaries(scale: PhaseScale | null, phaseCount: number | n
   for (let p = 1; p < phaseCount; p++) {
     const cur = scale.get(p);
     const next = scale.get(p + 1);
-    // そのフェーズのボスが 0% のところ。無ければ、次のフェーズのボスが 100% のところ。
+    // 次のフェーズに着いたところ (そのボスが 100%)。無ければ、このフェーズのボスが 0% の
+    // ところ。先に次を見るのは、1 つのフェーズの中でボスが替わると (絶竜詩の P1)、
+    // このフェーズの直線の終わりが実際の終わりとずれるため。
     const whole =
-      cur?.intercept ??
-      (next && next.slope !== null && next.intercept !== null
+      next && next.slope !== null && next.intercept !== null
         ? next.intercept + next.slope * 100
-        : null);
+        : (cur?.intercept ?? null);
     if (whole === null) continue;
     out.push(Math.max(0, Math.min(100, 100 - whole)));
   }

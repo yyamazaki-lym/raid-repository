@@ -51,7 +51,7 @@ export const ja = {
     hpLeftBossTitle: (whole: string): string =>
       `そのフェーズのボスの残り HP (戦闘全体では残 ${whole})`,
     hpLeftWholeTitle:
-      "戦闘全体の残り (このログは、そのフェーズのボスの残り HP をまだ取れていません)",
+      "戦闘全体の残り (そのフェーズのボスの残り HP は、ログから取れていないか、手動の記録に入っていません)",
     statClear: "クリア",
     statFloorClear: (floor: string) => `${floor}クリア`,
     clearCount: (n: number) => `${n} 回`,
@@ -891,7 +891,7 @@ export const en: LogsMessages = {
     hpLeftWholeCompact: (pct) => `all ${pct}`,
     hpLeftBossTitle: (whole) => `Boss HP left in that phase (${whole} left of the whole fight)`,
     hpLeftWholeTitle:
-      "HP left of the whole fight (the boss HP of that phase has not been fetched for this log yet)",
+      "HP left of the whole fight (the boss HP of that phase is missing from the log or the manual record)",
     statClear: "Clears",
     statFloorClear: (floor) => `${floor} clears`,
     clearCount: (n) => `${n}`,
