@@ -4303,6 +4303,19 @@ LANGUAGE sql STABLE SET search_path = public AS $$
   -- **そのフェーズのボスの残り HP** なので、pull (戦闘全体の残り) と比べる前に直す。
   -- 両方の値がある pull から直線を当てる。TS の `phaseScale` / `wholeRemaining`
   -- (`src/lib/fflogs-progress.ts`) と同じ計算。片方だけ変えないこと。
+  -- 後のフェーズで終わった pull より残りが少ないものは入れない (幕間で終わった pull は、
+  -- 絶竜詩の P4 と P5 の間でも番号が 1 で入っている。理由は TS の説明)。
+  phase_max AS (
+    SELECT f.category_id,
+           f.last_phase AS phase,
+           MAX(f.fight_percentage)::float8 AS whole_max
+      FROM public.fflogs_fights f
+     WHERE f.category_id IS NOT NULL
+       AND f.last_phase IS NOT NULL
+       AND f.fight_percentage IS NOT NULL
+       AND NOT f.kill
+     GROUP BY f.category_id, f.last_phase
+  ),
   phase_scale AS (
     SELECT f.category_id,
            f.last_phase AS phase,
@@ -4315,6 +4328,12 @@ LANGUAGE sql STABLE SET search_path = public AS $$
        AND f.last_phase IS NOT NULL
        AND f.fight_percentage IS NOT NULL
        AND NOT f.kill
+       AND NOT EXISTS (
+             SELECT 1 FROM phase_max pm
+              WHERE pm.category_id = f.category_id
+                AND pm.phase > f.last_phase
+                AND f.fight_percentage::float8 < pm.whole_max - 0.05
+           )
      GROUP BY f.category_id, f.last_phase
   ),
   -- 手動の記録の区間に、戦闘全体の残り (whole) を付ける。残% が無ければ、その

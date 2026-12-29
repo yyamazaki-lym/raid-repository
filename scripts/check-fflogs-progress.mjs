@@ -319,6 +319,16 @@ try {
     // 討伐の pull は、FFLogs が残りを返さないことがある (0 や null が混ざる)。一覧の SQL も除いている。
     check("討伐の pull は位置の計算に入れない", [...phaseScale([...FRU, { ...FRU[0], kill: true, lastPhase: 5, fightPercentage: 0, bossPercentage: 50 }])], [...scale]);
 
+    // 本番の絶竜詩から: P4 と P5 の間の幕間で終わった pull は、番号が 1 で入っている。
+    // P1 の後半 (ボスが替わった後) は、同じ P1 でも別の直線に乗る。
+    const EYES = pullsOf([[1, 1.34, 25.06], [1, 85.05, 29.25], [1, 100, 29.9]]);
+    const SPEAR = pullsOf([[1, 22.88, 90.57], [1, 55.72, 91.39]]);
+    const dsr = phaseScale([...DSR, ...EYES]);
+    check("幕間で終わった pull を P1 の位置に混ぜない", [...dsr], [...phaseScale(DSR)]);
+    check("  混ぜないのは、後のフェーズの pull があるときだけ", phaseScale([...DSR.filter((f) => f.lastPhase === 1), ...EYES]).get(1).min, 25.06);
+    check("  境目が同じ値でも、丸めのぶんは残す", phaseScale(pullsOf([[4, 0.01, 40], [5, 100, 40.04]])).get(4)?.min, 40);
+    check("縦線は次のフェーズの始まりに引く (P1 の中でボスが替わっても 10%)", phaseBoundaries(phaseScale([...DSR, ...EYES, ...SPEAR]), 2).map((v) => Math.round(v)), [10]);
+
     const s = summarize(FRU, null, true);
     check("ベストは FFLogs の「68% P5」の pull", [s.bestPhase, s.bestPercentage, s.bestBossPercentage], [5, 27.29, 68.23]);
     const tl = progressTimeline(s.days, null, observedPhaseCount(FRU));
