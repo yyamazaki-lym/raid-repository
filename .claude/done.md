@@ -44,7 +44,7 @@
   - **XIVAnalysis 連携**: `fflogs-url.ts` に code 抽出と URL 組み立てを集約。動画カードに Analysis バッジ、pull 行にも同バッジ
   - **方針**: 個人 DPS は集計も表示もしない (調査ノート §1-F)。Sheets を正とする過去判断は覆さない (読み取りビューの上乗せのみ)
   - **検証**: `npx tsc --noEmit` / `npm run lint` (新規エラー 0、既存 warning 1 のみ) / `npx next build` pass。純関数 22 ケースを tsx で実測 pass (週境界 / CSV / URL 変換)。**ローカル PG16 に schema.sql を適用 → 新 6 テーブル各 4 policy + publication 反映 + 冪等再適用 + CHECK 実発火 (`javascript:` URL 拒否) + sort_order RPC 連番を実測**
-  - ⚠ **未検収**: 実データでの FFLogs fights 同期 (OAuth 接続済み本番でのみ確認可能) / Google Sheets 実 URL でのカードパース / 非 admin メンバーの消化チェック書き込み。本番デプロイ後にユーザー実機確認が必要
+  - ⚠ **未検収**: 実データでの FFLogs fights 同期 (OAuth 接続済み本番でのみ確認可能) / Google Sheets 実 URL でのカードパース / 非 admin メンバーの消化チェック書き込み。本番デプロイ後にユーザー実機確認が必要 (**2026-12-29 に、消化チェックの書き込みをデモの DB で確かめた**。3 つとも確認済み)
 
 ## HANDOFF から移した完了記録 (2.1 〜 2026-07-12)
 
