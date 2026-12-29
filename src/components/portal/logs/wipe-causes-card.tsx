@@ -13,7 +13,8 @@
 
 import { type WipeCauseCount } from "@/lib/fflogs-fight-detail";
 import { phaseTextToneClass } from "@/lib/fflogs-progress";
-import { useMessages } from "@/lib/i18n/client";
+import { isIntermissionPhase, phaseLabel, phaseName } from "@/lib/fflogs-phase";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import { PERF_BAR, PERF_TEXT } from "@/lib/perf-tone";
 
 /** 環境の行に添える「最後に受けた技」の数。残りは「ほか」にまとめる。 */
@@ -55,6 +56,7 @@ export function WipeCausesCard({
   manualPulls?: number;
 }) {
   const m = useMessages();
+  const locale = useLocale();
   const phaseTotal = phaseCounts.reduce((acc, p) => acc + p.count, 0);
   return (
     <div className="flex h-full flex-col gap-1 rounded-md border border-border/40 bg-secondary/15 px-3 py-2">
@@ -128,7 +130,12 @@ export function WipeCausesCard({
               {phaseCounts.map((p) => (
                 <tr key={p.phase}>
                   <th scope="row" className="py-px pr-2 text-left font-normal">
-                    <span className={phaseTextToneClass(p.phase)}>P{p.phase}</span>
+                    <span
+                      className={phaseTextToneClass(p.phase)}
+                      title={isIntermissionPhase(p.phase) ? phaseName(p.phase, locale) : undefined}
+                    >
+                      {phaseLabel(p.phase, locale)}
+                    </span>
                   </th>
                   <td className="py-px pr-2 text-right text-foreground/80">{p.count}</td>
                   <td className="py-px text-right text-muted-foreground">

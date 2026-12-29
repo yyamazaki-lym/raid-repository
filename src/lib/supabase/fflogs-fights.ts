@@ -10,6 +10,7 @@ import {
   type FightRow,
 } from "@/lib/fflogs-progress";
 import { duplicatePulls, pullKey } from "@/lib/fflogs-duplicate-pulls";
+import { phaseOfRow } from "@/lib/fflogs-phase";
 import {
   asDeathEvents,
   asPhaseTransitions,
@@ -185,7 +186,7 @@ export async function fetchCategoryFights(
   try {
     const supabase = await createClient();
     const columns =
-      "report_code, fight_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, difficulty, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms, report_start_ms";
+      "report_code, fight_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, last_phase_intermission, difficulty, encounter_id, party_dps, deaths, death_events, phase_transitions, phase_intermissions, start_ms, end_ms, report_start_ms";
     const paged = await fetchAllCategoryFightRows(supabase, columns, categoryId);
     if (!paged) return empty;
     const { rows: data, count } = paged;
@@ -197,7 +198,7 @@ export async function fetchCategoryFights(
       // jsonb 列は保存形 (fflogs-fight-detail.ts) のまま来る。形が違う
       // (旧データ / 手で触った) 場合は null 扱いにして表示側を壊さない。
       const deathEvents = asDeathEvents(r.death_events);
-      const transitions = asPhaseTransitions(r.phase_transitions);
+      const transitions = asPhaseTransitions(r.phase_transitions, r.phase_intermissions);
       return {
       reportCode: r.report_code as string,
       fightId: r.fight_id as number,
@@ -210,7 +211,7 @@ export async function fetchCategoryFights(
       bossPercentage: opts?.ultimate
         ? normalizePercentage(numberOrNull(r.boss_percentage))
         : null,
-      lastPhase: numberOrNull(r.last_phase),
+      lastPhase: phaseOfRow(r),
       encounterId: numberOrNull(r.encounter_id),
       difficulty: numberOrNull(r.difficulty),
       partyDps: numberOrNull(r.party_dps),

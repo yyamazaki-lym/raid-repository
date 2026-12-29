@@ -8,7 +8,8 @@
 
 import { type PhaseSpan, formatMs } from "@/lib/fflogs-fight-detail";
 import { phaseBarToneClass } from "@/lib/fflogs-progress";
-import { useMessages } from "@/lib/i18n/client";
+import { phaseLabel } from "@/lib/fflogs-phase";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 
 /**
  * 1 pull のフェーズ滞在バー (2026-09-06 W-2)。区間チップの隣に置く小さな
@@ -16,9 +17,10 @@ import { useMessages } from "@/lib/i18n/client";
  */
 export function PhaseSpanBar({ spans }: { spans: PhaseSpan[] }) {
   const m = useMessages();
+  const locale = useLocale();
   const total = spans.reduce((acc, s) => acc + s.dur, 0);
   if (total <= 0) return null;
-  const label = spans.map((s) => `P${s.id} ${formatMs(s.dur)}`).join(" / ");
+  const label = spans.map((s) => `${phaseLabel(s.id, locale)} ${formatMs(s.dur)}`).join(" / ");
   return (
     <span
       className="flex h-1.5 w-16 shrink-0 overflow-hidden rounded-sm bg-secondary/50"

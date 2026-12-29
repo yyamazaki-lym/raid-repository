@@ -21,6 +21,7 @@
  * `@/` を import しない純モジュール (`scripts/check-video-chapters.mjs`)。
  */
 import { formatClock } from "./fflogs-url";
+import { phaseName } from "./fflogs-phase";
 import {
   floorLabel,
   formatPercentage,
@@ -56,7 +57,7 @@ export function chapterPullLabel(
 ): string {
   let segment = "";
   if (showPhase) {
-    if (fight.lastPhase !== null) segment = `P${fight.lastPhase}`;
+    if (fight.lastPhase !== null) segment = phaseName(fight.lastPhase, locale);
   } else if (floors && fight.encounterId !== null) {
     const floor = floors.byEncounter.get(fight.encounterId);
     if (floor !== undefined) segment = floorLabel(floors, floor, locale);

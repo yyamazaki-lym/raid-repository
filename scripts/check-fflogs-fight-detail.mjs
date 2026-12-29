@@ -8,7 +8,7 @@
  * から確認したフィールド名) に対する契約検証という位置づけ。
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -48,6 +48,9 @@ try {
     ],
     { stdio: "inherit" },
   );
+  // 相対 import に拡張子を補う (tsc は付けないので、そのままでは node が読めない)。
+  const compiled = join(outDir, "fflogs-fight-detail.js");
+  writeFileSync(compiled, readFileSync(compiled, "utf8").replace('from "./fflogs-phase"', 'from "./fflogs-phase.js"'));
   const m = await import(
     pathToFileURL(join(outDir, "fflogs-fight-detail.js")).href
   );

@@ -17,7 +17,7 @@
  * `@/` を import しない (`scripts/check-practice-log-manual.mjs` が単体で
  * コンパイルする)。
  */
-import type { PhaseFirstReach } from "./fflogs-fight-detail";
+import { intermissionsIn, type PhaseFirstReach } from "./fflogs-fight-detail";
 import {
   manualSegmentClears,
   manualSegmentIndex,
@@ -180,8 +180,13 @@ export function phaseFirstReachesWithManual(
   const manualFirst = new Map<number, string>();
   for (const d of manual) {
     const top = Math.max(0, ...d.segments.map((s) => s.phase ?? 0));
-    // P1 は 1 本目で必ず着くので節目にしない (`firstPhaseReaches` と同じ)。
-    for (let p = 2; p <= top; p++) {
+    // P1 は 1 本目で必ず着くので節目にしない (`firstPhaseReaches` と同じ)。ログから
+    // 分かっている幕間 (P4 と P5 の間など) も、手動の日に P5 へ着いていれば越えている。
+    const passed = [
+      ...Array.from({ length: Math.max(0, top - 1) }, (_, i) => i + 2),
+      ...intermissionsIn(reaches.map((r) => r.id)).filter((p) => p < top),
+    ];
+    for (const p of passed) {
       const cur = manualFirst.get(p);
       if (cur === undefined || d.date < cur) manualFirst.set(p, d.date);
     }

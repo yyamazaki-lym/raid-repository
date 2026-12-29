@@ -68,14 +68,15 @@ export function parseFloorParam(
 
 /**
  * URL 値 → フェーズ番号。観測済みのフェーズに無ければ null (= 全フェーズ)。
- * `P2` のように接頭辞つきで貼られることがあるので受け付ける。
+ * `P2` のように接頭辞つきで貼られることがあるので受け付ける。幕間は `4.5` の形
+ * (P4 の後。2026-12-29、`fflogs-phase.ts`)。
  */
 export function parsePhaseParam(
   raw: string | null | undefined,
   phases: ReadonlyArray<number>,
 ): number | null {
   const key = (raw ?? "").trim().toLowerCase().replace(/^p/, "");
-  if (!key || !/^\d+$/.test(key)) return null;
+  if (!key || !/^\d+(\.5)?$/.test(key)) return null;
   const n = Number(key);
   return phases.includes(n) ? n : null;
 }

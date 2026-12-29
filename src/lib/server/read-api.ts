@@ -25,6 +25,7 @@ import {
   summarizeWipe,
 } from "@/lib/fflogs-fight-detail";
 import { buildFloorMap, filterToFloorCluster, normalizePercentage } from "@/lib/fflogs-progress";
+import { phaseOfRow } from "@/lib/fflogs-phase";
 import { buildFflogsReportUrl } from "@/lib/fflogs-url";
 import { isDiscardTag } from "@/lib/logs/pull-note-tags";
 
@@ -154,6 +155,7 @@ type FightRow = {
   fight_percentage: number | null;
   boss_percentage: number | null;
   last_phase: number | null;
+  last_phase_intermission: boolean | null;
   start_ms: number;
   end_ms: number;
 };
@@ -180,7 +182,7 @@ function bossPercentageOf(row: { kill?: unknown; boss_percentage?: unknown }): n
 
 /** 日ごとの集計に要る列 (pull の鍵は、数えない pull を外すのに使う)。 */
 const SESSION_FIGHT_COLUMNS =
-  "report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, start_ms, end_ms";
+  "report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, last_phase_intermission, start_ms, end_ms";
 /** 死亡の集計に要る列。 */
 const DEATH_FIGHT_COLUMNS = "report_code, fight_id, session_date, death_events";
 /** 日ごとの集計の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
@@ -324,9 +326,11 @@ export async function listPracticeSessions(
     }
     session.pulls += 1;
     if (row.kill) session.kills += 1;
-    if (row.last_phase != null) {
-      session.bestLastPhase = Math.max(session.bestLastPhase ?? 0, row.last_phase);
-      for (let phase = 1; phase <= row.last_phase; phase += 1) {
+    // 幕間は「P4 の後の幕間」= 4.5 (`fflogs-phase.ts`)。到達の数はフェーズだけを数える。
+    const reached = phaseOfRow(row);
+    if (reached !== null) {
+      session.bestLastPhase = Math.max(session.bestLastPhase ?? 0, reached);
+      for (let phase = 1; phase <= reached; phase += 1) {
         const key = String(phase);
         session.phaseReachCounts[key] = (session.phaseReachCounts[key] ?? 0) + 1;
       }
@@ -525,6 +529,11 @@ export type PullRecord = {
   startedAt: string | null;
   durationSeconds: number;
   kill: boolean;
+  /**
+   * 到達フェーズ。フェーズの間の幕間で終わった pull は 0.5 を足した値 (4.5 = P4 の後の
+   * 幕間、2026-12-29。前は幕間だけの通し番号の 1 が入り、P1 と区別できなかった)。
+   * `deathEvents[].phase`・`wipe.phase`・`phaseTransitions[].id` も同じ番号。
+   */
   lastPhase: number | null;
   /**
    * 終了時点の **戦闘全体の残り** (0-100)。小さいほど深い。kill は 0。フェーズの
@@ -597,7 +606,7 @@ export type PullRecord = {
 };
 
 const PULL_COLUMNS =
-  "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms";
+  "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, last_phase_intermission, encounter_id, party_dps, deaths, death_events, phase_transitions, phase_intermissions, start_ms, end_ms";
 /** 数えない pull の判定に要る列だけ (`fflogs-duplicate-pulls.ts` の `DuplicateCheckFight`)。 */
 const DUPLICATE_CHECK_COLUMNS = "report_code, fight_id, encounter_id, start_ms, end_ms";
 /** 注釈の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
@@ -837,7 +846,7 @@ export async function listPulls(input: {
     const endMs = numberOrNull(r.end_ms);
     const kill = r.kill === true;
     const deathEvents = asDeathEvents(r.death_events);
-    const transitions = asPhaseTransitions(r.phase_transitions);
+    const transitions = asPhaseTransitions(r.phase_transitions, r.phase_intermissions);
     const wipe = summarizeWipe(deathEvents, transitions, kill);
     const notes = teamNotes ? (teamNotes.notes.get(key) ?? []) : null;
     const counted = checks?.duplicateOf.get(key) ?? null;
@@ -854,7 +863,7 @@ export async function listPulls(input: {
       durationSeconds:
         startMs === null || endMs === null ? 0 : Math.max(0, Math.round((endMs - startMs) / 1000)),
       kill,
-      lastPhase: numberOrNull(r.last_phase),
+      lastPhase: phaseOfRow(r),
       // 100 倍の値で入っている環境があるので、画面と同じ直し方で 0-100 にする。
       fightPercentage: normalizePercentage(numberOrNull(r.fight_percentage)),
       bossPercentage: bossPercentageOf(r),

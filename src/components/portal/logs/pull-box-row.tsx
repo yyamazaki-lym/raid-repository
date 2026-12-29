@@ -65,6 +65,7 @@ import {
   type FightRow,
   type FloorMap,
 } from "@/lib/fflogs-progress";
+import { isIntermissionPhase, phaseMark, phaseName } from "@/lib/fflogs-phase";
 import { PERF_BOX, perfForProgress } from "@/lib/perf-tone";
 import { APP_TIME_ZONE } from "@/lib/app-timezone";
 import { useLocale, useMessages } from "@/lib/i18n/client";
@@ -108,14 +109,14 @@ export function PullBoxRow({
             ? String(floors.displayFloorByIndex.get(floorIndex) ?? floorIndex)
             : "?"
           : f.lastPhase !== null
-            ? String(f.lastPhase)
+            ? phaseMark(f.lastPhase, locale)
             : "?";
         const segmentFull = floors
           ? floorIndex !== null
             ? floorLabel(floors, floorIndex, locale)
             : m.logs.pullBoxUnknownSegment
           : f.lastPhase !== null
-            ? `P${f.lastPhase}`
+            ? phaseName(f.lastPhase, locale)
             : m.logs.pullBoxUnknownSegment;
         // hover / 読み上げ: 何本目 / 時刻 / 区間 / 結果 / 戦闘時間 / 死亡数。
         const clock = new Date(f.startMs).toLocaleTimeString("ja-JP", {
@@ -182,7 +183,11 @@ export function PullBoxRow({
       {/* 略号が「層番号 / フェーズ番号」のどちらかは日ごとに変わらないので、
           列の末尾に 1 つだけ凡例を出す (箱ごとに書くと列が伸びる)。 */}
       <li className="self-center pl-1 font-mono text-[11px] text-muted-foreground/70">
-        {showPhase ? m.logs.pullBoxLegendPhase : m.logs.pullBoxLegendFloor}
+        {!showPhase
+          ? m.logs.pullBoxLegendFloor
+          : fights.some((f) => !f.kill && isIntermissionPhase(f.lastPhase))
+            ? m.logs.pullBoxLegendIntermission
+            : m.logs.pullBoxLegendPhase}
       </li>
     </ul>
   );

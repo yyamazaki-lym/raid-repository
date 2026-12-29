@@ -19,13 +19,14 @@ import {
   detailsLedgerReason,
   detailsMissingReason,
   isArchivedReportError,
-  needsBossPercentFill,
+  needsPullListFill,
   needsLastHitRefetch,
   nextRefetchFailedReason,
   parseDetailsMissing,
   shouldRetryMissingDetails,
   VIA_FALLBACK_MARK,
 } from "@/lib/fflogs-detail-retry";
+import { asIntermissions, storedLastPhase } from "@/lib/fflogs-phase";
 import { notifyLogsEvents } from "./logs-notify";
 import { realignPullNoteCategories } from "./pull-note-category-sync";
 import {
@@ -175,18 +176,22 @@ const LAST_HIT_SINCE_MS = Date.parse("2026-12-24T07:10:00Z");
  * 2026-12-29: pull ごとに「そのフェーズのボスの残り HP」(`boss_percentage`) も取るように
  * なった。それより前に同期したレポートを 1 回だけ取り直して足す (オーナーの依頼)。
  *
- * 足すのはこの 1 列だけにする (`bossOnly`)。pull の一覧を 1 回読むだけで、死亡の記録・
+ * 足すのは一覧から読める欄だけにする (`listOnly`)。pull の一覧を 1 回読むだけで、死亡の記録・
  * 分類・日付・出席・通知には触らない。直近 14 日のレポートは普通の取り直しで入るので、
  * この時刻は配る前でよい (それより古いレポートを、配るまでの間に古い版で同期しない)。
+ *
+ * 同じ日に、幕間の印 (`last_phase_intermission`・`phase_intermissions`) も足す欄に入れて、
+ * 時刻を進めた。次に pull の一覧から欄を足すときも、`fillPullList` に欄を足して時刻を
+ * 進めればよい。
  */
-const BOSS_PERCENT_SINCE_MS = Date.parse("2026-12-29T07:00:00Z");
+const LIST_FILL_SINCE_MS = Date.parse("2026-12-29T08:25:00Z");
 /**
- * 1 回の同期で `boss_percentage` だけを足すレポートの数。普通の取り込みの枠
+ * 1 回の同期で、一覧の欄だけを足すレポートの数。普通の取り込みの枠
  * (`DEFAULT_REPORT_LIMIT`) とは別に数える — 1 レポートにつき問い合わせ 1 回と軽い。
  */
-const BOSS_FILL_REPORT_LIMIT = 120;
+const LIST_FILL_REPORT_LIMIT = 120;
 /** 同じく、1 レポートの pull を並べて書く数。 */
-const BOSS_FILL_UPDATE_BATCH = 10;
+const LIST_FILL_UPDATE_BATCH = 10;
 const FETCH_TIMEOUT_MS = 20_000;
 /** 同期全体の時間予算 (cron の maxDuration=300s に対する余裕込み)。 */
 const TIME_BUDGET_MS = 120_000;
@@ -311,7 +316,14 @@ type FightPayload = {
    * (fallback クエリ) か、代替経路の応答に無かった。
    */
   bossPercentage?: number | null;
+  /** ⚠ 幕間で終わった pull では、幕間だけの通し番号 (`storedLastPhase` で直す)。 */
   lastPhase?: number | null;
+  /** 幕間で終わったか (2026-12-29)。`undefined` = クエリに含めなかった。 */
+  lastPhaseIsIntermission?: boolean | null;
+  /** 幕間も数えた通し番号 (0 始まり)。 */
+  lastPhaseAsAbsoluteIndex?: number | null;
+  /** この戦闘の幕間の通し番号 (1 始まり)。レポートのフェーズの一覧から付ける。 */
+  intermissions?: number[] | null;
   startTime: number;
   endTime: number;
   /**
@@ -676,8 +688,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     priority: 0 | 1 | 2;
     /** 「最後に受けた技」だけを足す取り直し (`LAST_HIT_SINCE_MS`)。 */
     lastHitsOnly?: boolean;
-    /** フェーズのボスの残り HP だけを足す取り直し (`BOSS_PERCENT_SINCE_MS`)。 */
-    bossOnly?: boolean;
+    /** pull の一覧の欄 (ボスの残り HP・幕間の印) だけを足す取り直し (`LIST_FILL_SINCE_MS`)。 */
+    listOnly?: boolean;
     /**
      * 動画・日付ログに無く、台帳から拾った取り直し (2026-12-29)。保存済みの分類と日付を
      * 保ち、失敗の回数を必ず数える (毎晩自動で選ぶので、終わりが無いと枠を使い続ける)。
@@ -760,8 +772,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     }
     if (needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) {
       targets.push({ ...withDate, priority: 1, lastHitsOnly: true });
-    } else if (needsBossPercentFill(prev, BOSS_PERCENT_SINCE_MS)) {
-      targets.push({ ...withDate, priority: 1, bossOnly: true });
+    } else if (needsPullListFill(prev, LIST_FILL_SINCE_MS)) {
+      targets.push({ ...withDate, priority: 1, listOnly: true });
     }
   }
   // URL から取り込んだだけのレポートは候補 (動画・日付ログ) に無いので、台帳から拾う。
@@ -777,8 +789,8 @@ async function syncFflogsFightsUnlocked(opts?: {
       targets.push({ ...base, categoryId: saveFailedBefore ? prev.categoryId : null, fromLedger: true });
     } else if (needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) {
       targets.push({ ...base, categoryId: null, lastHitsOnly: true });
-    } else if (needsBossPercentFill(prev, BOSS_PERCENT_SINCE_MS)) {
-      targets.push({ ...base, categoryId: null, bossOnly: true });
+    } else if (needsPullListFill(prev, LIST_FILL_SINCE_MS)) {
+      targets.push({ ...base, categoryId: null, listOnly: true });
     }
   }
   }
@@ -833,12 +845,12 @@ async function syncFflogsFightsUnlocked(opts?: {
     opts?.limit ?? DEFAULT_REPORT_LIMIT,
     rateBudget,
   );
-  // `boss_percentage` だけを足す分は、普通の取り込みの後に、別の枠で取りに行く。
+  // 一覧の欄だけを足す分は、普通の取り込みの後に、別の枠で取りに行く。
   const sliced = [
-    ...targets.filter((t) => !t.bossOnly).slice(0, limit),
+    ...targets.filter((t) => !t.listOnly).slice(0, limit),
     ...targets
-      .filter((t) => t.bossOnly)
-      .slice(0, reportLimitForBudget(BOSS_FILL_REPORT_LIMIT, rateBudget)),
+      .filter((t) => t.listOnly)
+      .slice(0, reportLimitForBudget(LIST_FILL_REPORT_LIMIT, rateBudget)),
   ];
 
   let fetched = 0;
@@ -950,10 +962,10 @@ async function syncFflogsFightsUnlocked(opts?: {
       }
     }
     if (res.ok && !fromV2) fetchedViaFallback += 1;
-    // 2026-12-29: フェーズのボスの残り HP だけを足す取り直し。
-    if (ref.bossOnly) {
+    // 2026-12-29: pull の一覧の欄 (ボスの残り HP・幕間の印) だけを足す取り直し。
+    if (ref.listOnly) {
       const filled = res.ok
-        ? await fillBossPercentages(db, ref.code, res.fights)
+        ? await fillPullList(db, ref.code, res.fights, fromV2)
         : { ok: false as const, reason: failureReason ?? res.reason };
       if (!filled.ok) {
         failed += 1;
@@ -1151,6 +1163,7 @@ async function syncFflogsFightsUnlocked(opts?: {
       const hasPhases = acceptedFights.some((f) => f.phaseTransitions !== undefined);
       // 2026-12-29: ボスの残り HP も同じ (1 本も取れていなければ、保存してある値を残す)。
       const hasBoss = acceptedFights.some((f) => typeof f.bossPercentage === "number");
+      const hasIntermissions = acceptedFights.some((f) => Array.isArray(f.intermissions));
       const baseRow = (f: FightPayload) => ({
         report_code: ref.code,
         fight_id: f.id,
@@ -1163,7 +1176,9 @@ async function syncFflogsFightsUnlocked(opts?: {
         ...(hasBoss
           ? { boss_percentage: typeof f.bossPercentage === "number" ? f.bossPercentage : null }
           : {}),
-        last_phase: typeof f.lastPhase === "number" ? f.lastPhase : null,
+        // 番号と幕間の印は必ず組で書く (片方だけ古い値が残ると、別のフェーズに読める)。
+        ...storedLastPhase(f, f.intermissions ?? null),
+        ...(hasIntermissions ? { phase_intermissions: f.intermissions ?? null } : {}),
         difficulty: typeof f.difficulty === "number" ? f.difficulty : null,
         encounter_id: typeof f.encounterID === "number" ? f.encounterID : null,
         // FFLogs の fight.startTime は report 開始からの相対 ms。絶対時刻に直す。
@@ -1816,13 +1831,15 @@ async function fetchReportFights(
   // 2026-09-06 W-2: フェーズ遷移 (`phaseTransitions { id startTime }`) 付き。
   // FFLogs 側でフィールドが消えても機能全体が死なないよう、拒否されたら
   // 従来の full → minimal の順に落とす (3 段の fallback)。
-  // 2026-12-29: ボスの残り HP (`bossPercentage`) もここにだけ足す。
+  // 2026-12-29: ボスの残り HP (`bossPercentage`) と、幕間の印・フェーズの一覧も
+  // ここにだけ足す。
   const withPhases = `query ($code: String!) {
     reportData {
       report(code: $code) {
         title
         startTime
         zone { id name }
+        phases { encounterID phases { id isIntermission } }
         fights {
           id
           name
@@ -1832,6 +1849,8 @@ async function fetchReportFights(
           fightPercentage
           bossPercentage
           lastPhase
+          lastPhaseIsIntermission
+          lastPhaseAsAbsoluteIndex
           startTime
           endTime
           phaseTransitions { id startTime }
@@ -2036,6 +2055,7 @@ export function parseFightsPayload(text: string): ReportFightsResult {
       title?: string | null;
       zone?: number | { id?: number; name?: string } | null;
       zoneName?: string | null;
+      phases?: unknown;
     };
     if (!Array.isArray(json.fights)) {
       return { ok: false, reason: "fights が取得できません (形式不一致)" };
@@ -2043,6 +2063,14 @@ export function parseFightsPayload(text: string): ReportFightsResult {
     const startMs = num(json.start) ?? num(json.startTime);
     if (startMs === null) {
       return { ok: false, reason: "レポート開始時刻が取得できません" };
+    }
+    // 代替経路の応答は、戦闘ごとの幕間の番号の一覧 (`intermissions: [5]`) を持つ。
+    const intermissionsOf = new Map<number, number[]>();
+    for (const p of Array.isArray(json.phases) ? json.phases : []) {
+      const o = (p ?? {}) as Record<string, unknown>;
+      const boss = num(o.boss);
+      const list = asIntermissions(o.intermissions);
+      if (boss !== null) intermissionsOf.set(boss, list ?? []);
     }
     const fights: FightPayload[] = [];
     for (const f of json.fights) {
@@ -2088,6 +2116,11 @@ export function parseFightsPayload(text: string): ReportFightsResult {
           : {}),
         lastPhase:
           num(f.lastPhase) ?? num(f.lastPhaseForPercentageDisplay),
+        ...(typeof f.lastPhaseIsIntermission === "boolean"
+          ? { lastPhaseIsIntermission: f.lastPhaseIsIntermission }
+          : {}),
+        lastPhaseAsAbsoluteIndex: num(f.lastPhaseAsAbsoluteIndex),
+        intermissions: intermissionsOf.get(enc) ?? null,
         startTime: st,
         endTime: et,
       });
@@ -2461,32 +2494,45 @@ async function fetchLastHits(
 }
 
 /**
- * 保存済みの pull に、そのフェーズのボスの残り HP だけを足す (2026-12-29、`bossOnly`)。
+ * 保存済みの pull に、一覧から読める欄 (そのフェーズのボスの残り HP・幕間の印) だけを
+ * 足す (2026-12-29、`listOnly`)。到達フェーズの番号は、幕間の印と組で書き直す。
  *
  * ⚠ upsert ではなく update にする。取り込みで外した pull (難易度の下限など) や、読んでいる
  * 間に消されたレポートの行を、作り直してしまわないため。
  */
-async function fillBossPercentages(
+async function fillPullList(
   db: Db,
   code: string,
   fights: ReadonlyArray<FightPayload>,
+  /** v2 で読めた応答か。代替経路は幕間の印を持たないことがあるので、欠けていても済みにする。 */
+  fromV2: boolean,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const known = fights.filter((f) => typeof f.bossPercentage === "number");
   if (known.length === 0 && fights.length > 0) {
     return { ok: false, reason: "FFLogs の応答に、ボスの残り HP がありませんでした" };
   }
-  for (const batch of chunk(known, BOSS_FILL_UPDATE_BATCH)) {
+  // 欄の名前が変わって古いクエリで読み直したときは、済みにしない (次の同期でもう一度)。
+  if (fromV2 && fights.some((f) => f.lastPhaseIsIntermission === undefined)) {
+    return { ok: false, reason: "FFLogs の応答に、幕間の印がありませんでした" };
+  }
+  for (const batch of chunk(known, LIST_FILL_UPDATE_BATCH)) {
     const results = await Promise.all(
       batch.map((f) =>
         db
           .from("fflogs_fights")
-          .update({ boss_percentage: f.bossPercentage })
+          .update({
+            boss_percentage: f.bossPercentage,
+            ...(typeof f.lastPhaseIsIntermission === "boolean"
+              ? storedLastPhase(f, f.intermissions ?? null)
+              : {}),
+            ...(Array.isArray(f.intermissions) ? { phase_intermissions: f.intermissions } : {}),
+          })
           .eq("report_code", code)
           .eq("fight_id", f.id),
       ),
     );
     const error = results.find((r) => r.error)?.error;
-    if (error) return { ok: false, reason: `ボスの残り HP の保存に失敗: ${error.message}` };
+    if (error) return { ok: false, reason: `一覧の欄の保存に失敗: ${error.message}` };
   }
   return { ok: true };
 }
@@ -2641,6 +2687,10 @@ async function postGraphql(
             title?: string | null;
             startTime?: number | null;
             zone?: { id?: number | null; name?: string | null } | null;
+            phases?: Array<{
+              encounterID?: number | null;
+              phases?: Array<{ id?: number | null; isIntermission?: boolean | null }> | null;
+            }> | null;
             fights?: FightPayload[] | null;
           } | null;
         } | null;
@@ -2657,23 +2707,37 @@ async function postGraphql(
     if (!report || typeof report.startTime !== "number") {
       return { ok: false, kind: "empty", reason: "レポートが取得できません" };
     }
+    // 2026-12-29: 戦闘ごとの幕間の通し番号。一覧が返っていれば、載っていない戦闘は
+    // 幕間なし ([])。一覧そのものが無ければ「分からない」(null) のまま。
+    const phaseLists = Array.isArray(report.phases) ? report.phases : null;
+    const intermissionsOf = (encounter: number | null | undefined): number[] | null =>
+      phaseLists === null
+        ? null
+        : (asIntermissions(
+            phaseLists
+              .find((p) => p?.encounterID === encounter)
+              ?.phases?.filter((p) => p?.isIntermission === true)
+              .map((p) => p.id),
+          ) ?? []);
     return {
       ok: true,
       title: report.title ?? null,
       zoneId: report.zone?.id ?? null,
       zoneName: report.zone?.name ?? null,
       startMs: report.startTime,
-      fights: (report.fights ?? []).filter(
-        (f) =>
-          typeof f?.id === "number" &&
-          typeof f?.startTime === "number" &&
-          // Trash Fight を除外する。FFLogs は雑魚戦を encounterID = 0 で返す
-          // ので、ボス戦 (正の encounterID) だけを pull として取り込む。
-          // これを入れないと道中の雑魚が「残 HP 不明の pull」として練習ログに
-          // 混ざる (2026-08-28 ユーザー報告)。
-          typeof f?.encounterID === "number" &&
-          f.encounterID > 0,
-      ),
+      fights: (report.fights ?? [])
+        .filter(
+          (f) =>
+            typeof f?.id === "number" &&
+            typeof f?.startTime === "number" &&
+            // Trash Fight を除外する。FFLogs は雑魚戦を encounterID = 0 で返す
+            // ので、ボス戦 (正の encounterID) だけを pull として取り込む。
+            // これを入れないと道中の雑魚が「残 HP 不明の pull」として練習ログに
+            // 混ざる (2026-08-28 ユーザー報告)。
+            typeof f?.encounterID === "number" &&
+            f.encounterID > 0,
+        )
+        .map((f) => ({ ...f, intermissions: intermissionsOf(f.encounterID) })),
     };
   } catch (e) {
     return {

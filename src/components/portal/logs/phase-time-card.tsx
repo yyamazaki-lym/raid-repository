@@ -19,13 +19,27 @@
 import { type PhaseFirstReach, formatMs } from "@/lib/fflogs-fight-detail";
 import { phaseCardIds, type PhaseFunnel } from "@/lib/fflogs-phase-totals";
 import { phaseBarToneClass, phaseTextToneClass } from "@/lib/fflogs-progress";
-import { useMessages } from "@/lib/i18n/client";
+import { isIntermissionPhase, phaseLabel, phaseName } from "@/lib/fflogs-phase";
+import { useLocale, useMessages } from "@/lib/i18n/client";
 import { PencilLine } from "lucide-react";
 import type { ManualMark } from "@/lib/practice-log-manual-merge";
 
 /** 表の見出しのセル・本文のセルの共通の形 (直近 2 週の表とそろえる)。 */
 const TH = "py-px pr-2 text-right font-normal";
 const TD = "py-px pr-2 text-right";
+
+/** 表のフェーズの欄。幕間は、どのフェーズの後かを hover に出す (2026-12-29)。 */
+function PhaseCell({ phase }: { phase: number }) {
+  const locale = useLocale();
+  return (
+    <span
+      className={phaseTextToneClass(phase)}
+      title={isIntermissionPhase(phase) ? phaseName(phase, locale) : undefined}
+    >
+      {phaseLabel(phase, locale)}
+    </span>
+  );
+}
 
 /**
  * フェーズ滞在時間カード (2026-09-06 W-2、絶のみ)。取得済み pull の各
@@ -58,6 +72,7 @@ export function PhaseTimeCard({
   funnelManualPulls?: number;
 }) {
   const m = useMessages();
+  const locale = useLocale();
   const totalMs = totals.reduce((acc, t) => acc + t.ms, 0);
   // 2026-09-07: フェーズ遷移は 2026-09-06 以降に取得した pull にしか無く、
   // 古い pull は同期の取り直し (1 回 40 レポート) で順に埋まる。手動の記録の
@@ -90,7 +105,7 @@ export function PhaseTimeCard({
         className="flex h-2 w-full overflow-hidden rounded-sm bg-secondary/50"
         role="img"
         aria-label={totals
-          .map((t) => `P${t.id} ${Math.round(t.share * 100)}%`)
+          .map((t) => `${phaseLabel(t.id, locale)} ${Math.round(t.share * 100)}%`)
           .join(" / ")}
       >
         {totals.map((t) => (
@@ -98,7 +113,7 @@ export function PhaseTimeCard({
             key={t.id}
             className={phaseBarToneClass(t.id)}
             style={{ width: `${t.share * 100}%` }}
-            title={`P${t.id}: ${formatMs(t.ms)} (${Math.round(t.share * 100)}%)`}
+            title={`${phaseName(t.id, locale)}: ${formatMs(t.ms)} (${Math.round(t.share * 100)}%)`}
           />
         ))}
       </div>
@@ -129,7 +144,7 @@ export function PhaseTimeCard({
             return (
               <tr key={id}>
                 <th scope="row" className="py-px pr-2 text-left font-normal">
-                  <span className={phaseTextToneClass(id)}>P{id}</span>
+                  <PhaseCell phase={id} />
                 </th>
                 <td
                   className={TD + (t ? " text-foreground/80" : " text-muted-foreground/60")}
@@ -255,7 +270,7 @@ function PhaseFunnelTable({
             return (
               <tr key={r.id}>
                 <th scope="row" className="py-px pr-2 text-left font-normal">
-                  <span className={phaseTextToneClass(r.id)}>P{r.id}</span>
+                  <PhaseCell phase={r.id} />
                 </th>
                 <td className={TD + " text-foreground/80"}>{r.reached}</td>
                 <td className={TD + " " + (stuck ? "text-amber-200" : "text-muted-foreground")}>

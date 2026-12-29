@@ -10,6 +10,8 @@
  * 「どのギミックで崩れるか」に焦点を当てる)。
  */
 
+import { asIntermissions, isIntermissionPhase, phaseOfId } from "./fflogs-phase";
+
 /** 死亡 1 件の保存形 (jsonb `death_events` の要素)。 */
 export type StoredDeathEvent = {
   /** pull 開始からの ms。 */
@@ -77,7 +79,10 @@ export function deathAbilityLabel(
 
 /** フェーズ遷移 1 件の保存形 (jsonb `phase_transitions` の要素)。 */
 export type StoredPhaseTransition = {
-  /** FFLogs のフェーズ ID (fights.lastPhase と同じ番号体系)。 */
+  /**
+   * DB の中では FFLogs の通し番号 (幕間も数える。`fights.lastPhase` とは別の番号)。
+   * `asPhaseTransitions` で読んだ後は、並びの番号 (`fflogs-phase.ts`。幕間は 4.5 の形)。
+   */
   id: number;
   /** pull 開始からの ms。 */
   t: number;
@@ -547,9 +552,19 @@ function lastHitOf(entry: Record<string, unknown>): StoredLastHit | null {
   return best;
 }
 
-/** jsonb `phase_transitions` の防御的パース (0 件は null)。 */
-export function asPhaseTransitions(v: unknown): StoredPhaseTransition[] | null {
+/**
+ * jsonb `phase_transitions` の防御的パース (0 件は null)。
+ *
+ * 2026-12-29: DB の番号は幕間も数えた通し番号なので、同じ行の `phase_intermissions`
+ * (幕間の番号) を渡して、画面の「P◯」と同じ並びの番号に直す。渡し忘れると、幕間のある
+ * 絶 (絶竜詩・絶アレキサンダー) で、幕間より後のフェーズが 1 つずつずれる。
+ */
+export function asPhaseTransitions(
+  v: unknown,
+  phaseIntermissions: unknown,
+): StoredPhaseTransition[] | null {
   if (!Array.isArray(v)) return null;
+  const intermissions = asIntermissions(phaseIntermissions);
   const out: StoredPhaseTransition[] = [];
   for (const e of v) {
     if (!e || typeof e !== "object") continue;
@@ -557,7 +572,7 @@ export function asPhaseTransitions(v: unknown): StoredPhaseTransition[] | null {
     const id = numberOrNull(o.id);
     const t = numberOrNull(o.t);
     if (id === null || t === null) continue;
-    out.push({ id, t });
+    out.push({ id: phaseOfId(id, intermissions), t });
   }
   return out.length > 0 ? out : null;
 }
@@ -871,7 +886,7 @@ function stringOrNull(v: unknown): string | null {
 
 /** 表示用: あるフェーズに初めて到達した時点 (2026-09-07)。 */
 export type PhaseFirstReach = {
-  /** フェーズ ID (P2 以降。P1 は 1 本目で必ず到達するので出さない)。 */
+  /** フェーズの並びの番号 (P2 以降と幕間。P1 は 1 本目で必ず到達するので出さない)。 */
   id: number;
   /** そこまでの累計戦闘時間 (ms、到達した pull 自身を含む)。 */
   ms: number;
@@ -887,10 +902,13 @@ export type PhaseFirstReach = {
  * までの時間も表示できるか」)。
  *
  * 入力は pull の集合 (順不同で良い — ここで開始時刻の昇順に並べ替える)。
- * `reachedPhase` はその pull で到達した最大フェーズ (FFLogs の `lastPhase`、
- * 無ければフェーズ遷移の最大 ID)。P2 以降について「初めてその値に達した
+ * `reachedPhase` はその pull で到達した最大フェーズ (並びの番号。`lastPhase`、
+ * 無ければフェーズ遷移の最大)。P2 以降について「初めてその値に達した
  * pull」を 1 つずつ記録する。1 本の pull で P2 と P3 を飛ばして到達した場合は
  * 両方ともその pull で記録する (実際に通過しているため)。
+ *
+ * 幕間は、そこで終わった pull があるか、`between` で渡されたものだけを入れる (幕間の
+ * 有無は戦闘ごとに違い、番号の並びからは分からない)。
  */
 export function firstPhaseReaches(
   fights: ReadonlyArray<{
@@ -899,8 +917,10 @@ export function firstPhaseReaches(
     reachedPhase: number | null;
     date: string | null;
   }>,
+  between: ReadonlyArray<number> = [],
 ): PhaseFirstReach[] {
   const sorted = [...fights].sort((a, b) => a.startMs - b.startMs);
+  const intermissions = intermissionsIn([...between, ...fights.map((f) => f.reachedPhase)]);
   const out = new Map<number, PhaseFirstReach>();
   let cumulativeMs = 0;
   let pulls = 0;
@@ -909,10 +929,18 @@ export function firstPhaseReaches(
     cumulativeMs += Math.max(0, f.durationMs);
     const reached = f.reachedPhase;
     if (reached === null || !Number.isFinite(reached)) continue;
-    for (let p = 2; p <= reached; p++) {
-      if (out.has(p)) continue;
-      out.set(p, { id: p, ms: cumulativeMs, pulls, date: f.date });
-    }
+    const mark = (p: number) => {
+      if (!out.has(p)) out.set(p, { id: p, ms: cumulativeMs, pulls, date: f.date });
+    };
+    for (let p = 2; p <= reached; p++) mark(p);
+    for (const p of intermissions) if (p <= reached) mark(p);
   }
   return [...out.values()].sort((a, b) => a.id - b.id);
+}
+
+/** 番号の中の幕間 (重複なし・昇順)。 */
+export function intermissionsIn(phases: ReadonlyArray<number | null>): number[] {
+  return [...new Set(phases.filter((p): p is number => isIntermissionPhase(p)))].sort(
+    (a, b) => a - b,
+  );
 }

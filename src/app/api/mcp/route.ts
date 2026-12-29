@@ -61,7 +61,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "list_practice_sessions",
     description:
-      "練習セッション一覧 (日付×カテゴリ集計: pulls/kills/到達フェーズ/残り)。残りは 2 つ: bestFightPercentage = いちばん先まで進んだ pull の戦闘全体の残り、bestBossPercentage = その pull の、そのフェーズのボスの残り HP (FFLogs の画面の「68% P5」の値)。「P5 残◯%」と書くときは bestBossPercentage を使う",
+      "練習セッション一覧 (日付×カテゴリ集計: pulls/kills/到達フェーズ/残り)。残りは 2 つ: bestFightPercentage = いちばん先まで進んだ pull の戦闘全体の残り、bestBossPercentage = その pull の、そのフェーズのボスの残り HP (FFLogs の画面の「68% P5」の値)。「P5 残◯%」と書くときは bestBossPercentage を使う。到達フェーズの 4.5 は「P4 の後の幕間」(幕間は手前のフェーズ + 0.5)",
     scope: "read:practice",
     inputSchema: {
       type: "object",
@@ -85,7 +85,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "get_progress_summary",
     description:
-      "カテゴリ別攻略進捗サマリー (セッション数/pulls/kills/最深到達/直近セッション)。bestFightPercentage = いちばん先まで進んだ pull の戦闘全体の残り、bestBossPercentage = その pull の、そのフェーズのボスの残り HP",
+      "カテゴリ別攻略進捗サマリー (セッション数/pulls/kills/最深到達/直近セッション)。bestFightPercentage = いちばん先まで進んだ pull の戦闘全体の残り、bestBossPercentage = その pull の、そのフェーズのボスの残り HP。到達フェーズの 4.5 は「P4 の後の幕間」(幕間は手前のフェーズ + 0.5)",
     scope: "read:practice",
     inputSchema: {
       type: "object",
@@ -97,7 +97,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "list_pulls",
     description:
-      "pull ごとの練習ログ (1 行 = 1 pull、新しい順: 開始時刻/戦闘時間/到達フェーズ/残り/PT合計DPS/死亡の時系列 (ジョブと致命技)/フェーズの切り替わり/チーム共有のミス注釈 (キーに read:docs もあるときだけ。無ければ null)。プレイヤー名と個人の注釈は含まない。duplicateOf が付いた行は別のログと同じ pull、otherContent が true の行は同じレポートに混ざった別のコンテンツの pull で、どちらも集計には数えない)。残りは 2 つ: fightPercentage = 戦闘全体の残り、bossPercentage = そのフェーズのボスの残り HP (FFLogs の画面の「68% P5」の値。取れていない pull は null)。「P5 残◯%」と書くときは bossPercentage を使う",
+      "pull ごとの練習ログ (1 行 = 1 pull、新しい順: 開始時刻/戦闘時間/到達フェーズ/残り/PT合計DPS/死亡の時系列 (ジョブと致命技)/フェーズの切り替わり/チーム共有のミス注釈 (キーに read:docs もあるときだけ。無ければ null)。プレイヤー名と個人の注釈は含まない。duplicateOf が付いた行は別のログと同じ pull、otherContent が true の行は同じレポートに混ざった別のコンテンツの pull で、どちらも集計には数えない)。残りは 2 つ: fightPercentage = 戦闘全体の残り、bossPercentage = そのフェーズのボスの残り HP (FFLogs の画面の「68% P5」の値。取れていない pull は null)。「P5 残◯%」と書くときは bossPercentage を使う。到達フェーズの 4.5 は「P4 の後の幕間」(幕間は手前のフェーズ + 0.5)。切り替わり・死亡のフェーズも同じ番号",
     scope: "read:practice",
     inputSchema: {
       type: "object",

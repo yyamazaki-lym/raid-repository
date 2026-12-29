@@ -429,7 +429,7 @@ try {
   console.log("3. pull を保存できなかったレポート");
   // ボスの残り HP だけを足す取り直し (3d) を止めた写し。3〜3c の見本は古い日付なので、
   // 止めないと、どの場面でもその取り直しが混ざる。
-  const fights = await build("fights", (s) => s.replace(/const BOSS_PERCENT_SINCE_MS = [^;]+;/, "const BOSS_PERCENT_SINCE_MS = 0;"));
+  const fights = await build("fights", (s) => s.replace(/const LIST_FILL_SINCE_MS = [^;]+;/, "const LIST_FILL_SINCE_MS = 0;"));
   const CODE = "AbCdEfGhIjKlMnOp";
   const START = Date.UTC(2026, 2, 1, 12); // 14 日より前の練習
   const fightsWorld = ({ ledger = [], pulls = [], saveFails = true } = {}) => {
@@ -851,13 +851,16 @@ try {
       });
     }
 
-    // ==== 3d. フェーズのボスの残り HP (2026-12-29) =============================
-    console.log("3d. フェーズのボスの残り HP だけを足す取り直し");
+    // ==== 3d. pull の一覧の欄 (ボスの残り HP・幕間の印。2026-12-29) =============
+    console.log("3d. pull の一覧の欄 (ボスの残り HP・幕間の印) だけを足す取り直し");
     {
       const real = await build("fights");
       let asked = [];
-      /** 戦闘の一覧だけを返す。`reply(query)` が Response を返したらそれを使う。 */
-      const list = (reply = () => null) => {
+      /**
+       * 戦闘の一覧だけを返す。`reply(query)` が Response を返したらそれを使う。
+       * 2 本目は、4 つ目のフェーズの後の幕間 (通し番号 5) で終わった pull。
+       */
+      const list = (reply = () => null, { flags = true } = {}) => {
         asked = [];
         globalThis.fetch = async (_u, init) => {
           const { query, variables } = JSON.parse(init.body);
@@ -867,10 +870,14 @@ try {
           if (own) return own;
           if (!query.includes("fights {")) return new Response(JSON.stringify({ errors: [{ message: "This report has been archived." }] }));
           const boss = query.includes("bossPercentage");
+          const inter = flags && query.includes("lastPhaseIsIntermission") && query.includes("lastPhaseAsAbsoluteIndex");
           return new Response(JSON.stringify({ data: { reportData: { report: {
             title: "TOP", startTime: START, zone: { id: 53, name: "The Omega Protocol" },
+            ...(query.includes("phases { encounterID phases { id isIntermission } }")
+              ? { phases: [{ encounterID: 1, phases: [{ id: 2, isIntermission: true }] }, { encounterID: 1077, phases: [1, 2, 3, 4, 5, 6].map((id) => ({ id, isIntermission: id === 5 })) }] }
+              : {}),
             // 3 本目は、保存していない pull (難易度の下限で外したなど)。
-            fights: [[1, 1.71], [2, 68.23], [3, 5]].map(([id, bossPercentage]) => ({ id, name: "The Omega Protocol", kill: false, difficulty: 100, encounterID: 1077, fightPercentage: 10, ...(boss ? { bossPercentage } : {}), lastPhase: 2, startTime: 0, endTime: 60000, phaseTransitions: [] })),
+            fights: [[1, 1.71, 2, false, 1], [2, 68.23, 1, true, 4], [3, 5, 5, false, 5]].map(([id, bossPercentage, lastPhase, lastPhaseIsIntermission, lastPhaseAsAbsoluteIndex]) => ({ id, name: "The Omega Protocol", kill: false, difficulty: 100, encounterID: 1077, fightPercentage: 10, ...(boss ? { bossPercentage } : {}), lastPhase, ...(inter ? { lastPhaseIsIntermission, lastPhaseAsAbsoluteIndex } : {}), startTime: 0, endTime: 60000, phaseTransitions: [] })),
           } } } }));
         };
       };
@@ -878,12 +885,14 @@ try {
       /** 12-24 より後、12-29 より前に同期したレポート (14 日より前の練習)。 */
       const bossWorld = (over) => {
         const w = oldWorld({ synced_at: "2026-12-25T00:00:00.000Z", ...over });
-        for (const f of w.db.tables.fflogs_fights) Object.assign(f, { fight_percentage: 50 + f.fight_id, last_phase: f.fight_id });
+        // 2 本目は、幕間だけの通し番号の 1 がそのまま入っている (前の版の入れ方)。
+        for (const f of w.db.tables.fflogs_fights) Object.assign(f, { fight_percentage: 50 + f.fight_id, last_phase: f.fight_id === 2 ? 1 : 2 });
         return w;
       };
-      const rowsOf = (w) => w.db.tables.fflogs_fights.map((f) => [f.fight_id, f.boss_percentage ?? null, f.fight_percentage, f.last_phase]);
-      const FILLED = [[1, 1.71, 51, 1], [2, 68.23, 52, 2]];
-      const EMPTY = [[1, null, 51, 1], [2, null, 52, 2]];
+      const phaseCols = (f) => [f.last_phase, f.last_phase_intermission ?? null, f.phase_intermissions ?? null];
+      const rowsOf = (w) => w.db.tables.fflogs_fights.map((f) => [f.fight_id, f.boss_percentage ?? null, f.fight_percentage, ...phaseCols(f)]);
+      const FILLED = [[1, 1.71, 51, 2, false, [5]], [2, 68.23, 52, 4, true, [5]]];
+      const EMPTY = [[1, null, 51, 2, null, null], [2, null, 52, 1, null, null]];
       const reasons = [null, "details-archived:2", "via-fallback", "details-missing:1:3", "refetch-failed:2"];
       for (const [name, over] of [["動画・日付ログにあるレポート", {}], ["URL から取り込んだだけのレポート", { OTHER_REF: true }]]) {
         const seen = [];
@@ -895,7 +904,7 @@ try {
           const s = w.state();
           seen.push([rowsOf(w), s.kept, s.deaths, s.ledger, s.done, s.side, kinds()]);
         }
-        check(`${name}: 保管扱いなどの印があっても、1 列だけを足す (ほかの列・分類・日付・印・通知・出席は同じ)`, seen, reasons.map((reason) => [FILLED, KEPT, PLAIN, [true, reason], true, [0, 0], ["一覧"]]));
+        check(`${name}: 保管扱いなどの印があっても、一覧の欄だけを足す (ほかの列・分類・日付・印・通知・出席は同じ)`, seen, reasons.map((reason) => [FILLED, KEPT, PLAIN, [true, reason], true, [0, 0], ["一覧"]]));
       }
       {
         const w = bossWorld();
@@ -907,20 +916,20 @@ try {
       }
       {
         const seen = [];
-        for (const over of [{ blocked: true }, { ok: false, reason: "HTTP 500 非公開" }, { reason: "refetch-failed:3" }, { synced_at: "2026-12-29T07:00:01.000Z" }, {}]) {
+        for (const over of [{ blocked: true }, { ok: false, reason: "HTTP 500 非公開" }, { reason: "refetch-failed:3" }, { synced_at: "2026-12-29T08:25:01.000Z" }, { synced_at: "2026-12-29T08:24:59.000Z" }, {}]) {
           const w = bossWorld({ OTHER_REF: true, ...over });
           w.db.tables.fflogs_report_syncs.push({ report_code: "ZzYyXxWwVvUuTtSs", ok: true, synced_at: "2099-01-01T00:00:00.000Z", session_date: "2026-03-02", category_id: "cat", zone_name: "z", reason: null, fight_count: 1 });
           list();
           await sync(real);
           seen.push(asked.length);
         }
-        check("除外したもの・取り込めていないもの・3 回失敗したもの・この変更の後に同期したものは選ばない (最後は対照)", seen, [0, 0, 0, 0, 1]);
+        check("除外したもの・取り込めていないもの・3 回失敗したもの・この変更の後に同期したものは選ばない (後ろの 2 つは対照)", seen, [0, 0, 0, 0, 1, 1]);
       }
       {
         const down = () => new Response("down", { status: 503 });
-        const tries = async (reason, reply) => {
+        const tries = async (reason, reply, opts) => {
           const w = bossWorld({ reason });
-          list(reply);
+          list(reply, opts);
           const marks = [];
           for (let i = 0; i < 4; i++) {
             await sync(real);
@@ -940,13 +949,15 @@ try {
         const refuse = (q) => (q.includes("bossPercentage") ? goneReply() : null);
         const kept = await tries(null, refuse);
         check("FFLogs がこの欄を返さなくなったら、済みにしない (一覧は読めても足せない)", [kept[0][0], kept[1], kept[2]], [[true, "refetch-failed:1"], false, EMPTY]);
+        const noFlags = await tries(null, undefined, { flags: false });
+        check("  幕間の印だけが無いときも、済みにしない", [noFlags[0][0], noFlags[1], noFlags[2]], [[true, "refetch-failed:1"], false, EMPTY]);
       }
       {
         const w = bossWorld();
         w.db.fail = (tb, op) => (tb === "fflogs_fights" && op === "update" ? "boom" : null);
         list();
         const r = await sync(real);
-        check("保存に失敗したら、理由を返して次の同期で選び直す", [r.failures.map((f) => f.reason), w.state().done], [["ボスの残り HP の保存に失敗: boom"], false]);
+        check("保存に失敗したら、理由を返して次の同期で選び直す", [r.failures.map((f) => f.reason), w.state().done], [["一覧の欄の保存に失敗: boom"], false]);
       }
       {
         // 枠: 普通の取り込みとは別に数え、普通の取り込みが先。
@@ -964,16 +975,27 @@ try {
         const w = fightsWorld({ saveFails: false });
         list();
         await sync(real);
-        check("新しいレポートは、取り込むときに一緒に入る", w.db.tables.fflogs_fights.map((f) => [f.fight_id, f.boss_percentage, f.fight_percentage]), [[1, 1.71, 10], [2, 68.23, 10], [3, 5, 10]]);
+        check("新しいレポートは、取り込むときに一緒に入る", w.db.tables.fflogs_fights.map((f) => [f.fight_id, f.boss_percentage, f.fight_percentage, ...phaseCols(f)]), [[1, 1.71, 10, 2, false, [5]], [2, 68.23, 10, 4, true, [5]], [3, 5, 10, 5, false, [5]]]);
         list((q) => (q.includes("bossPercentage") ? new Response(JSON.stringify({ errors: [{ message: "Cannot query field" }] })) : null));
         await sync(real, { onlyCodes: [CODE] });
         check("この欄を断られても取り込みは続き、保存してある値を消さない", [asked.filter(([, k]) => k === "一覧").length, w.db.tables.fflogs_fights.map((f) => f.boss_percentage)], [2, [1.71, 68.23, 5]]);
+        check("  到達フェーズの番号と幕間の印は、必ず組で書く (前の印だけを残さない)", w.db.tables.fflogs_fights.map(phaseCols), [[2, null, [5]], [1, null, [5]], [5, null, [5]]]);
       }
-      const v1 = (f) => real.parseFightsPayload(JSON.stringify({ start: START, title: "t", zone: 1, fights: [{ id: 1, boss: 1079, start_time: 0, end_time: 1000, kill: false, ...f }] })).fights[0];
+      const v1 = (f, top) => real.parseFightsPayload(JSON.stringify({ start: START, title: "t", zone: 1, ...top, fights: [{ id: 1, boss: 1079, start_time: 0, end_time: 1000, kill: false, ...f }] })).fights[0];
       check(
         "代替経路の応答は 100 倍の整数なので、100 で割る。無ければ欄を付けない",
         [v1({ bossPercentage: 6823, fightPercentage: 2729 }), v1({ fightPercentage: 2729 })].map((f) => [f.bossPercentage, f.fightPercentage, "bossPercentage" in f]),
         [[68.23, 27.29, true], [undefined, 27.29, false]],
+      );
+      const PHASES = { phases: [{ boss: 1065, phases: ["P1"], intermissions: [5] }, { boss: 1076, phases: ["P1"] }] };
+      check(
+        "  幕間の番号の一覧と印も読む。無ければ「分からない」のまま",
+        [
+          v1({ boss: 1065, lastPhase: 1, lastPhaseIsIntermission: true, lastPhaseAsAbsoluteIndex: 4 }, PHASES),
+          v1({ boss: 1076, lastPhase: 2, lastPhaseIsIntermission: false }, PHASES),
+          v1({ boss: 1065, lastPhase: 1 }),
+        ].map((f) => [f.lastPhase, f.lastPhaseIsIntermission ?? null, f.lastPhaseAsAbsoluteIndex, f.intermissions]),
+        [[1, true, 4, [5]], [2, false, null, []], [1, null, null, null]],
       );
     }
     t.attendance = undefined;

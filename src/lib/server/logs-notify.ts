@@ -175,7 +175,7 @@ async function readSnapshot(
 
   let pctQuery = db
     .from("fflogs_fights")
-    .select("fight_percentage, boss_percentage, kill")
+    .select("fight_percentage, boss_percentage, last_phase_intermission, kill")
     .eq("category_id", categoryId)
     .not("fight_percentage", "is", null)
     .order("fight_percentage", { ascending: true })
@@ -190,6 +190,7 @@ async function readSnapshot(
     (pctRes.data ?? []) as Array<{
       fight_percentage: number | null;
       boss_percentage: number | null;
+      last_phase_intermission: boolean | null;
       kill: boolean | null;
     }>
   )[0];
@@ -201,6 +202,8 @@ async function readSnapshot(
     bestPhase,
     bestPercentage: toPercent(best?.fight_percentage ?? null),
     bestBossPercentage: best?.kill === true ? 0 : toPercent(best?.boss_percentage ?? null),
+    // 幕間で終わった pull の last_phase は手前のフェーズなので、上の絞り込みに入っている。
+    bestIntermission: best?.last_phase_intermission === true,
     hasClear: (clearRes.count ?? 0) > 0,
   };
 }

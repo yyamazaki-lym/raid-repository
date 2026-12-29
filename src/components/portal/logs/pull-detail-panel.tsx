@@ -34,6 +34,7 @@ import {
   jobAbbr,
   lastHitNote,
 } from "@/lib/fflogs-fight-detail";
+import { isIntermissionPhase, phaseName, phaseShortLabel } from "@/lib/fflogs-phase";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import type { Messages } from "@/lib/i18n/messages";
@@ -178,8 +179,11 @@ export function PullDetailPanel({
                 <span className="w-10 shrink-0 text-right text-slate-400">
                   {formatMs(d.t)}
                 </span>
-                <span className="w-8 shrink-0 text-center text-indigo-300/90">
-                  {d.phase !== null ? `P${d.phase}` : ""}
+                <span
+                  className="w-8 shrink-0 text-center text-indigo-300/90"
+                  title={isIntermissionPhase(d.phase) ? phaseName(d.phase!, locale) : undefined}
+                >
+                  {d.phase !== null ? phaseShortLabel(d.phase, locale) : ""}
                 </span>
                 <span className="w-10 shrink-0 text-cyan-300/85">
                   {jobAbbr(d.job)}

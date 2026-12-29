@@ -78,6 +78,7 @@ const EXPECTED_IMPORTS = [
   "@/lib/fflogs-duplicate-pulls",
   "@/lib/fflogs-fight-detail",
   "@/lib/fflogs-progress",
+  "@/lib/fflogs-phase",
   "@/lib/fflogs-url",
   "@/lib/logs/pull-note-tags",
 ];
@@ -95,6 +96,7 @@ const EXPECTED_CLOSURE = [
   "src/lib/fflogs-duplicate-pulls.ts",
   "src/lib/fflogs-fight-detail.ts",
   "src/lib/fflogs-phase-totals.ts",
+  "src/lib/fflogs-phase.ts",
   "src/lib/fflogs-progress.ts",
   "src/lib/fflogs-session.ts",
   "src/lib/fflogs-url.ts",
@@ -303,6 +305,8 @@ function fight(code, id, startS, durS, extra = {}) {
     fight_percentage: 60,
     boss_percentage: null,
     last_phase: 2,
+    last_phase_intermission: false,
+    phase_intermissions: [],
     difficulty: 100,
     encounter_id: 1079,
     party_dps: 150000,
@@ -618,6 +622,32 @@ try {
     [p1.get(`${A}:6`).bossPercentage, p1.get(`${A}:1`).bossPercentage],
     [0, null],
   );
+  // 2026-12-29: フェーズの間の幕間 (絶竜詩の P4 と P5 の間 = 通し番号 5)。
+  {
+    const T = [[1, 0], [2, 90], [3, 201204], [4, 335578], [5, 413638], [6, 440000]].map(([id, t]) => ({ id, t }));
+    const between = (id, startS, extra) =>
+      fight(A, id, startS, 480, { encounter_id: 1065, phase_intermissions: [5], ...extra });
+    const r1i = await run(
+      makeDb({
+        categories: CATEGORIES,
+        fflogs_fights: [
+          between(1, 0, { last_phase: 4, last_phase_intermission: true, phase_transitions: T.slice(0, 5), death_events: [{ t: 420000, job: "Bard", ability: "X" }] }),
+          between(2, 600, { last_phase: 5, phase_transitions: T, death_events: [{ t: 450000, job: "Bard", ability: "X" }] }),
+        ],
+        fflogs_pull_notes: [],
+      }),
+      input({ categorySlug: "fru", date: "2026-12-20" }),
+    );
+    const p1i = byKey(r1i.result);
+    check(
+      "幕間で終わった pull は 4.5。切り替わり・死亡・ワイプ原因のフェーズも同じ番号 (P5 は 5 のまま)",
+      [1, 2].map((id) => p1i.get(`${A}:${id}`)).map((p) => [p.lastPhase, p.phaseTransitions.map((x) => x.id), p.deathEvents[0].phase, p.wipe.phase]),
+      [
+        [4.5, [1, 2, 3, 4, 4.5], 4.5, 4.5],
+        [5, [1, 2, 3, 4, 4.5, 5], 5, 5],
+      ],
+    );
+  }
   check(
     "5 本目: 数値が文字列で来ても読む (numeric / bigint)",
     [p1.get(`${A}:5`).fightPercentage, p1.get(`${A}:5`).startedAt, p1.get(`${A}:5`).durationSeconds],
@@ -640,7 +670,7 @@ try {
   check(
     "選ぶ列に、内部の ID・レポートの開始を入れない",
     main1.columns,
-    "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms",
+    "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, last_phase_intermission, encounter_id, party_dps, deaths, death_events, phase_transitions, phase_intermissions, start_ms, end_ms",
   );
   const r2a = await run(night(), input({ categorySlug: "fru", date: "2026-12-20", from: "2026-12-01", to: "2026-12-19" }));
   check(
@@ -987,7 +1017,7 @@ try {
   check(
     "日ごとの集計で選ぶ列に、pull の鍵 (レポートと番号) がある",
     r8.requests.filter((q) => q.table === "fflogs_fights" && !isDupCheck(q)).map((q) => q.columns),
-    ["report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, start_ms, end_ms"],
+    ["report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, last_phase_intermission, start_ms, end_ms"],
   );
   const r8raw = await run(aggDb(), sessionsInput(), listPracticeSessionsRaw);
   check(
@@ -1227,7 +1257,7 @@ try {
   // --- 9. 1000 本を超える集計 ---
   console.log("\n9. 集計の口は、pull が 1000 本を超えても全部の日を数える");
   const SESSION_COLUMNS =
-    "report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, start_ms, end_ms";
+    "report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, last_phase_intermission, start_ms, end_ms";
   const isSessionRead = (q) => q.table === "fflogs_fights" && q.columns === SESSION_COLUMNS;
   // ヘビー級を 8 日 × 150 本 = 1200 本。1000 本目 (ページの境目) は、新しい方から 7 日目の途中に来る。
   // どの日も最後の 1 本だけが討伐。表には古い順に入れる。
@@ -1547,6 +1577,21 @@ try {
     "ボスの残り HP は、いちばん先まで進んだ pull のもの (P1 の残 1.7% を拾わない)",
     [bossOf.result[0].bestBossPercentage, bossOf.result[0].recentSessions.map((s) => s.bestBossPercentage)],
     [68.23, [68.23, 73.88]],
+  );
+
+  // (5) 幕間で終わった pull (2026-12-29)。P1 (= 前の値) でも P5 でもなく、4.5。
+  const between = await run(
+    m9Db([
+      m9Fight(0, 0, { fight_percentage: 35, boss_percentage: 50, last_phase: 4 }),
+      m9Fight(0, 1, { fight_percentage: 29.25, boss_percentage: 85.05, last_phase: 4, last_phase_intermission: true }),
+    ]),
+    "m9s",
+    getProgressSummary,
+  );
+  check(
+    "幕間で終わった pull: 最深は 4.5、フェーズの到達数は P4 まで",
+    [between.result[0].bestLastPhase, between.result[0].bestBossPercentage, between.result[0].recentSessions[0].phaseReachCounts],
+    [4.5, 85.05, { 1: 2, 2: 2, 3: 2, 4: 2 }],
   );
 
   // --- 11. 混ざった別のコンテンツの pull (2026-12-23) ---

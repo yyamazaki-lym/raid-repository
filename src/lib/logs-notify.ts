@@ -22,6 +22,7 @@
  *
  * 検証: `node scripts/check-logs-notify.mjs`
  */
+import { phaseName } from "./fflogs-phase";
 
 /** 通知の種類。`app_settings` のキーと 1:1。 */
 export const LOGS_NOTIFY_KINDS = [
@@ -97,6 +98,8 @@ export type LogsSnapshot = {
    * 前回の記録 (`fflogs_notify_state`) には持たない。取れていなければ null。
    */
   bestBossPercentage?: number | null;
+  /** 同じ pull が、そのフェーズの後の幕間で終わったか (2026-12-29。文面に出すだけ)。 */
+  bestIntermission?: boolean;
   /** 討伐があるか。 */
   hasClear: boolean;
 };
@@ -110,6 +113,8 @@ export type LogsEvent =
       percentage: number | null;
       /** そのフェーズのボスの残り HP (%)。取れていなければ null。 */
       bossPercentage: number | null;
+      /** そのフェーズの後の幕間か。 */
+      intermission: boolean;
       /** フェーズ自体が進んだか (残 HP% だけの更新と区別する)。 */
       phaseAdvanced: boolean;
     }
@@ -164,6 +169,7 @@ export function detectLogsEvents(
         phase: next.bestPhase,
         percentage: next.bestPercentage,
         bossPercentage: next.bestBossPercentage ?? null,
+        intermission: next.bestIntermission === true,
         phaseAdvanced,
       });
     }
@@ -193,7 +199,7 @@ export function formatLogsNotifyMessage(input: {
     if (e.kind === "firstClear") {
       lines.push(`🏆 **${input.categoryName}** を初討伐しました!`);
     } else if (e.kind === "bestUpdate") {
-      const where = e.phase !== null ? `P${e.phase}` : null;
+      const where = e.phase !== null ? phaseName(e.intermission ? e.phase + 0.5 : e.phase) : null;
       // フェーズと並べるのは、FFLogs の画面と同じ「そのフェーズのボスの残り HP」。
       // 取れていなければ戦闘全体の残りだと分かるように書く (2026-12-29)。
       const pct =
