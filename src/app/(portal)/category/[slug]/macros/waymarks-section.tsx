@@ -103,12 +103,15 @@ export function WaymarksSection({
   categoryName,
   initialWaymarks,
   kind = "waymark",
+  canEdit,
 }: {
   categoryId: string;
   categoryName: string;
   initialWaymarks: CategoryWaymark[];
   /** 2026-08-30: 表示する種別。既定はウェイマーク (従来挙動)。 */
   kind?: CategoryWaymarkKind;
+  /** 管理者か。追加・編集・削除・並べ替えは管理者にだけ出す (2026-12-29)。 */
+  canEdit: boolean;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -204,23 +207,25 @@ export function WaymarksSection({
             {m.crud.count(ordered.length)}
           </span>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={startNew}
-          className="gap-1.5 text-[11px] tracking-normal"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-          {copy.addLabel}
-        </Button>
+        {canEdit && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={startNew}
+            className="gap-1.5 text-[11px] tracking-normal"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+            {copy.addLabel}
+          </Button>
+        )}
       </header>
 
       {ordered.length === 0 ? (
         <EmptyState
           icon={meta.icon}
           title={copy.emptyTitle}
-          description={copy.emptyDescription}
+          description={canEdit ? copy.emptyDescription : undefined}
         />
       ) : (
         <DndContext
@@ -231,7 +236,7 @@ export function WaymarksSection({
           sensors={sensors}
           accessibility={dndAccessibility}
           collisionDetection={closestCenter}
-          onDragEnd={(e) => handleDragEnd(e, ordered)}
+          onDragEnd={canEdit ? (e) => handleDragEnd(e, ordered) : undefined}
         >
           <SortableContext items={ids} strategy={verticalListSortingStrategy}>
             <ul className="flex flex-col gap-2">
@@ -242,6 +247,7 @@ export function WaymarksSection({
                   bodyLabel={copy.bodyLabel}
                   fallbackName={copy.title}
                   showPresetCheck={kind === "waymark"}
+                  canEdit={canEdit}
                   onEdit={() => startEdit(w)}
                   onDelete={() => onDelete(w)}
                   onCopy={() => onCopy(w)}
@@ -252,80 +258,82 @@ export function WaymarksSection({
         </DndContext>
       )}
 
-      <Dialog
-        open={editing !== null}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null);
-        }}
-      >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
-              {editing?.id ? copy.dialogTitleEdit : copy.dialogTitleNew}
-            </DialogTitle>
-            <DialogDescription>
-              {copy.descA}
-              <strong>{copy.descStrong}</strong>
-              {copy.descB}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${kind}-label`}>{m.waymarks.labelLabel}</Label>
-              <Input
-                id={`${kind}-label`}
-                value={editing?.label ?? ""}
-                placeholder={copy.labelPlaceholder}
-                onChange={(e) =>
-                  setEditing((v) => (v ? { ...v, label: e.target.value } : v))
-                }
-              />
+      {canEdit && (
+        <Dialog
+          open={editing !== null}
+          onOpenChange={(open) => {
+            if (!open) setEditing(null);
+          }}
+        >
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>
+                {editing?.id ? copy.dialogTitleEdit : copy.dialogTitleNew}
+              </DialogTitle>
+              <DialogDescription>
+                {copy.descA}
+                <strong>{copy.descStrong}</strong>
+                {copy.descB}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${kind}-label`}>{m.waymarks.labelLabel}</Label>
+                <Input
+                  id={`${kind}-label`}
+                  value={editing?.label ?? ""}
+                  placeholder={copy.labelPlaceholder}
+                  onChange={(e) =>
+                    setEditing((v) => (v ? { ...v, label: e.target.value } : v))
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${kind}-body`}>{copy.bodyLabel}</Label>
+                <Textarea
+                  id={`${kind}-body`}
+                  value={editing?.body ?? ""}
+                  rows={6}
+                  placeholder={copy.bodyPlaceholder}
+                  className="font-mono text-[11px]"
+                  onChange={(e) =>
+                    setEditing((v) => (v ? { ...v, body: e.target.value } : v))
+                  }
+                />
+              </div>
+              {/* 2026-08-30: 入力中に形式を検品して、保存前に気づけるようにする
+                  (取り込めない文字列を配ってから現地で気づく事故を防ぐ)。 */}
+              {kind === "waymark" && (editing?.body ?? "").trim() !== "" && (
+                <EditorPresetHint body={editing?.body ?? ""} />
+              )}
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${kind}-note`}>{m.waymarks.noteLabel}</Label>
+                <Input
+                  id={`${kind}-note`}
+                  value={editing?.note ?? ""}
+                  placeholder={copy.notePlaceholder}
+                  onChange={(e) =>
+                    setEditing((v) => (v ? { ...v, note: e.target.value } : v))
+                  }
+                />
+              </div>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${kind}-body`}>{copy.bodyLabel}</Label>
-              <Textarea
-                id={`${kind}-body`}
-                value={editing?.body ?? ""}
-                rows={6}
-                placeholder={copy.bodyPlaceholder}
-                className="font-mono text-[11px]"
-                onChange={(e) =>
-                  setEditing((v) => (v ? { ...v, body: e.target.value } : v))
-                }
-              />
-            </div>
-            {/* 2026-08-30: 入力中に形式を検品して、保存前に気づけるようにする
-                (取り込めない文字列を配ってから現地で気づく事故を防ぐ)。 */}
-            {kind === "waymark" && (editing?.body ?? "").trim() !== "" && (
-              <EditorPresetHint body={editing?.body ?? ""} />
-            )}
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${kind}-note`}>{m.waymarks.noteLabel}</Label>
-              <Input
-                id={`${kind}-note`}
-                value={editing?.note ?? ""}
-                placeholder={copy.notePlaceholder}
-                onChange={(e) =>
-                  setEditing((v) => (v ? { ...v, note: e.target.value } : v))
-                }
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setEditing(null)}
-              disabled={busy}
-            >
-              {m.common.cancel}
-            </Button>
-            <Button type="button" onClick={onSave} disabled={busy}>
-              {busy ? m.crud.savingDots : m.common.save}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setEditing(null)}
+                disabled={busy}
+              >
+                {m.common.cancel}
+              </Button>
+              <Button type="button" onClick={onSave} disabled={busy}>
+                {busy ? m.crud.savingDots : m.common.save}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </section>
   );
 }
@@ -335,6 +343,7 @@ function SortableWaymarkRow({
   bodyLabel,
   fallbackName,
   showPresetCheck,
+  canEdit,
   onEdit,
   onDelete,
   onCopy,
@@ -345,6 +354,7 @@ function SortableWaymarkRow({
   fallbackName: string;
   /** ウェイマークのみ: JSON 形式の検品バッジ / 警告を出す。 */
   showPresetCheck: boolean;
+  canEdit: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onCopy: () => void;
@@ -401,17 +411,19 @@ function SortableWaymarkRow({
         {/* ハンドルは開閉ボタンの外に置く (2026-12-10 監査 RI-2)。以前は開閉
             ボタンの中の <span> で、フォーカスが載らないのでキーボードでは
             並べ替えられなかった (ボタンの中にボタンは入れられない)。 */}
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={m.crud.dragHandleAria(name)}
-          title={m.crud.dragToReorder}
-          className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-        >
-          <GripVertical className="h-3.5 w-3.5" aria-hidden />
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={m.crud.dragHandleAria(name)}
+            title={m.crud.dragToReorder}
+            className="inline-flex tap-target relative h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -503,24 +515,28 @@ function SortableWaymarkRow({
           >
             <ClipboardCopy className="h-3.5 w-3.5" aria-hidden />
           </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label={m.crud.editAria(name)}
-            title={m.common.edit}
-            className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={m.crud.deleteAria(name)}
-            title={m.common.delete}
-            className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={onEdit}
+                aria-label={m.crud.editAria(name)}
+                title={m.common.edit}
+                className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={m.crud.deleteAria(name)}
+                title={m.common.delete}
+                className="inline-flex tap-target relative h-7 w-7 items-center justify-center rounded text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </>
+          )}
         </div>
       </div>
       {expanded && (

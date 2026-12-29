@@ -283,6 +283,7 @@ export function SchedulePageBody({
           <RecruitmentTemplatesButton
             templates={liveTemplates}
             categories={recruitmentCategories}
+            canEdit={isAdmin}
           />
           {scheduleUrl && (
             <a

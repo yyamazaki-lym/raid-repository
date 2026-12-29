@@ -67,7 +67,10 @@ type Props = {
   linkReads: LinkReadMap;
   /** リンク ID → タグ (B-1、2026-09-07)。label 昇順。 */
   linkTags: Record<string, string[]>;
-  /** admin か (タグの付け外しの可否)。 */
+  /**
+   * 管理者か。タグの付け外しと、追加・編集・削除・並べ替え・サムネの切り替えの可否
+   * (2026-12-29。前はタグ以外が全員に出ていて、押すと断られた)。
+   */
   canEdit: boolean;
 };
 
@@ -139,8 +142,8 @@ export function StrategyList({
   const dndEnabled = tagFilter.length === 0;
   const ids = useMemo(() => visibleLinks.map((l) => l.id), [visibleLinks]);
 
-  // Phase 14: サムネイル表示 ON/OFF を server に反映。non-admin が押した場合
-  // updateCategory が `ADMIN ロールが必要です` 等の reason を返す → 元に戻す。
+  // Phase 14: サムネイル表示 ON/OFF を server に反映。ボタンは管理者にだけ出すが、
+  // 開いている間に権限が外れると updateCategory が断る → 元に戻す。
   const onToggleThumbnails = async () => {
     const next = !showThumbnails;
     setShowThumbnails(next);
@@ -191,44 +194,45 @@ export function StrategyList({
           <span>
             Links · {links.length} link{links.length === 1 ? "" : "s"}
           </span>
-          {!collapsed && links.length > 1 && (
+          {canEdit && !collapsed && links.length > 1 && (
             <span className="ml-2 hidden text-muted-foreground/60 sm:inline">
               {m.crud.dragToReorderBullet}
             </span>
           )}
         </button>
         {/* TODO #58: stuck 時のみ SubTabs 右端へ portal、それ以外は元位置 in-flow。 */}
-        <ActionSlot>
-          <div className="flex items-center gap-1.5">
-            {/* Phase 14: サムネイル表示 ON/OFF。
-                videos-list の favoritesOnly ボタンに揃えた style。
-                押下時 server action が admin gate するので、非 admin の
-                クリックは toast でエラーになり state が revert される。 */}
-            <button
-              type="button"
-              onClick={onToggleThumbnails}
-              disabled={togglingThumbs}
-              aria-pressed={showThumbnails}
-              title={
-                showThumbnails ? m.strategy.thumbsOff : m.strategy.thumbsOn
-              }
-              className={
-                "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] tracking-normal whitespace-nowrap transition-colors disabled:opacity-50 " +
-                (showThumbnails
-                  ? "border-[var(--neon-cyan)]/60 bg-[var(--neon-cyan)]/12 text-[var(--neon-cyan)]"
-                  : "border-border/40 bg-background/30 text-muted-foreground hover:text-foreground")
-              }
-            >
-              {showThumbnails ? (
-                <ImageIcon className="h-3 w-3" aria-hidden />
-              ) : (
-                <ImageOff className="h-3 w-3" aria-hidden />
-              )}
-              {m.strategy.thumbs}
-            </button>
-            <LinkFormDialog categoryId={categoryId} kind="strategy" />
-          </div>
-        </ActionSlot>
+        {canEdit && (
+          <ActionSlot>
+            <div className="flex items-center gap-1.5">
+              {/* Phase 14: サムネイル表示 ON/OFF。
+                  videos-list の favoritesOnly ボタンに揃えた style。
+                  全員に共通の設定なので、リンクの追加と同じく管理者にだけ出す。 */}
+              <button
+                type="button"
+                onClick={onToggleThumbnails}
+                disabled={togglingThumbs}
+                aria-pressed={showThumbnails}
+                title={
+                  showThumbnails ? m.strategy.thumbsOff : m.strategy.thumbsOn
+                }
+                className={
+                  "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] tracking-normal whitespace-nowrap transition-colors disabled:opacity-50 " +
+                  (showThumbnails
+                    ? "border-[var(--neon-cyan)]/60 bg-[var(--neon-cyan)]/12 text-[var(--neon-cyan)]"
+                    : "border-border/40 bg-background/30 text-muted-foreground hover:text-foreground")
+                }
+              >
+                {showThumbnails ? (
+                  <ImageIcon className="h-3 w-3" aria-hidden />
+                ) : (
+                  <ImageOff className="h-3 w-3" aria-hidden />
+                )}
+                {m.strategy.thumbs}
+              </button>
+              <LinkFormDialog categoryId={categoryId} kind="strategy" />
+            </div>
+          </ActionSlot>
+        )}
       </div>
 
       {/* B-1: タグ絞り込みのチップ行。タグが 1 つも無いカテゴリでは出さない。 */}
@@ -278,9 +282,11 @@ export function StrategyList({
               <p className="font-display text-foreground text-sm">
                 {m.strategy.emptyTitle}
               </p>
-              <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
-                {m.strategy.emptyBody}
-              </p>
+              {canEdit && (
+                <p className="text-muted-foreground max-w-md text-xs leading-relaxed">
+                  {m.strategy.emptyBody}
+                </p>
+              )}
             </Card>
           ) : (
             <DndContext
@@ -291,7 +297,7 @@ export function StrategyList({
               sensors={sensors}
               accessibility={dndAccessibility}
               collisionDetection={closestCenter}
-              onDragEnd={(e) => handleDragEnd(e, visibleLinks)}
+              onDragEnd={canEdit ? (e) => handleDragEnd(e, visibleLinks) : undefined}
             >
               <SortableContext items={ids} strategy={rectSortingStrategy}>
                 {visibleLinks.length === 0 ? (
@@ -322,15 +328,17 @@ export function StrategyList({
         </div>
       )}
 
-      <LinkFormDialog
-        categoryId={categoryId}
-        kind="strategy"
-        link={editTarget ?? undefined}
-        open={editTarget !== null}
-        onOpenChange={(o) => {
-          if (!o) setEditTarget(null);
-        }}
-      />
+      {canEdit && (
+        <LinkFormDialog
+          categoryId={categoryId}
+          kind="strategy"
+          link={editTarget ?? undefined}
+          open={editTarget !== null}
+          onOpenChange={(o) => {
+            if (!o) setEditTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -418,22 +426,24 @@ function SortableStrategyCard({
   return (
     <li ref={setNodeRef} style={style}>
       <Card className="glass neon-edge group flex items-stretch gap-0 p-0 transition-transform hover:-translate-y-0.5">
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...(dragEnabled ? attributes : {})}
-          {...(dragEnabled ? listeners : {})}
-          disabled={!dragEnabled}
-          aria-label={m.crud.sortHandleAria(link.title)}
-          className={
-            "flex shrink-0 items-center justify-center border-r border-border/40 bg-secondary/30 px-2 text-muted-foreground transition-colors " +
-            (dragEnabled
-              ? "cursor-grab hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
-              : "cursor-not-allowed opacity-40")
-          }
-        >
-          <GripVertical className="h-4 w-4" aria-hidden />
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...(dragEnabled ? attributes : {})}
+            {...(dragEnabled ? listeners : {})}
+            disabled={!dragEnabled}
+            aria-label={m.crud.sortHandleAria(link.title)}
+            className={
+              "flex shrink-0 items-center justify-center border-r border-border/40 bg-secondary/30 px-2 text-muted-foreground transition-colors " +
+              (dragEnabled
+                ? "cursor-grab hover:bg-secondary/60 hover:text-foreground active:cursor-grabbing"
+                : "cursor-not-allowed opacity-40")
+            }
+          >
+            <GripVertical className="h-4 w-4" aria-hidden />
+          </button>
+        )}
 
         <div className="flex min-w-0 flex-1 flex-col">
           {showThumbnail && isDocs ? (
@@ -524,7 +534,7 @@ function SortableStrategyCard({
                 <MessageCircle className="h-2.5 w-2.5" aria-hidden />
               </span>
             )}
-            <LinkCardMenu link={link} onEdit={onEdit} />
+            {canEdit && <LinkCardMenu link={link} onEdit={onEdit} />}
           </div>
           {link.description && (
             // break-words: メモに貼った長い URL でカードが横に伸びないように (RC-10)

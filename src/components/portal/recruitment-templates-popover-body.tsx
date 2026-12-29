@@ -59,9 +59,12 @@ export type CategoryOption = {
 export function RecruitmentTemplatesPopoverBody({
   templates,
   categories,
+  canEdit,
 }: {
   templates: RecruitmentTemplate[];
   categories: CategoryOption[];
+  /** 管理者か。並べ替えのつかむ所は管理者にだけ出す (2026-12-29)。 */
+  canEdit: boolean;
 }) {
   const m = useMessages();
   // category id → slug lookup for the per-category ↗ link icons.
@@ -189,7 +192,7 @@ export function RecruitmentTemplatesPopoverBody({
   if (templates.length === 0) {
     return (
       <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-        {m.recruitmentBody.empty}
+        {canEdit ? m.recruitmentBody.empty : m.recruitmentBody.emptyReadOnly}
       </div>
     );
   }
@@ -201,6 +204,7 @@ export function RecruitmentTemplatesPopoverBody({
           ★ Top
         </span>
         {m.recruitmentBody.topHint}
+        {canEdit && m.recruitmentBody.reorderHint}
       </p>
       <DndContext
         // dnd-kit の採番 (`DndDescribedBy-<n>`) は SSR とクライアントで
@@ -210,7 +214,7 @@ export function RecruitmentTemplatesPopoverBody({
         sensors={sensors}
         accessibility={dndAccessibility}
         collisionDetection={closestCenter}
-        onDragEnd={onCategoryDragEnd}
+        onDragEnd={canEdit ? onCategoryDragEnd : undefined}
       >
         <SortableContext items={groupKeys} strategy={verticalListSortingStrategy}>
           <div className="flex flex-col gap-1">
@@ -230,6 +234,7 @@ export function RecruitmentTemplatesPopoverBody({
                   isOpen={openCategories.has(key)}
                   onToggle={() => toggleCategory(key)}
                   onCopy={copyToClipboard}
+                  canEdit={canEdit}
                   sensors={sensors}
                   onRowDragEnd={onRowDragEnd}
                 />
@@ -264,6 +269,7 @@ function SortableCategorySection({
   isOpen,
   onToggle,
   onCopy,
+  canEdit,
   sensors,
   onRowDragEnd,
 }: {
@@ -274,6 +280,7 @@ function SortableCategorySection({
   isOpen: boolean;
   onToggle: () => void;
   onCopy: (t: RecruitmentTemplate) => void;
+  canEdit: boolean;
   /** 親と同じ sensor 設定を共有 (距離 / 遅延ガードを揃えるため) */
   sensors: ReturnType<typeof useSortableReorder>["sensors"];
   /** 行並び替えの onDragEnd。section ごとに独立した inner DndContext で発火 */
@@ -317,17 +324,19 @@ function SortableCategorySection({
     >
       <div className="flex items-center justify-between gap-1.5 px-1.5 py-1">
         {/* section 全体の drag handle (ヘッダー位置) */}
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={m.recruitmentBody.blockDragAria(displayName)}
-          title={m.recruitmentBody.blockDragTitle}
-          className="inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing"
-        >
-          <GripVertical className="h-3 w-3" aria-hidden />
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={m.recruitmentBody.blockDragAria(displayName)}
+            title={m.recruitmentBody.blockDragTitle}
+            className="inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-3 w-3" aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggle}
@@ -360,7 +369,11 @@ function SortableCategorySection({
         {slug && (
           <a
             href={`/category/${slug}/macros`}
-            title={m.recruitmentBody.openMacrosTitle(displayName)}
+            title={
+              canEdit
+                ? m.recruitmentBody.openMacrosTitle(displayName)
+                : m.recruitmentBody.openMacrosAria(displayName)
+            }
             aria-label={m.recruitmentBody.openMacrosAria(displayName)}
             className="inline-flex tap-target relative h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-[var(--neon-cyan)]"
             onClick={(e) => e.stopPropagation()}
@@ -385,7 +398,7 @@ function SortableCategorySection({
           sensors={sensors}
           accessibility={dndAccessibility}
           collisionDetection={closestCenter}
-          onDragEnd={onRowDragEnd}
+          onDragEnd={canEdit ? onRowDragEnd : undefined}
         >
           <SortableContext
             items={rowIds}
@@ -397,6 +410,7 @@ function SortableCategorySection({
                   key={t.id}
                   template={t}
                   isTop={t.id === topId}
+                  canEdit={canEdit}
                   onCopy={() => onCopy(t)}
                 />
               ))}
@@ -417,10 +431,12 @@ function SortableCategorySection({
 function SortableTemplateRow({
   template,
   isTop,
+  canEdit,
   onCopy,
 }: {
   template: RecruitmentTemplate;
   isTop: boolean;
+  canEdit: boolean;
   onCopy: () => void;
 }) {
   const m = useMessages();
@@ -454,17 +470,19 @@ function SortableTemplateRow({
         isDragging && "shadow-[0_4px_12px_-4px_rgba(0,0,0,0.5)]",
       )}
     >
-      <button
-        type="button"
-        ref={setActivatorNodeRef}
-        {...attributes}
-        {...listeners}
-        aria-label={m.recruitmentBody.rowDragAria(label)}
-        title={m.recruitmentBody.rowDragTitle}
-        className="inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing"
-      >
-        <GripVertical className="h-3 w-3" aria-hidden />
-      </button>
+      {canEdit && (
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label={m.recruitmentBody.rowDragAria(label)}
+          title={m.recruitmentBody.rowDragTitle}
+          className="inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="h-3 w-3" aria-hidden />
+        </button>
+      )}
       <button
         type="button"
         onClick={onCopy}

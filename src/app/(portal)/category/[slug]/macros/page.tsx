@@ -6,6 +6,7 @@ import {
 } from "@/lib/supabase/category-macros";
 import { fetchCategoryWaymarks } from "@/lib/supabase/category-waymarks";
 import { MacrosList } from "./macros-list";
+import { getCurrentUserCanEdit } from "@/lib/server/auth";
 import { getMessages } from "@/lib/i18n/server";
 
 // TODO #54 part3 横展開: FFLogs 非依存ページなので Node runtime に切替 (cold start 短縮)。
@@ -39,11 +40,12 @@ export default async function MacrosPage({
   // ナビ非表示と到達性を一致させるため無効タブは 404 にする。
   if (category.tabConfig?.["macros"]?.enabled === false) notFound();
 
-  const [macros, templates, waymarks] = await Promise.all([
+  const [macros, templates, waymarks, canEdit] = await Promise.all([
     fetchCategoryMacros(category.id),
     fetchRecruitmentTemplatesForCategory(category.id),
     // TODO #94 / A-5: ウェイマークはマクロと同じ「配布物」なので同じタブに置く。
     fetchCategoryWaymarks(category.id),
+    getCurrentUserCanEdit(),
   ]);
 
   return (
@@ -53,6 +55,7 @@ export default async function MacrosPage({
       initialMacros={macros}
       initialTemplates={templates}
       initialWaymarks={waymarks}
+      canEdit={canEdit}
     />
   );
 }
