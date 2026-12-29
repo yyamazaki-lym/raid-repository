@@ -13,7 +13,7 @@
  *      死亡の記録と台帳は変わらない。前に同期したレポートは 1 回だけ取り直して足し、
  *      分類・日付・通知・出席は変えない
  *   3c. URL から取り込んだだけのレポートも、保存の失敗と詳細の欠けを次の同期で取り直す
- *       (2026-12-29)
+ *       (2026-12-29)。動画・日付ログに URL が 1 つも無いポータルでも、取り込みと取り直しは動く
  *   3b の終わり. 技名の辞書 (XIVAPI) を引けない回に、保存済みの日本語・英語の技名を
  *       消さない (2026-12-29)
  *   3d. 出欠の催促は、1 回の実行でシートを 1 度だけ取る。取れない・出欠の欄を読めない
@@ -794,6 +794,59 @@ try {
         picked.push(w.state().done);
       }
       check("除外したもの・ほかの失敗・3 回試したもの・保管扱いは拾わない (最後は対照)", picked, [false, false, false, false, false, true]);
+    }
+    {
+      // 動画・日付ログに URL が 1 つも無いポータル (立ち上げた直後・「全 logs URL クリア」の後)。
+      /** 台帳は自分の 1 件だけ (null なら空)。同じ日・同じコンテンツに、URL の無い動画が 1 本ある。 */
+      const bareWorld = (over) => {
+        const w = oldWorld({ synced_at: "2026-12-28T00:00:00.000Z", ...over });
+        w.db.tables.schedule_past_session_logs = [];
+        w.db.tables.category_links = [{ id: "v", kind: "video", category_id: "cat", title: "2026/03/01 練習", posted_at: null, logs_url: null }];
+        if (over === null) Object.assign(w.db.tables, { fflogs_report_syncs: [], fflogs_fights: [] });
+        answer(TABLE);
+        return w;
+      };
+      const bare = async (mod) => {
+        const first = bareWorld(null);
+        const got = await sync(mod, { onlyCodes: [CODE], importCategoryId: "cat" });
+        const missing = bareWorld(MISSING);
+        await sync(mod);
+        const failed = bareWorld(FAILED);
+        await sync(mod);
+        const row = { category_id: null };
+        const unsorted = bareWorld();
+        Object.assign(unsorted.db.tables.fflogs_report_syncs[0], { ...row, title: "TOP", zone_name: "The Omega Protocol" });
+        for (const f of unsorted.db.tables.fflogs_fights) Object.assign(f, { ...row, name: "The Omega Protocol" });
+        await sync(mod);
+        return {
+          貼った取り込み: [got.reportsFetched, first.db.tables.fflogs_fights.map((f) => f.category_id)],
+          詳細の欠け: [missing.state().done, missing.state().deaths],
+          保存の失敗: failed.state().ledger,
+          未分類: unsorted.db.tables.fflogs_fights.map((f) => f.category_id),
+        };
+      };
+      check("候補が 1 件も無くても、取り込み・取り直し・分類し直しは動く", await bare(fights), {
+        貼った取り込み: [1, ["cat", "cat"]],
+        詳細の欠け: [true, HIT],
+        保存の失敗: [true, null],
+        未分類: ["cat", "cat"],
+      });
+      const idle = bareWorld();
+      Object.assign(idle.db.tables.fflogs_report_syncs[0], { category_id: "cat", report_start_ms: START });
+      const writes = idle.db.writes.length;
+      const r = await sync(fights);
+      check(
+        "  取りに行くものも分類し直すものも無ければ、何も書かない (消した動画の URL を台帳から戻さない)",
+        [r.ok, r.reportsFetched, idle.db.writes.length - writes, idle.db.tables.category_links[0].logs_url],
+        [true, 0, 0, null],
+      );
+      const old = await build("fights", (s) => s.replace("if (refs.size === 0 && targets.length === 0 && !hasUnsorted) {", "if (refs.size === 0) {"));
+      check("  対照: 候補の数だけで戻ると、どれも動かない", await bare(old), {
+        貼った取り込み: [0, []],
+        詳細の欠け: [false, PLAIN],
+        保存の失敗: [false, SAVE_FAILED],
+        未分類: [null, null],
+      });
     }
     t.attendance = undefined;
   }

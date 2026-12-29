@@ -573,36 +573,6 @@ async function syncFflogsFightsUnlocked(opts?: {
     }
   }
 
-  if (refs.size === 0) {
-    return {
-      ok: true,
-      reportsKnown: 0,
-      reportsFetched: 0,
-      fightsUpserted: 0,
-      failed: 0,
-      truncated: false,
-      remaining: 0,
-      fetchedViaV2: 0,
-      fetchedViaFallback: 0,
-      reattributed: 0,
-      failures: [],
-      videosBridged: 0,
-      notified: 0,
-      videoOffsetsSeeded: 0,
-      // 発見の結果はここでも返す。候補が 1 件も無いときこそ
-      // 「guild ID が未設定」などの理由が要る (2026-09-07 マージ前レビュー)。
-      discovered,
-      discoveryNote,
-      attendanceMatched: 0,
-      attendanceUnresolved: 0,
-      attendanceUnresolvedNames: [],
-      attendanceNoNameReports: 0,
-      detailsMissing: 0,
-      detailsArchived: 0,
-      saveFailed: 0,
-    };
-  }
-
   // カテゴリごとの取り込み難易度の下限 (2026-08-30)。
   const { data: catRows } = await db
     .from("categories")
@@ -783,6 +753,41 @@ async function syncFflogsFightsUnlocked(opts?: {
     }
   }
   }
+  // 動画・日付ログに URL が 1 つも無いポータル (立ち上げた直後・「全 logs URL クリア」の
+  // 後) でも、URL の取り込み・台帳からの取り直し・未分類の分類し直しはある。前は候補が
+  // 0 件というだけで戻っていて、URL を貼っても「成功・0 件」で何も入らなかった
+  // (2026-12-29)。どれも無いときだけ、下の後処理 (動画への橋渡しなど) もせずに終わる。
+  const hasUnsorted = [...ledgerMap.values()].some((l) => l.ok && l.categoryId === null);
+  if (refs.size === 0 && targets.length === 0 && !hasUnsorted) {
+    return {
+      ok: true,
+      reportsKnown: 0,
+      reportsFetched: 0,
+      fightsUpserted: 0,
+      failed: 0,
+      truncated: false,
+      remaining: 0,
+      fetchedViaV2: 0,
+      fetchedViaFallback: 0,
+      reattributed: 0,
+      failures: [],
+      videosBridged: 0,
+      notified: 0,
+      videoOffsetsSeeded: 0,
+      // 発見の結果はここでも返す。候補が 1 件も無いときこそ
+      // 「guild ID が未設定」などの理由が要る (2026-09-07 マージ前レビュー)。
+      discovered,
+      discoveryNote,
+      attendanceMatched: 0,
+      attendanceUnresolved: 0,
+      attendanceUnresolvedNames: [],
+      attendanceNoNameReports: 0,
+      detailsMissing: 0,
+      detailsArchived: 0,
+      saveFailed: 0,
+    };
+  }
+
   // 新しい日付から処理する (見たいのは直近の練習)。日付不明は最優先で
   // 拾う — 一度同期すれば日付が確定し、以後この分岐には来ない。
   targets.sort(
