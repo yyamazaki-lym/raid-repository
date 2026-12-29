@@ -357,7 +357,7 @@ try {
     const next = read("src/lib/schedule/next-session.ts");
     const fresh = next.slice(next.indexOf("export async function fetchScheduleSheetFresh("), next.indexOf("export async function fetchScheduleFresh("));
     check("保存と催促の取得は、保存済みの HTML を使わない", /await loadScheduleHtml\(url\)/.test(fresh) && !/scheduleHtmlSwr|fetchHtmlOrNull/.test(fresh), true);
-    check("  └ 無効な key のページ (HTTP 200) は失敗にする", /isMissingSchedulePage\(r\.value\)/.test(fresh), true);
+    check("  └ 無効な key のページ (HTTP 200) は失敗にする", /return r\.ok \? parseSheetHtml\(r\.value\) :/.test(fresh) && /function parseSheetHtml\([^)]*\)[^{]*\{\s*if \(isMissingSchedulePage\(html\)\) return \{ ok: false,/.test(next), true);
     const reminder = read("src/lib/server/attendance-reminder.ts");
     check("催促の対象は、その場で取った表から決める", /async function collectFromSync\([^)]*\)[^{]*\{\s*const result = await fetchScheduleFresh\(\);/.test(reminder), true);
     check("表示: 別のシートの行を、表示中のシートの行の証拠にしない", /fromOtherSheet: s\.sheetKey !== null && sheetKey !== null && s\.sheetKey !== sheetKey,/.test(next), true);

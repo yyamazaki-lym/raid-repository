@@ -149,6 +149,29 @@ const fullGridSwr = createRedisSwr<string[][]>(deps, {
   timedOutReason: RENDER_TIMED_OUT.reason,
 });
 
+/** 取りに行ける URL か。行けなければ理由を返す (保存先も読まない)。 */
+function unusableSheetUrl(url: string, gid: string | null | undefined): string | null {
+  const csvUrl = url ? toSheetCsvUrl(url, gid) : null;
+  if (!csvUrl) return "CSV 取得に対応しない URL 形式";
+  return isPublicHttpUrl(csvUrl) ? null : "URL が不正";
+}
+
+/**
+ * 表と、それを取った時刻 (外部連携用、2026-12-29)。`fetchSheetTable` と違い、1 分より
+ * 古い表は先に返さず、取り直して待つ。取り直せないときは前の表を返す。
+ */
+export async function fetchSheetTableRecent(
+  sheetUrl: string | null | undefined,
+): Promise<{ ok: true; table: SheetTable; asOf: string } | { ok: false; reason: string }> {
+  const url = (sheetUrl ?? "").trim();
+  const unusable = unusableSheetUrl(url, null);
+  if (unusable) return { ok: false, reason: unusable };
+  const r = await tableSwr.getRecent(JSON.stringify([url, ""]), Date.now() + RENDER_WAIT_MS, FRESH_MS);
+  return r.ok
+    ? { ok: true, table: r.value.table, asOf: new Date(r.fetchedAt).toISOString() }
+    : r;
+}
+
 /**
  * 1 リクエスト内の重複呼び出しは React `cache()` で畳み、インスタンスを
  * 跨いだ再取得は保存先 (上の FRESH_MS) で抑える。
@@ -162,9 +185,8 @@ export const fetchSheetTable = cache(
   ): Promise<SheetTableResult> => {
     const url = (sheetUrl ?? "").trim();
     // 取りに行けない URL は保存先も読まずに返す。
-    const csvUrl = url ? toSheetCsvUrl(url, gid) : null;
-    if (!csvUrl) return { ok: false, reason: "CSV 取得に対応しない URL 形式" };
-    if (!isPublicHttpUrl(csvUrl)) return { ok: false, reason: "URL が不正" };
+    const unusable = unusableSheetUrl(url, gid);
+    if (unusable) return { ok: false, reason: unusable };
     const r = await tableSwr.get(
       JSON.stringify([url, gid ?? ""]),
       renderDeadline(),

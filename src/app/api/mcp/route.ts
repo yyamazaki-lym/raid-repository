@@ -6,7 +6,14 @@ import {
   type ApiKeyPrincipal,
   type ReadScope,
 } from "@/lib/server/api-keys";
-import { ReadApiInputError, dateArg, stringArg } from "@/lib/read-api-input";
+import {
+  ReadApiInputError,
+  booleanArg,
+  dateArg,
+  numberArg,
+  pageArgs,
+  stringArg,
+} from "@/lib/read-api-input";
 import {
   getLootHistory,
   getMitigationSheet,
@@ -43,9 +50,6 @@ type ToolDef = {
   run: (args: Record<string, unknown>, principal: ApiKeyPrincipal) => Promise<unknown>;
 };
 
-const num = (v: unknown, fallback: number): number =>
-  typeof v === "number" && Number.isFinite(v) ? v : fallback;
-
 const TOOLS: ToolDef[] = [
   {
     name: "list_categories",
@@ -74,10 +78,7 @@ const TOOLS: ToolDef[] = [
         to: dateArg(args, "to"),
         categorySlug: stringArg(args, "category"),
         viewerRoles: principal.ownerRoles,
-        page: {
-          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
-          offset: Math.max(0, Math.floor(num(args.offset, 0))),
-        },
+        page: pageArgs(args),
       }),
   },
   {
@@ -114,10 +115,7 @@ const TOOLS: ToolDef[] = [
         from: dateArg(args, "from"),
         to: dateArg(args, "to"),
         viewerRoles: principal.ownerRoles,
-        page: {
-          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
-          offset: Math.max(0, Math.floor(num(args.offset, 0))),
-        },
+        page: pageArgs(args),
         // 注釈は read:docs の範囲。この道具は read:practice で呼べるので、
         // read:docs もあるキーにだけ付ける (search_docs の pullNotes と同じ扱い)。
         includeTeamNotes: principal.scopes.includes("read:docs"),
@@ -136,7 +134,7 @@ const TOOLS: ToolDef[] = [
       },
     },
     run: async (args) =>
-      getSchedule({ from: dateArg(args, "from"), days: num(args.days, 30) }),
+      getSchedule({ from: dateArg(args, "from"), days: numberArg(args, "days", 30) }),
   },
   {
     name: "get_mitigation_sheet",
@@ -167,10 +165,7 @@ const TOOLS: ToolDef[] = [
         categorySlug: stringArg(args, "category"),
         status: stringArg(args, "status"),
         viewerRoles: principal.ownerRoles,
-        page: {
-          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
-          offset: Math.max(0, Math.floor(num(args.offset, 0))),
-        },
+        page: pageArgs(args),
       }),
   },
   {
@@ -195,20 +190,17 @@ const TOOLS: ToolDef[] = [
         categorySlug: stringArg(args, "category"),
         kind: stringArg(args, "kind"),
         tag: stringArg(args, "tag"),
-        favorite: typeof args.favorite === "boolean" ? args.favorite : null,
+        favorite: booleanArg(args, "favorite"),
         q: stringArg(args, "q"),
         ownerDiscordId: principal.ownerDiscordId,
         viewerRoles: principal.ownerRoles,
-        page: {
-          limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
-          offset: Math.max(0, Math.floor(num(args.offset, 0))),
-        },
+        page: pageArgs(args),
       }),
   },
   {
     name: "search_docs",
     description:
-      "攻略ドキュメントの本文検索と、チーム共有 pull 注釈・日付メモの検索 (個人注釈と Discord ID は含まない)",
+      "攻略ドキュメントの本文検索と、チーム共有 pull 注釈 (新しい 50 件) ・日付メモ (新しい 20 件) の検索。注釈とメモは最初のページ (offset 0) にだけ付き、全部の数は pullNotesTotal・memosTotal (個人注釈と Discord ID は含まない)",
     scope: "read:docs",
     inputSchema: {
       type: "object",
@@ -221,10 +213,7 @@ const TOOLS: ToolDef[] = [
     },
     run: async (args, principal) => {
       const q = stringArg(args, "q");
-      const page = {
-        limit: Math.min(200, Math.max(1, Math.floor(num(args.limit, 50)))),
-        offset: Math.max(0, Math.floor(num(args.offset, 0))),
-      };
+      const page = pageArgs(args);
       const [docs, memos] = await Promise.all([
         searchDocs({
           categorySlug: stringArg(args, "category"),
@@ -234,7 +223,8 @@ const TOOLS: ToolDef[] = [
         }),
         listMemos({ q, page: { limit: 20, offset: 0 } }),
       ]);
-      return { ...docs, memos: memos.memos, memosTotal: memos.total };
+      // 注釈と同じく、日付メモを付けるのは最初のページだけ (続きのたびに同じものを返さない)。
+      return { ...docs, memos: page.offset === 0 ? memos.memos : [], memosTotal: memos.total };
     },
   },
 ];

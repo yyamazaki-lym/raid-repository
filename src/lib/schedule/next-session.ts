@@ -8,8 +8,8 @@
  * 自前の stale-while-revalidate (`redis-swr.ts`) に載せる。60 秒までは保存した
  * HTML をそのまま使い、過ぎたら古い HTML を返しつつ応答の後に取り直す。
  * 編集ダイアログを閉じたときは Server Action `invalidateScheduleCache` が
- * `invalidateScheduleHtml()` で保存した HTML を捨て、次の描画がその場で取り直す
- * (自分の編集がすぐ見える)。ポータルを通さない character-sheets の直接の編集は、
+ * `invalidateScheduleHtml()` で保存した HTML に印を付け、次の描画がその場で取り直す
+ * (自分の編集がすぐ見える)。取り直せないとき (相手が落ちている) は、前の HTML を出す。ポータルを通さない character-sheets の直接の編集は、
  * これまでどおり最大 60 秒遅れる。
  *
  * 以前は Next の Data Cache (`fetch` の `next.revalidate` / `next.tags` と
@@ -198,17 +198,21 @@ async function fetchHtmlOrNull(target: string): Promise<string | null> {
 }
 
 /**
- * 保存した HTML (list と edit) を捨てる。次の `fetchScheduleRaw` がその場で
- * 取り直す。⚠ 書き込みの Server Action (`invalidateScheduleCache`) から、返る前に
- * await して呼ぶ。描画中には呼ばない (`redis-swr.ts` の `invalidate`)。
+ * 保存した HTML (list と edit) を、次の `fetchScheduleRaw` にその場で取り直させる。
+ * ⚠ 書き込みの Server Action (`invalidateScheduleCache`) から、返る前に await して
+ * 呼ぶ。描画中には呼ばない (`redis-swr.ts` の `expire`)。
+ *
+ * 2026-12-29: 消さずに印だけを付ける。消していた間は、character-sheets が落ちている
+ * ときにメンバーが出欠の枠を開いて閉じると、最後に取れた表まで無くなり、相手が戻る
+ * まで全員の TOP が「スケジュール取得失敗」になっていた。
  */
 export async function invalidateScheduleHtml(): Promise<void> {
   const url = await getScheduleSourceUrl();
   if (!url) return;
   const editUrl = deriveEditUrl(url);
   await Promise.all([
-    scheduleHtmlSwr.invalidate(url),
-    editUrl ? scheduleHtmlSwr.invalidate(editUrl) : Promise.resolve(),
+    scheduleHtmlSwr.expire(url),
+    editUrl ? scheduleHtmlSwr.expire(editUrl) : Promise.resolve(),
   ]);
 }
 
@@ -249,11 +253,14 @@ export async function fetchScheduleRaw(): Promise<ScheduleFetchResult> {
  */
 export async function fetchScheduleSheetFresh(url: string): Promise<ScheduleFetchResult> {
   const r = await loadScheduleHtml(url);
-  if (!r.ok || isMissingSchedulePage(r.value)) {
-    return { ok: false, reason: "fetch-failed" };
-  }
+  return r.ok ? parseSheetHtml(r.value) : { ok: false, reason: "fetch-failed" };
+}
+
+/** list ページだけを読む (無効な `key` のエラーページは失敗にする)。 */
+function parseSheetHtml(html: string): ScheduleFetchResult {
+  if (isMissingSchedulePage(html)) return { ok: false, reason: "fetch-failed" };
   try {
-    return { ok: true, data: attachUsersToSessions(parseSchedule(r.value, null)) };
+    return { ok: true, data: attachUsersToSessions(parseSchedule(html, null)) };
   } catch (err) {
     console.warn("[schedule] parse error:", err);
     return { ok: false, reason: "parse-failed" };
@@ -264,6 +271,25 @@ export async function fetchScheduleSheetFresh(url: string): Promise<ScheduleFetc
 export async function fetchScheduleFresh(): Promise<ScheduleFetchResult> {
   const url = await getScheduleSourceUrl();
   return url ? fetchScheduleSheetFresh(url) : { ok: false, reason: "no-url" };
+}
+
+/**
+ * 表示中のシートと、それを取った時刻 (外部連携用、2026-12-29)。
+ *
+ * `fetchScheduleRaw` は古い表を先に返して裏で取り直すので、1 日に 1 回しか読まない
+ * 外の AI には、いつも前の晩の表が返っていた。こちらは 60 秒より古ければ取り直して
+ * 待つ。取り直せないときは前の表を返し、`asOf` (取った時刻) で古さが分かるようにする。
+ */
+export async function fetchScheduleRecent(): Promise<{
+  result: ScheduleFetchResult;
+  asOf: string | null;
+}> {
+  const url = await getScheduleSourceUrl();
+  if (!url) return { result: { ok: false, reason: "no-url" }, asOf: null };
+  const r = await scheduleHtmlSwr.getRecent(url, Infinity, SCHEDULE_FRESH_MS);
+  if (!r.ok) return { result: { ok: false, reason: "fetch-failed" }, asOf: null };
+  const result = parseSheetHtml(r.value);
+  return { result, asOf: result.ok ? new Date(r.fetchedAt).toISOString() : null };
 }
 
 export async function fetchSchedule(): Promise<ScheduleFetchResult> {

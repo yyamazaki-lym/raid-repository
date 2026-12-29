@@ -42,6 +42,7 @@ export async function readCategoryPullStarts(
       .eq("category_id", categoryId)
       .order("start_ms", { ascending: false })
       .order("fight_id", { ascending: false })
+      .order("report_code", { ascending: true })
       .range(from, to);
     return { data, error };
   }, MAX_FIGHTS);

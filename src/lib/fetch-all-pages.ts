@@ -82,6 +82,29 @@ export async function fetchAllPages<T>(
   return { rows, error: null, truncated: true };
 }
 
+/**
+ * 文字列の並びを、URL に載せたときの長さの合計が `maxChars` を超えないように割る
+ * (`.in()` に URL などの長い値を渡すとき。2026-12-29)。1 つで超えるものは単独にする。
+ *
+ * 件数で割る `chunk` は UUID の長さが前提。動画や画像の URL を 200 本並べると 16KB を
+ * 超え、応答のヘッダー (PostgREST は照会の全文を `Content-Location` で返す) を Node が
+ * 受けられず、照会ごと失敗する。
+ */
+export function chunkByLength(items: readonly string[], maxChars = 6_000): string[][] {
+  const out: string[][] = [];
+  let left = 0;
+  for (const item of items) {
+    const size = encodeURIComponent(item).length + 3; // 区切りと、値を囲む引用符の分
+    if (out.length === 0 || size > left) {
+      out.push([]);
+      left = maxChars;
+    }
+    out.at(-1)!.push(item);
+    left -= size;
+  }
+  return out;
+}
+
 /** 配列を `size` 件ずつに割る (`.in()` の URL 長を抑える)。 */
 export function chunk<T>(items: readonly T[], size: number = IN_LIST_CHUNK): T[][] {
   if (!Number.isInteger(size) || size <= 0) throw new Error(`chunk size: ${size}`);

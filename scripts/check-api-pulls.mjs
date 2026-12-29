@@ -102,6 +102,7 @@ const EXPECTED_CLOSURE = [
   "src/lib/logs/pull-note-tags.ts",
   "src/lib/perf-tone.ts",
   "src/lib/practice-log-manual.ts",
+  "src/lib/read-api-input.ts",
   "src/lib/server/api-content-scope.ts",
   "src/lib/server/api-error-text.ts",
   "src/lib/server/read-api-rows.ts",
@@ -123,7 +124,7 @@ const STUBS = new Map([
   ],
   [
     "src/lib/server/sheet-table.ts",
-    'export async function fetchSheetTable() { throw new Error("シートの読み取りはこの検査では使わない"); }\n',
+    'export async function fetchSheetTableRecent() { throw new Error("シートの読み取りはこの検査では使わない"); }\n',
   ],
 ]);
 
@@ -902,7 +903,8 @@ try {
       tool.includes('date: dateArg(args, "date")'),
       tool.includes('from: dateArg(args, "from")'),
       tool.includes('to: dateArg(args, "to")'),
-      tool.includes("Math.min(200, Math.max(1, Math.floor(num(args.limit, 50))))"),
+      // 範囲 (200 まで) と、数でない値を断るのは check-api-access.mjs の 7 節。
+      tool.includes("page: pageArgs(args)"),
     ],
     [true, true, true, true, true],
   );

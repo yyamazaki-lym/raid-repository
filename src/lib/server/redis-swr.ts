@@ -48,14 +48,31 @@
  *
  * 2026-12-08 監査 RA-5: `invalidate(arg)` — 書き込みの Server Action が返る前に
  * await して、保存先の値・プロセス内の印・失敗メモを捨てる (次の描画がその場で
- * 取得する)。after の外から保存先に書く唯一の入口。描画中には呼ばない。
+ * 取得する)。after の外から保存先に書く入口 (下の `expire` と 2 つだけ)。描画中には
+ * 呼ばない。
+ *
+ * 2026-12-29: `expire(arg)` — `invalidate` と違い、値は残して「次はその場で取り直す」印
+ * だけを付ける。取り直せなければ前の値を返す。相手のサイトが落ちている間に
+ * `invalidate` すると、最後に取れた表まで消えて、全員の画面が「取得失敗」になっていた。
+ * 自分の DB から作る値 (書き込みの前の値を出してはいけない) には `invalidate` を使う。
+ *
+ * 2026-12-29: `getRecent(arg, deadlineAt, maxAgeMs)` — `maxAgeMs` より古ければ、古い値を
+ * 先に返さずに、その場で取り直して待つ。取れなければ前の値を、取得した時刻つきで返す
+ * (非公開になっていたとき = denied は、前の値を返さない)。
+ * 「2 回目の表示で追いつく」が効かない読み手 (外部連携。1 日に 1 回しか読まないことが
+ * ある) のためのもの。
  *
  * next も Redis も import しない (保存先・after・時計は引数で受け取る)。
  * 検査 (`scripts/check-sheet-swr.mjs`) から偽物を差し込むため。
  */
 
 /** 保存先に置く形。 */
-export type SwrEntry<V> = { fetchedAt: number; value: V };
+export type SwrEntry<V> = {
+  fetchedAt: number;
+  value: V;
+  /** `expire` された。次の読み取りは、この値を先に返さずに取り直す。 */
+  expired?: true;
+};
 
 /**
  * 2026-12-08 監査 RA-4: 「非公開だった」印 (`deniedTtlSeconds` を渡したときだけ
@@ -65,7 +82,7 @@ export type SwrDeniedEntry = { fetchedAt: number; denied: string };
 
 /**
  * 共有の保存先。読みは呼び出し側で短く打ち切る (失敗・打ち切りは投げる)。
- * 書き (set / del / acquire) は `after()` の中と `invalidate` からだけ呼ばれる。
+ * 書き (set / del / acquire) は `after()` の中と `invalidate`・`expire` からだけ呼ばれる。
  */
 export type SwrStore = {
   get(key: string): Promise<unknown>;
@@ -94,6 +111,11 @@ export type SwrFetched<V> =
     };
 
 export type SwrResult<V> = { ok: true; value: V } | { ok: false; reason: string };
+
+/** 取得した時刻 (ms) つきの結果 (`getRecent`)。 */
+export type SwrDatedResult<V> =
+  | { ok: true; value: V; fetchedAt: number }
+  | { ok: false; reason: string };
 
 /** ログの出口。`key` は保存先のキー (URL を含まない)。 */
 export type SwrLog = (
@@ -160,6 +182,8 @@ const MAX_TIMER_MS = 2_147_483_647;
 type Outcome<V> =
   | { ok: true; value: V; fetchedAt: number }
   | { ok: false; reason: string; kind: SwrFailKind };
+/** 締め切りまで待った結果。`kind` が無い失敗は、時間切れか、覚えていた失敗。 */
+type FetchedNow<V> = Outcome<V> | { ok: false; reason: string; kind?: undefined };
 /**
  * 取得中の印。`miss` は描画中に始めた取得 (待てる)、`refresh` は after に
  * 予約した取り直し (応答の後まで終わらないので、描画中に待たない)。
@@ -364,6 +388,25 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
    * `Infinity` なら取得の終わりまで待つ (同期の Server Action・cron)。
    */
   async function get(arg: string, deadlineAt: number): Promise<SwrResult<V>> {
+    const r = await read(arg, deadlineAt, Infinity);
+    return r.ok ? { ok: true, value: r.value } : r;
+  }
+
+  /**
+   * 2026-12-29: `maxAgeMs` より新しい値だけを、待たずに返す。それより古ければその場で
+   * 取り直して待ち、取れなければ前の値を返す (`fetchedAt` で古さが分かる)。
+   */
+  const getRecent = (
+    arg: string,
+    deadlineAt: number,
+    maxAgeMs: number,
+  ): Promise<SwrDatedResult<V>> => read(arg, deadlineAt, maxAgeMs);
+
+  async function read(
+    arg: string,
+    deadlineAt: number,
+    maxAgeMs: number,
+  ): Promise<SwrDatedResult<V>> {
     const key = opts.storeKey(arg);
     let entry: unknown = null;
     try {
@@ -375,11 +418,20 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
     }
     const t = deps.now();
     if (isEntry(entry)) {
+      const saved = { ok: true, value: entry.value as V, fetchedAt: entry.fetchedAt } as const;
+      if (entry.expired === true || t - entry.fetchedAt >= maxAgeMs) {
+        const got = await fetchNow(key, arg, deadlineAt);
+        if (got.ok) return got;
+        // 非公開になった: キーは消える (`settle`)。前の値を出し続けない。
+        if (got.kind === "denied") return { ok: false, reason: got.reason };
+        if (entry.expired === true) clearExpired(key, entry.fetchedAt);
+        return saved;
+      }
       const stale = t - entry.fetchedAt >= freshMsOf(entry.value);
       if (stale && memoReason(key, t) === null && !liveFlight(key, t)) {
         scheduleRefresh(key, arg);
       }
-      return { ok: true, value: entry.value as V };
+      return saved;
     }
     // 2026-12-08 監査 RA-4: 「非公開だった」印は値と同じく待たずに返す (古ければ
     // 取り直しを after に回す)。印を置かない設定 (deniedTtlSeconds なし) では
@@ -391,7 +443,18 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
       }
       return { ok: false, reason: entry.denied };
     }
-    // 無い: 失敗を覚えていて取得中でもなければ、その失敗をすぐ返す。
+    const got = await fetchNow(key, arg, deadlineAt);
+    return got.ok ? got : { ok: false, reason: got.reason };
+  }
+
+  /** その場で取得し、締め切りまで待つ (書くのは after の中)。 */
+  async function fetchNow(
+    key: string,
+    arg: string,
+    deadlineAt: number,
+  ): Promise<FetchedNow<V>> {
+    const t = deps.now();
+    // 失敗を覚えていて取得中でもなければ、その失敗をすぐ返す。
     // ⚠ 合流するのは描画中に始めた取得 (miss) だけ。after に予約した取り直し
     //   (refresh) は応答の後まで終わらないので、待つと締め切りまで止まる。
     const live = liveFlight(key, t);
@@ -399,23 +462,21 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
     const memo = memoReason(key, t);
     if (!flight && memo !== null) return { ok: false, reason: memo };
     const f = flight ?? startMiss(key, arg);
-    const timedOut = (): SwrResult<V> => {
+    const timedOut = (): FetchedNow<V> => {
       deps.log("info", "render wait exceeded", key, { ms: deps.now() - f.startedAt });
       return { ok: false, reason: opts.timedOutReason };
     };
     // 締め切りはリクエスト単位の絶対時刻なので、2 本目は残りしか待たない。
     const remaining = deadlineAt - deps.now();
     if (remaining <= 0) return timedOut();
-    const toResult = (r: Outcome<V>): SwrResult<V> =>
-      r.ok ? { ok: true, value: r.value } : { ok: false, reason: r.reason };
-    if (!(remaining <= MAX_TIMER_MS)) return toResult(await f.done);
+    if (!(remaining <= MAX_TIMER_MS)) return f.done;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), remaining);
     });
     try {
       const r = await Promise.race([f.done, deadline]);
-      return r === null ? timedOut() : toResult(r);
+      return r === null ? timedOut() : r;
     } finally {
       clearTimeout(timer);
     }
@@ -430,12 +491,7 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
    */
   async function invalidate(arg: string): Promise<void> {
     const key = opts.storeKey(arg);
-    const f = inflight.get(key);
-    if (f) {
-      f.invalidated = true;
-      inflight.delete(key);
-    }
-    failMemo.delete(key);
+    forgetInProcess(key);
     try {
       await deps.store.del(key);
     } catch (e) {
@@ -444,8 +500,61 @@ export function createRedisSwr<V>(deps: SwrDeps, opts: SwrOptions<V>) {
     }
   }
 
+  /** プロセス内の取得中の印 (書かせない) と失敗メモを捨てる。 */
+  function forgetInProcess(key: string): void {
+    const f = inflight.get(key);
+    if (f) {
+      f.invalidated = true;
+      inflight.delete(key);
+    }
+    failMemo.delete(key);
+  }
+
+  /**
+   * 2026-12-29: 次の読み取りに、その場で取り直させる。取り直せなければ前の値が返る
+   * (`invalidate` は消すので、相手が落ちている間は失敗になる)。残す期限は延ばさない。
+   * ⚠ `invalidate` と同じく、書き込みの Server Action から、返る前に await して呼ぶ。
+   * 保存先の失敗は投げずにログだけ。
+   */
+  async function expire(arg: string): Promise<void> {
+    const key = opts.storeKey(arg);
+    forgetInProcess(key);
+    try {
+      const entry = await deps.store.get(key);
+      if (!isEntry(entry)) return void (await deps.store.del(key));
+      const leftSeconds = Math.floor(ttlSeconds - (deps.now() - entry.fetchedAt) / 1000);
+      if (leftSeconds <= 0) return void (await deps.store.del(key));
+      await deps.store.set(key, { ...entry, expired: true }, leftSeconds);
+    } catch (e) {
+      deps.rethrow?.(e);
+      deps.log("warn", "store expire failed", key, { error: errorName(e) });
+    }
+  }
+
+  /**
+   * 取り直せなかったら、`expire` の印を外してふつうの古い値に戻す (残したままだと、
+   * 相手が落ちている間、失敗メモが切れるたびに誰かの描画が取得を待つ)。
+   */
+  function clearExpired(key: string, fetchedAt: number): void {
+    try {
+      deps.after(async () => {
+        try {
+          const entry = await deps.store.get(key);
+          // その間に取り直されていたら触らない。
+          if (!isEntry(entry) || entry.expired !== true || entry.fetchedAt !== fetchedAt) return;
+          const leftSeconds = Math.floor(ttlSeconds - (deps.now() - fetchedAt) / 1000);
+          if (leftSeconds > 0) await deps.store.set(key, { fetchedAt, value: entry.value }, leftSeconds);
+        } catch (e) {
+          deps.log("warn", "store write failed", key, { mode: "clear-expired", error: errorName(e) });
+        }
+      });
+    } catch (e) {
+      deps.log("warn", "after unavailable", key, { error: errorName(e) });
+    }
+  }
+
   /** 検査用: プロセス内に残っている件数。 */
   const stats = () => ({ inflight: inflight.size, failMemo: failMemo.size });
 
-  return { get, invalidate, stats };
+  return { get, getRecent, invalidate, expire, stats };
 }

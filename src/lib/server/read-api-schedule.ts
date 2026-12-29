@@ -8,7 +8,7 @@ import {
   FALLBACK_DEFAULT_START_TIME,
   NATIVE_DEFAULT_START_TIME_KEY,
 } from "@/lib/schedule/native-defaults";
-import { fetchScheduleRaw } from "@/lib/schedule/next-session";
+import { fetchScheduleRecent } from "@/lib/schedule/next-session";
 import { planPastSessionMerge } from "@/lib/schedule/past-session-dedup";
 import { SCHEDULE_SOURCE_MODE_KEY } from "@/lib/schedule/settings-keys";
 import type { ScheduleSourceMode } from "@/lib/schedule/source-mode";
@@ -111,6 +111,22 @@ function heldPastRows(rows: StoredPastRow[]): { row: StoredPastRow; merged: stri
     .map((row) => ({ row, merged: merged.get(row.raw_date) ?? [] }));
 }
 
+/** 保存してある過去の日 (今日 0:00 より前、`toMs` まで) を全部読む。外した日も含む。 */
+function readPastRows(todayMs: number, toMs: number = todayMs): Promise<StoredPastRow[]> {
+  return readAllRows<StoredPastRow>((lo, hi) =>
+    createSupabaseServiceRoleClient()
+      .from("schedule_past_sessions")
+      .select(
+        "raw_date, parsed_date, start_time, end_time, day_of_week, source, attendances, user_names, created_at, excluded_at",
+      )
+      .lt("parsed_date", new Date(todayMs).toISOString())
+      .lte("parsed_date", new Date(toMs).toISOString())
+      .order("parsed_date", { ascending: false })
+      .order("raw_date", { ascending: true })
+      .range(lo, hi),
+  );
+}
+
 /**
  * スケジュールと出席。方式で読む先が変わり、応答の `sourceMode` に出る。
  * どちらの方式でも、**これからの予定は `sessions`、過去の日は `pastSessions`**。
@@ -123,6 +139,10 @@ function heldPastRows(rows: StoredPastRow[]): { row: StoredPastRow; merged: stri
  *   なった同じ日は 1 件にまとめる (`heldPastRows`)。シートを読めない
  *   ときは `sessionsUnavailable` に理由を入れ、過去の日だけを返す
  * - disabled: どちらも返さない
+ *
+ * `sessionsAsOf` は、同期式でシートを取った時刻。60 秒より古ければ取り直してから返す
+ * (2026-12-29。それまでは前の晩の表を「今の予定」として返していた)。取り直せないときは
+ * 前の表を返すので、読む側はこの時刻で古さを見分ける。
  *
  * 2026-12-23: 同期式の `pastSessions` に、これから開催の日 (保存は開催前に行う) と、
  * 「実施しなかった日」として外した日が混ざっていた。これからの予定は `sessions` に
@@ -140,28 +160,23 @@ export async function getSchedule(input: { from: string | null; days: number }) 
   const fromMs = Date.parse(`${from}T00:00:00${APP_UTC_OFFSET_ISO}`);
   const toMs = Date.parse(`${to}T23:59:59${APP_UTC_OFFSET_ISO}`);
   const sourceMode = await readSourceMode();
-  const base = { from, to, sourceMode, sessionsUnavailable: null as string | null };
+  const base = {
+    from,
+    to,
+    sourceMode,
+    sessionsUnavailable: null as string | null,
+    sessionsAsOf: null as string | null,
+  };
 
   if (sourceMode === "disabled") return { ...base, sessions: [], pastSessions: [] };
 
   if (sourceMode === "sync") {
     const todayMs = jstTodayStartMs(now);
-    const [stored, sheet] = await Promise.all([
+    const [stored, { result: sheet, asOf }] = await Promise.all([
       // まとめてから新しい 60 件に切るので、先に件数で絞らない。外した日も、同じ開催の
       // 行を除くのに要る。
-      readAllRows<StoredPastRow>((lo, hi) =>
-        supabase
-          .from("schedule_past_sessions")
-          .select(
-            "raw_date, parsed_date, start_time, end_time, day_of_week, source, attendances, user_names, created_at, excluded_at",
-          )
-          .lt("parsed_date", new Date(todayMs).toISOString())
-          .lte("parsed_date", new Date(toMs).toISOString())
-          .order("parsed_date", { ascending: false })
-          .order("raw_date", { ascending: true })
-          .range(lo, hi),
-      ),
-      fetchScheduleRaw(),
+      readPastRows(todayMs, toMs),
+      fetchScheduleRecent(),
     ]);
     const held = heldPastRows(stored).slice(0, PAST_SESSION_LIMIT).reverse();
     const pastSessions = held.map(({ row, merged }) => {
@@ -207,7 +222,7 @@ export async function getSchedule(input: { from: string | null; days: number }) 
           comment: null,
         })),
       }));
-    return { ...base, sessions, pastSessions };
+    return { ...base, sessionsAsOf: asOf, sessions, pastSessions };
   }
 
   const [defaultStart, sessions] = await Promise.all([
@@ -271,8 +286,12 @@ export async function getSchedule(input: { from: string | null; days: number }) 
  * その日付キー (`raw_date`) の予定が、今のスケジュールにあるか (日付メモの書き込み用)。
  *
  * 画面は予定の行にメモを出すので、どの予定にも無い日付キーのメモは、誰にも見えず
- * 消せないまま溜まる。同期式は、保存した過去の日 (外した日を除く) とシートの両方を
- * 見る。保存した日に無く、シートも読めないときは `unavailable` (「無い」と決めない)。
+ * 消せないまま溜まる。同期式は、**画面と `getSchedule` に出る行と同じもの**だけを認める:
+ * 過ぎた日は開催した日 (時刻違いで 1 つにまとめた片方のキーも可)、今日から先はシートの行。
+ * 開催した日に無く、シートも読めないときは `unavailable` (「無い」と決めない)。
+ *
+ * 2026-12-29: 以前は、「実施しなかった日」として外した日でもシートに行が残っていれば
+ * 認め、開催しなかった候補日・中止にした予定も受けていた (どれも画面に出ない)。
  */
 export async function findScheduleDate(
   rawDate: string,
@@ -285,19 +304,17 @@ export async function findScheduleDate(
       .from("native_schedule_sessions")
       .select("id")
       .eq("raw_date", rawDate)
+      .neq("status", "CANCELLED")
       .limit(1);
     if (error) throw new Error(error.message);
     return (data ?? []).length > 0 ? "found" : "missing";
   }
-  const { data, error } = await supabase
-    .from("schedule_past_sessions")
-    .select("raw_date")
-    .eq("raw_date", rawDate)
-    .is("excluded_at", null)
-    .limit(1);
-  if (error) throw new Error(error.message);
-  if ((data ?? []).length > 0) return "found";
-  const sheet = await fetchScheduleRaw();
+  const todayMs = jstTodayStartMs(Date.now());
+  const held = heldPastRows(await readPastRows(todayMs));
+  if (held.some(({ row, merged }) => row.raw_date === rawDate || merged.includes(rawDate))) return "found";
+  const { result: sheet } = await fetchScheduleRecent();
   if (!sheet.ok) return "unavailable";
-  return sheet.data.sessions.some((s) => s.rawDate === rawDate) ? "found" : "missing";
+  return sheet.data.sessions.some((s) => s.rawDate === rawDate && s.date.getTime() >= todayMs)
+    ? "found"
+    : "missing";
 }

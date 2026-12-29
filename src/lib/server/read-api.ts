@@ -9,9 +9,9 @@ import {
 } from "./api-content-scope";
 import { ReadApiFailure } from "./api-error-text";
 import { readAllRows } from "./read-api-rows";
-import { fetchSheetTable } from "./sheet-table";
-import { chunk } from "@/lib/fetch-all-pages";
-import type { PageParams } from "@/lib/read-api-input";
+import { fetchSheetTableRecent } from "./sheet-table";
+import { chunk, chunkByLength } from "@/lib/fetch-all-pages";
+import { ReadApiInputError, type PageParams } from "@/lib/read-api-input";
 import { MAX_FIGHTS, fetchAllCategoryFightRows } from "@/lib/supabase/fflogs-fights";
 import { isProgressModel, resolveProgressModel } from "@/lib/content-model";
 import { duplicatePulls, pullKey } from "@/lib/fflogs-duplicate-pulls";
@@ -95,7 +95,8 @@ const SHEET_ROW_LIMIT = 2000;
 /**
  * カテゴリのシート URL から CSV テーブルを取得する。
  * URL が無いカテゴリは含めない。取得失敗は error 理由付きで返す
- * (DB 分の応答は止めない)。
+ * (DB 分の応答は止めない)。`asOf` は表を取った時刻 — 1 分より古ければ取り直して
+ * 返すが、取り直せないときは前の表を返すので、読む側が古さを見分けられるように。
  */
 async function sheetTablesFor(
   categories: ContentRow[],
@@ -108,13 +109,20 @@ async function sheetTablesFor(
         category: { slug: c.slug, name: c.name },
         source: "google-sheet" as const,
       };
-      const result = await fetchSheetTable(urlOf(c));
+      const result = await fetchSheetTableRecent(urlOf(c));
       if (!result.ok) {
-        return { ...base, headers: [] as string[], rows: [] as string[][], error: result.reason };
+        return {
+          ...base,
+          asOf: null as string | null,
+          headers: [] as string[],
+          rows: [] as string[][],
+          error: result.reason,
+        };
       }
       const { headers, rows } = result.table;
       return {
         ...base,
+        asOf: result.asOf,
         headers,
         rows: rows.slice(0, SHEET_ROW_LIMIT),
         rowCount: rows.length,
@@ -1025,10 +1033,17 @@ export async function getLootHistory(input: {
   };
 }
 
-/** ilike パターンのワイルドカードと or() 構文の区切り文字を無害化する。 */
-function ilikePattern(q: string): string {
-  const escaped = q.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&").replace(/"/g, '\\"');
-  return `"%${escaped}%"`;
+/**
+ * 部分一致の検索語を `or()` の中の `ilike` に渡す形にする。検索語の中の記号は、
+ * 「何でも」の意味に取られないように、文字そのものとして探す。
+ *
+ * 解かれるのは 2 段: `or()` の引用符の中 (`\X` → `X`) → `LIKE` の逃がし。1 段しか
+ * 逃がしていなかった間は、`100%` や `P3_x` が広く当たっていた (2026-12-29)。`*` は
+ * PostgREST が `%` に読み替え、逃がす書き方が無いので、「何か 1 文字」(`_`) にする。
+ */
+export function ilikePattern(q: string): string {
+  const like = q.replace(/[\\%_]/g, "\\$&").replace(/\*/g, "_");
+  return `"%${like.replace(/[\\"]/g, "\\$&")}%"`;
 }
 
 const LINK_KINDS = ["video", "strategy", "image", "gphoto"] as const;
@@ -1049,7 +1064,8 @@ function newestLinkFirst(a: Row, b: Row): number {
 
 /**
  * 動画集積 (category_links) の一覧・検索。
- * - kind 省略時は "video" のみ。"all" で全 kind、それ以外は指定 kind のみ。
+ * - kind 省略時 (空も) は "video" のみ。"all" で全 kind、それ以外は指定 kind のみ。
+ *   知らない kind は断る (0 件で返すと「動画が無い」に見える)。
  * - tag は tags.label の完全一致 (target_type='category_link')。
  * - q は title / description / url の部分一致 (大文字小文字を区別しない)。
  * - isRead はキー所有者本人の既読だけを返す (他人の既読は出さない)。
@@ -1066,6 +1082,10 @@ export async function listVideos(input: {
   page: PageParams;
   viewerRoles: readonly string[];
 }) {
+  const kind = input.kind || "video";
+  if (kind !== "all" && !(LINK_KINDS as readonly string[]).includes(kind)) {
+    throw new ReadApiInputError(`kind must be one of: ${LINK_KINDS.join(", ")}, all`);
+  }
   const scope = await loadContentScope(input.viewerRoles);
   const categoryId = contentIdBySlug(scope, input.categorySlug);
   if (categoryId === null) return { videos: [], total: 0 };
@@ -1089,10 +1109,6 @@ export async function listVideos(input: {
     if (tagLinkIds.length === 0) return { videos: [], total: 0 };
   }
 
-  const kind = input.kind ?? "video";
-  if (kind !== "all" && !(LINK_KINDS as readonly string[]).includes(kind)) {
-    return { videos: [], total: 0 };
-  }
   const linkPage = (from: number, to: number) => {
     let query = supabase
       .from("category_links")
@@ -1154,18 +1170,22 @@ export async function listVideos(input: {
           .eq("discord_user_id", input.ownerDiscordId)
           .in("link_id", ids)
       : Promise.resolve({ data: [], error: null }),
-    urls.length
-      ? readAllRows((from, to) =>
+    // URL は長いので、件数でなく長さで割る。並びは同じ URL の中でだけ要るので、
+    // 割っても変わらない (同じ URL は 1 つの塊に入る)。
+    Promise.all(
+      chunkByLength(urls).map((some) =>
+        readAllRows((from, to) =>
           supabase
             .from("fflogs_report_videos")
             .select("report_code, video_url, offset_seconds, label, sort_order")
-            .in("video_url", urls)
+            .in("video_url", some)
             .order("sort_order", { ascending: true })
             .order("updated_at", { ascending: true })
             .order("id", { ascending: true })
             .range(from, to),
-        )
-      : [],
+        ),
+      ),
+    ).then((pages) => pages.flat()),
   ]);
   if (reads.error) throw new Error(reads.error.message);
 
@@ -1200,6 +1220,9 @@ export async function listVideos(input: {
   };
 }
 
+/** 攻略ドキュメントに併せて返す、チーム共有の注釈の数 (新しい方から)。 */
+const DOC_NOTES_LIMIT = 50;
+
 /** 攻略ドキュメント本文の返却上限 (超過分は truncated: true)。 */
 const DOC_BODY_LIMIT = 20_000;
 
@@ -1207,6 +1230,10 @@ const DOC_BODY_LIMIT = 20_000;
  * 攻略ドキュメント (strategy_docs) の一覧・本文検索と、
  * チーム共有の pull 注釈 (fflogs_pull_notes, scope='team' のみ)。
  * 個人注釈 (scope='self') と Discord ID は返さない。
+ *
+ * 注釈は新しい 50 件まで。`pullNotesTotal` が全部の数で、付けるのは最初のページだけ
+ * (`offset` は攻略ドキュメントの位置。続きのたびに同じ 50 件を返すと、足し合わせる側が
+ * 2 重に数える)。全部の注釈は `listPulls` の `teamNotes` で読める。
  */
 export async function searchDocs(input: {
   categorySlug: string | null;
@@ -1216,7 +1243,7 @@ export async function searchDocs(input: {
 }) {
   const scope = await loadContentScope(input.viewerRoles);
   const categoryId = contentIdBySlug(scope, input.categorySlug);
-  if (categoryId === null) return { docs: [], total: 0, pullNotes: [] };
+  if (categoryId === null) return { docs: [], total: 0, pullNotes: [], pullNotesTotal: 0 };
   const visible = visibleContentFilter(scope);
   const supabase = createSupabaseServiceRoleClient();
 
@@ -1238,10 +1265,11 @@ export async function searchDocs(input: {
 
   let noteQuery = supabase
     .from("fflogs_pull_notes")
-    .select("id, report_code, fight_id, category_id, tag, note, created_at")
+    .select("id, report_code, fight_id, category_id, tag, note, created_at", { count: "exact" })
     .eq("scope", "team")
     .order("created_at", { ascending: false })
-    .limit(50);
+    .order("id", { ascending: true })
+    .limit(DOC_NOTES_LIMIT);
   if (categoryId) noteQuery = noteQuery.eq("category_id", categoryId);
   else if (visible) noteQuery = noteQuery.or(visible);
   if (input.q) {
@@ -1252,6 +1280,7 @@ export async function searchDocs(input: {
   const categories = contentNames(scope);
   const [docs, notes] = await Promise.all([docPage, noteQuery]);
   if (notes.error) throw new Error(notes.error.message);
+  const noteRows = (notes.data ?? []) as Row[];
   return {
     docs: docs.rows.map((d) => {
       const body = (d.body_md as string | null) ?? "";
@@ -1266,7 +1295,8 @@ export async function searchDocs(input: {
       };
     }),
     total: docs.total,
-    pullNotes: ((notes.data ?? []) as Row[]).map((n) => ({
+    pullNotesTotal: notes.count ?? noteRows.length,
+    pullNotes: (input.page.offset === 0 ? noteRows : []).map((n) => ({
       id: n.id,
       reportCode: n.report_code,
       fightId: n.fight_id,
