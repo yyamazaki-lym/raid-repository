@@ -111,13 +111,16 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
   const auth = await authorizeApiKey(req, "write:videos");
   if (!auth.ok) return auth.response;
 
-  let payload: Record<string, unknown>;
+  let payload: unknown;
   try {
-    payload = (await req.json()) as Record<string, unknown>;
+    payload = await req.json();
   } catch {
     return apiError(400, "bad_request", "JSON body required");
   }
-  const parsed = parseItems(payload);
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    return apiError(400, "bad_request", "JSON object required");
+  }
+  const parsed = parseItems(payload as Record<string, unknown>);
   if (!parsed.ok) return apiError(400, "bad_request", parsed.message);
 
   const supabase = createSupabaseServiceRoleClient();
@@ -225,15 +228,14 @@ async function handle(req: NextRequest, mode: "add" | "remove") {
     }
     if (mode === "remove") {
       for (const label of result.removed) {
-        // ilike は % / _ をワイルドカードとして解釈するのでエスケープする
-        // (既存 UI の removeCategoryLinkTagAction と同じ)。
-        const escaped = label.replace(/([\\%_])/g, "\\$1");
+        // 今付いている名前そのもので消す (`ilike` は `*` も「何でも」と読み、逃がす
+        // 書き方が無いので、`*` を含むタグを外すとほかのタグまで消える)。
         const { error } = await supabase
           .from("tags")
           .delete()
           .eq("target_type", "category_link")
           .eq("target_id", result.videoId)
-          .ilike("label", escaped);
+          .eq("label", label);
         if (error) return internalError(error);
       }
     }

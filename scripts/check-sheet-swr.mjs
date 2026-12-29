@@ -134,6 +134,13 @@ function rig({ now = 1_000_000 } = {}) {
   return { state, deps, flush };
 }
 
+/** 同じ中身を持つ、別の舞台。 */
+function rigFrom(r) {
+  const copy = rig({ now: r.state.t });
+  for (const [k, v] of r.state.data) copy.state.data.set(k, v);
+  return copy;
+}
+
 /** 呼ばれた回数と返す値を決められる取得。 */
 function fetcher(state, results) {
   return async (arg) => {
@@ -368,6 +375,98 @@ async function pureLogic(createRedisSwr) {
     const swr = make(r, OK("new"));
     await swr.get("s", far(r));
     check("freshMsFor なしでは 10 秒前は新しい", r.state.afters.length, 0);
+  }
+
+  // 2026-12-29: 「次はその場で取り直す」印 (`expire`)。相手が落ちている間に、最後に
+  // 取れた値まで消さない。
+  console.log("(a) 印を付ける (expire)");
+  const DOWN = { ok: false, kind: "transient", reason: "503" };
+  {
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 10_000, value: "old" });
+    const swr = make(r, OK("new"));
+    await swr.expire("a");
+    check("値は残し、残りの期限は延ばさない", [r.state.data.get("k:a"), r.state.lastTtl], [{ fetchedAt: r.state.t - 10_000, value: "old", expired: true }, 86_390]);
+    r.state.writesDuringRender.length = 0;
+    check("次は、新しい間でも古い値を返さずに取り直す", [await swr.get("a", far(r)), r.state.fetches.length], [{ ok: true, value: "new" }, 1]);
+    check("描画中は保存先に書かない", r.state.writesDuringRender, []);
+    await r.flush();
+    check("取り直した値に置き換わり、印は消える", r.state.data.get("k:a"), { fetchedAt: r.state.t, value: "new" });
+  }
+  {
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 90_000, value: "old" });
+    const swr = make(r, DOWN);
+    await swr.expire("a");
+    check("取り直せなければ、前の値を返す", await swr.get("a", far(r)), { ok: true, value: "old" });
+    await r.flush();
+    check("  └ 印を外して、ふつうの古い値に戻す", r.state.data.get("k:a"), { fetchedAt: r.state.t - 90_000, value: "old" });
+    r.state.t += 31_000;
+    const before = r.state.fetches.length;
+    check("  └ 失敗を忘れた後も待たせない (取り直しは応答の後)", [await swr.get("a", far(r)), r.state.fetches.length - before], [{ ok: true, value: "old" }, 0]);
+  }
+  {
+    // 印を外す前に、ほかのインスタンスが取り直していたら触らない。
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 90_000, value: "old" });
+    const swr = make(r, DOWN);
+    await swr.expire("a");
+    await swr.get("a", far(r));
+    r.state.data.set("k:a", { fetchedAt: r.state.t, value: "newer" });
+    await r.flush();
+    check("  └ その間に入った新しい値は残す", r.state.data.get("k:a"), { fetchedAt: r.state.t, value: "newer" });
+  }
+  {
+    // 対照: 消す方 (`invalidate`) は、取り直せないと失敗になる。
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 90_000, value: "old" });
+    const swr = make(r, DOWN);
+    await swr.invalidate("a");
+    check("対照: invalidate の後は、取り直せないと失敗", await swr.get("a", far(r)), { ok: false, reason: "503" });
+  }
+  {
+    // 取得中に印が付いたら、その取得 (編集の前の HTML かもしれない) は書かない。
+    const r = rig();
+    let release;
+    const slow = new Promise((res) => (release = res));
+    const swr = make(r, () => slow);
+    const p = swr.get("a", far(r));
+    await tick();
+    await swr.expire("a");
+    release(OK("before edit"));
+    await p;
+    await r.flush();
+    check("取得中に印が付いた分は、書かない", r.state.data.has("k:a"), false);
+  }
+
+  console.log("(a) 古すぎたら待って取り直す (getRecent)");
+  {
+    const r = rig();
+    r.state.data.set("k:a", { fetchedAt: r.state.t - 36_000_000, value: "last night" });
+    const swr = make(r, OK("now"));
+    check("対照: get は、1 回目は古い値", await make(rigFrom(r), OK("now")).get("a", far(r)), { ok: true, value: "last night" });
+    check("古ければ、1 回目から新しい値", await swr.getRecent("a", far(r), 60_000), { ok: true, value: "now", fetchedAt: r.state.t });
+    await r.flush();
+    const before = r.state.fetches.length;
+    check("新しければ、取りに行かない", [await swr.getRecent("a", far(r), 60_000), r.state.fetches.length - before], [{ ok: true, value: "now", fetchedAt: r.state.t }, 0]);
+  }
+  {
+    const r = rig();
+    const at = r.state.t - 36_000_000;
+    r.state.data.set("k:a", { fetchedAt: at, value: "last night" });
+    const swr = make(r, DOWN);
+    check("取り直せなければ、前の値を、取った時刻つきで返す", await swr.getRecent("a", far(r), 60_000), { ok: true, value: "last night", fetchedAt: at });
+    let release;
+    const slow = make(r, () => new Promise((res) => (release = res)));
+    const got = await slow.getRecent("a", r.state.t + 30, 60_000);
+    check("締め切りを超えたときも同じ", got, { ok: true, value: "last night", fetchedAt: at });
+    release(OK("late"));
+    const shut = rig();
+    shut.state.data.set("k:a", { fetchedAt: shut.state.t - 90_000, value: "was public" });
+    check("非公開になっていたら、前の値を返さない", await make(shut, { ok: false, kind: "denied", reason: "private" }).getRecent("a", far(shut), 60_000), { ok: false, reason: "private" });
+    await shut.flush();
+    check("  └ 保存先からも消える", shut.state.data.has("k:a"), false);
+    check("前の値も無ければ、失敗", await make(rig(), DOWN).getRecent("a", Infinity, 60_000), { ok: false, reason: "503" });
   }
 
   console.log("(a) 負の対照: 偽の保存先が描画中の書き込みを検出できる");

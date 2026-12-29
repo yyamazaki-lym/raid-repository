@@ -92,7 +92,8 @@ check("  └ キーに URL をそのまま入れない", /storeKey: \(url\) => `
 const htmlOrNull = stripComments(fnBody(ns, "async function fetchHtmlOrNull("));
 check("  └ fetchHtmlOrNull はキャッシュ越しにしか取らない", /scheduleHtmlSwr\.get\(target, Infinity\)/.test(htmlOrNull) && !/fetchWithSafeRedirect|loadScheduleHtml/.test(htmlOrNull), true);
 const inval = stripComments(fnBody(ns, "export async function invalidateScheduleHtml("));
-check("  └ 捨てるのは list と edit の両方", /scheduleHtmlSwr\.invalidate\(url\)/.test(inval) && /scheduleHtmlSwr\.invalidate\(editUrl\)/.test(inval), true);
+// 2026-12-29: 消さずに印を付ける (相手が落ちている間に、最後に取れた表まで消さない)。
+check("  └ 取り直させるのは list と edit の両方で、前の HTML は消さない", /scheduleHtmlSwr\.expire\(url\)/.test(inval) && /scheduleHtmlSwr\.expire\(editUrl\)/.test(inval) && !/\.invalidate\(/.test(inval), true);
 const cacheAction = stripComments(readFileSync("src/lib/server/schedule-cache-actions.ts", "utf8").replace(/\r\n/g, "\n"));
 // 2026-12-23: 出欠の枠は全員に開くので、admin 限定だと、ほかのメンバーが入れた出欠が
 // 反映されて見えなかった。公開デモのゲストを断り、メンバーは回数で絞る。

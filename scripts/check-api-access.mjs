@@ -12,7 +12,8 @@
  *   4. 失効は、止まったと確かめられたときだけ成功
  *   5. ロール限定のコンテンツは、キーを作った人が画面で見られるものだけ (全部の口)
  *   6. 総数を超えた offset は、空のページと総数
- *   7. 読めない日付・文字列でない引数は、絞り込みを外さずに断る (DB も読まない)
+ *   7. 読めない日付・数・真偽・種類は、絞り込みを外さずに断る (DB も読まない)。空は指定なし。
+ *      検索語の記号は文字そのもの、タグは今の名前そのもので外す
  *   8. 同期式のスケジュールは、これからの予定と過去の日を分け、外した日を返さない。
  *      時刻違いの同じ日は 1 件にまとめる。自前作成式は、いまの時刻での開始を返す
  *   9. 日付メモは、スケジュールにある日だけ・画面と同じ上限
@@ -63,7 +64,7 @@ const STUBS = {
   "src/lib/rate-limit.ts":
     "export async function checkRateLimit(...a) { return globalThis.__api.rateLimit(...a); }\n",
   "src/lib/schedule/next-session.ts":
-    "export async function fetchScheduleRaw() { return globalThis.__api.sheet(); }\n",
+    "export async function fetchScheduleRecent() { const result = globalThis.__api.sheet(); return { result, asOf: result.ok ? globalThis.__api.sheetAt : null }; }\n",
   "src/lib/server/auth.ts": [
     "export async function assertAdminResult() { return globalThis.__api.admin(); }",
     "export async function requireDiscordMember() { return globalThis.__api.viewer; }",
@@ -79,7 +80,7 @@ const STUBS = {
     "",
   ].join("\n"),
   "src/lib/server/sheet-table.ts":
-    "export async function fetchSheetTable(url) { return globalThis.__api.sheetTable(url); }\n",
+    "export async function fetchSheetTableRecent(url) { return globalThis.__api.sheetTable(url); }\n",
 };
 const ENTRIES = {
   owner: "src/lib/server/api-key-owner.ts",
@@ -101,6 +102,7 @@ const ENTRIES = {
   memoActions: "src/lib/server/analysis-memo-actions.ts",
   memoStore: "src/lib/server/analysis-memos.ts",
   memoNotify: "src/lib/server/analysis-memo-notify.ts",
+  linkActions: "src/lib/server/category-link-actions.ts",
 };
 
 /** 口から import をたどって JS を出し、読み込む。`patches` は { パス: 書き換える関数 }。 */
@@ -151,6 +153,20 @@ async function build(outRoot, patches = {}) {
 }
 
 // ---- 偽の DB ---------------------------------------------------------------
+/** SQL の `ILIKE` (PostgREST なので `*` も `%`)。`\X` は X という文字。 */
+function likeTest(pattern) {
+  let re = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === "%" || c === "*") re += "[^]*";
+    else if (c === "_") re += "[^]";
+    else re += (c === "\\" ? (pattern[(i += 1)] ?? "") : c).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  const whole = new RegExp(`^${re}$`, "i");
+  return (text) => whole.test(text);
+}
+/** 応答のヘッダーが Node の上限 (16KB) を超えない、照会の値の長さ。 */
+const URL_LIMIT = 15_000;
 /** `.or("a.is.null,a.not.in.(x,y),b.ilike.…")` を読む (使う形だけ)。 */
 function parseOr(text) {
   const tests = [];
@@ -164,9 +180,10 @@ function parseOr(text) {
       const [c, list] = [m[1], m[2].split(",")];
       // SQL と同じく、空の値の行は not in に当たらない。
       tests.push((r) => r[c] != null && !list.includes(r[c]));
-    } else if ((m = /^(\w+)\.ilike\."%([^"]*)%"(?:,|$)/.exec(rest))) {
-      const [c, q] = [m[1], m[2].toLowerCase()];
-      tests.push((r) => String(r[c] ?? "").toLowerCase().includes(q));
+    } else if ((m = /^(\w+)\.ilike\."((?:[^"\\]|\\.)*)"(?:,|$)/.exec(rest))) {
+      // PostgREST は、引用符の中の `\X` を X に解いてから、`*` を `%` に読み替える。
+      const [c, like] = [m[1], likeTest(m[2].replace(/\\(.)/g, "$1"))];
+      tests.push((r) => like(String(r[c] ?? "")));
     } else throw new Error(`偽の DB は or(${rest}) を知らない`);
     rest = rest.slice(m[0].length);
   }
@@ -191,10 +208,12 @@ function makeDb(tables, { fail = () => false, rpc = null, looseTies = false } = 
       return rpc ? rpc(name, args) : { data: null, error: { message: `no function ${name}` } };
     },
     from(table) {
-      const q = { op: "select", table, filters: [], orders: [], range: null, limit: null, single: false, count: false, payload: null, inList: 0 };
+      const q = { op: "select", table, filters: [], orders: [], range: null, limit: null, single: false, count: false, payload: null, inList: 0, inChars: 0 };
       const run = () => {
         log.push(q);
         if (fail(q)) return { data: null, error: { message: "boom", code: "XX000" }, count: null };
+        // PostgREST は照会の全文をヘッダーで返す。長すぎると Node が受けられない。
+        if (q.inChars > URL_LIMIT) return { data: null, error: { message: "TypeError: fetch failed" }, count: null };
         const all = (tables[table] ??= []);
         const hit = (r) => q.filters.every((f) => f(r));
         const cmp = (a, b) => {
@@ -251,13 +270,14 @@ function makeDb(tables, { fail = () => false, rpc = null, looseTies = false } = 
         in: (c, list) => {
           const wanted = new Set(list);
           q.inList = Math.max(q.inList, list.length);
+          q.inChars += list.reduce((n, v) => n + encodeURIComponent(v).length + 1, 0);
           return where((r) => wanted.has(r[c]));
         },
         lt: (c, v) => where((r) => r[c] != null && time(r[c]) < time(v)),
         lte: (c, v) => where((r) => r[c] != null && time(r[c]) <= time(v)),
         gte: (c, v) => where((r) => r[c] != null && time(r[c]) >= time(v)),
         or: (text) => where(parseOr(text)),
-        ilike: (c, v) => where((r) => String(r[c]).toLowerCase() === v.toLowerCase()),
+        ilike: (c, v) => where((r) => likeTest(v)(String(r[c]))),
         order: (c, o) => (q.orders.push([c, o?.ascending !== false]), api),
         limit: (n) => ((q.limit = n), api),
         range: (a, b) => ((q.range = [a, b]), api),
@@ -409,7 +429,8 @@ try {
         calls.discord.push(id);
         return over.member ?? { ok: true, roles: [ADMIN_ROLE], name: "作った人" };
       },
-      sheetTable: () => ({ ok: true, table: { headers: [HIDDEN], rows: [] } }),
+      sheetAt: "2026-12-23T23:29:30.000Z",
+      sheetTable: () => ({ ok: true, table: { headers: [HIDDEN], rows: [] }, asOf: "2026-12-23T23:29:00.000Z" }),
       viewer: over.viewer ?? { userId: "u", discordId: ME, roles: [ADMIN_ROLE] },
       guest: over.guest ?? (() => null),
     };
@@ -745,6 +766,89 @@ try {
     check("空の値は「指定なし」、正しい日付は通る", [empty.status, empty.data.total, day.status, day.data.total], [200, 2, 200, 2]);
   }
 
+  // 件数・位置・真偽・種類 (2026-12-29)。空は指定なし、読めない値は断る。
+  const links = (n) => Array.from({ length: n }, (_, i) => ({ id: `l${String(i).padStart(2, "0")}`, category_id: "c-open", kind: "video", title: `t${i}`, url: `https://youtu.be/${i}`, posted_at: ago((i + 1) * MIN), created_at: ago(1), is_favorite: i === 0 }));
+  const listed = async (mods, query) => {
+    stage({ ...contentTables(), category_links: links(60) });
+    const r = await get(mods, "videos", query);
+    return r.data ? [r.data.total, r.data.videos.length, r.data.videos[0]?.title ?? null] : [r.status, r.code];
+  };
+  const asked = async (mods, args) => {
+    stage({ ...contentTables(), category_links: links(60) });
+    const r = await tool(mods, "list_videos", args);
+    const data = r.json.result?.structuredContent?.data;
+    return data ? [data.total, data.videos.length, data.videos[0]?.title ?? null] : r.json.error?.code ?? null;
+  };
+  {
+    check(
+      "空の limit・offset・kind・favorite は指定なし",
+      [await listed(real, "?limit=&offset=&kind=&favorite="), await asked(real, { limit: null, offset: "", kind: "", favorite: null })],
+      [[60, 50, "t0"], [60, 50, "t0"]],
+    );
+    check("  └ 正しい値は、今までどおり効く (範囲の外は、いちばん近い値)", [await listed(real, "?limit=2&offset=3&favorite=false"), await listed(real, "?limit=999&offset=-5"), await listed(real, "?favorite=1"), await asked(real, { limit: 2, offset: 3, favorite: false })], [[59, 2, "t4"], [60, 60, "t0"], [1, 1, "t0"], [59, 2, "t4"]]);
+    const refusedRest = {};
+    for (const q of ["?limit=many", "?offset=x", "?favorite=yes", "?kind=movie"]) refusedRest[q] = await listed(real, q);
+    check("  └ 読めない値は、REST は 400", refusedRest, Object.fromEntries(Object.keys(refusedRest).map((k) => [k, [400, "bad_request"]])));
+    const refusedMcp = {};
+    for (const args of [{ limit: "2" }, { offset: "50" }, { favorite: "true" }, { kind: "movie" }, { limit: Number.MAX_VALUE, offset: [1] }]) refusedMcp[JSON.stringify(args)] = await asked(real, args);
+    check("  └ 読めない値は、MCP は -32602 (先頭のページや、絞り込みなしを返さない)", refusedMcp, Object.fromEntries(Object.keys(refusedMcp).map((k) => [k, -32602])));
+    const days = {};
+    for (const [q, ...want] of [["?days=", 200, "2027-01-23"], ["?days=1", 200, "2026-12-25"], ["?days=soon", 400, null]]) {
+      stage(contentTables());
+      const r = await get(real, "schedule", q);
+      days[q] = [r.status, r.data?.to ?? null];
+      check(`  └ スケジュールの${q}`, days[q], want);
+    }
+    stage(contentTables());
+    check("  └ MCP の days が文字なら断る", (await tool(real, "get_schedule", { days: "7" })).json.error?.code, -32602);
+  }
+
+  // 検索語の記号 (2026-12-29)。
+  const TITLES = ["P3_x 練習", "P3-x 練習", "残り 100% 練習", "残り 1000 練習", "a*b 練習", "aXXb 練習", 'a"b 練習', "a\\b 練習"];
+  const found = async (mods, q) => {
+    stage({ ...contentTables(), category_links: TITLES.map((title, i) => ({ id: `l${i}`, category_id: "c-open", kind: "video", title, url: `https://youtu.be/${i}`, posted_at: ago((i + 1) * MIN), created_at: ago(1), is_favorite: false })) });
+    return (await get(mods, "videos", `?q=${encodeURIComponent(q)}`)).data.videos.map((v) => v.title);
+  };
+  {
+    const hits = {};
+    for (const q of ["P3_x", "100%", 'a"b', "a\\b", "練習"]) hits[q] = await found(real, q);
+    check("検索語の記号は、文字そのものとして探す", hits, { "P3_x": [TITLES[0]], "100%": [TITLES[2]], 'a"b': [TITLES[6]], "a\\b": [TITLES[7]], 練習: TITLES });
+    check("  └ * だけは「何か 1 文字」(PostgREST に逃がす書き方が無い)", await found(real, "a*b"), [TITLES[4], TITLES[6], TITLES[7]]);
+  }
+
+  // タグの付け外し (2026-12-29)。
+  const TAGS = ["P*", "P3", "p4", "散開"];
+  const untag = async (mods, body) => {
+    const { db } = stage({ ...contentTables(), tags: TAGS.map((label, i) => ({ id: `t${i}`, target_type: "category_link", target_id: LINK_OPEN, label })) });
+    const r = await answer(await mods.tags.DELETE(request("/api/v1/videos/tags", { method: "DELETE", body })));
+    return [r.status, r.code, db.tables.tags.map((t) => t.label)];
+  };
+  {
+    check("* を含むタグを外しても、ほかのタグは残る", await untag(real, { videoId: LINK_OPEN, tags: ["P*"] }), [200, null, ["P3", "p4", "散開"]]);
+    check("  └ 大文字と小文字だけ違うタグは、同じものとして外す", await untag(real, { videoId: LINK_OPEN, tags: ["P4"] }), [200, null, ["P*", "P3", "散開"]]);
+    const { db } = stage({ ...contentTables(), tags: TAGS.map((label, i) => ({ id: `t${i}`, target_type: "category_link", target_id: LINK_OPEN, label })) });
+    const onScreen = [(await real.linkActions.removeCategoryLinkTagAction(LINK_OPEN, "p*")).ok, db.tables.tags.map((t) => t.label)];
+    check("  └ 画面から外すときも同じ", onScreen, [true, ["P3", "p4", "散開"]]);
+    check("  └ 本文が object でなければ 400 (落ちない)", [await untag(real, "null"), await untag(real, "[]"), await untag(real, "5")], Array(3).fill([400, "bad_request", TAGS]));
+  }
+
+  // 注釈と日付メモは、最初のページにだけ付ける (2026-12-29)。
+  const NOTES = Array.from({ length: 80 }, (_, i) => ({ id: `n${i}`, report_code: "R", fight_id: i, category_id: "c-open", scope: "team", tag: "散開", note: `${i}`, created_at: ago(i * MIN) }));
+  {
+    const page = async (query) => {
+      stage({ ...contentTables(), fflogs_pull_notes: NOTES });
+      const { data } = await get(real, "docs", query);
+      return [data.pullNotes.length, data.pullNotesTotal, data.pullNotes[0]?.id ?? null];
+    };
+    check("攻略ドキュメントに付く注釈は新しい 50 件。全部の数も返し、続きのページには付けない", [await page(""), await page("?offset=1")], [[50, 80, "n0"], [0, 80, null]]);
+    const memosAt = async (args) => {
+      stage({ ...contentTables(), schedule_session_memos: [{ id: "m1", raw_date: "x", body: "b", author_name: "a", created_at: ago(1), updated_at: ago(1) }] });
+      const { data } = (await tool(real, "search_docs", args)).json.result.structuredContent;
+      return [data.memos.length, data.memosTotal];
+    };
+    check("  └ MCP の日付メモも同じ", [await memosAt({}), await memosAt({ offset: 50 })], [[1, 1], [0, 1]]);
+  }
+
   // ---- 8. スケジュール ----
   console.log("\n8. 同期式のスケジュール (今は 2026-12-24 08:30 JST)");
   const past = (raw, iso, over = {}) => ({ raw_date: raw, parsed_date: iso, start_time: "21:30", end_time: "0:00", day_of_week: "水", source: "snapshot", attendances: { A: "◯" }, user_names: ["A", "B"], excluded_at: null, ...over });
@@ -785,10 +889,11 @@ try {
     check("これからの予定は、シートから (今日を含む。先の日程は days まで)", s.sessions.map((p) => [p.raw_date, p.status]), [["2026/12/24(木) 21:30~0:00", "DECISION"], ["2026/12/30(水) 21:30~0:00", "CANDIDATE"]]);
     check("出欠は名前で返す (シートの内部の ID を出さない)", [s.sessions[0].attendances, JSON.stringify(s).includes("U1")], [[{ displayName: "A", symbol: "◯", comment: null }, { displayName: "B", symbol: "×", comment: null }], false]);
     check("from の既定は、日本時間の今日", [s.from, s.to, s.sessionsUnavailable], ["2026-12-24", "2027-01-23", null]);
+    check("シートを取った時刻を添える (古い表しか無いときに、読む側が分かる)", s.sessionsAsOf, "2026-12-23T23:29:30.000Z");
     const old = await scheduleOf(real, "?from=2026-12-01");
     check("from に過去を渡しても、シートに残った過去の行は予定にしない", old.sessions.map((p) => p.raw_date), ["2026/12/24(木) 21:30~0:00", "2026/12/30(水) 21:30~0:00"]);
     const down = await scheduleOf(real, "", { sheet: () => ({ ok: false, reason: "fetch-failed" }) });
-    check("シートを読めなければ、そうと伝えて過去の日だけ返す", [down.sessionsUnavailable, down.sessions, down.pastSessions.length], ["fetch-failed", [], 1]);
+    check("シートを読めなければ、そうと伝えて過去の日だけ返す", [down.sessionsUnavailable, down.sessions, down.pastSessions.length, down.sessionsAsOf], ["fetch-failed", [], 1, null]);
     const native = await scheduleOf(real, "", { setting: () => ({ ok: true, value: "native" }) });
     check("自前作成式は、日本時間の日の区切りで読む (朝 8 時の予定が今日に入り、昨夜は入らない)", [native.sessions.map((x) => x.id), native.sessions[0].attendances, native.pastSessions], [["s1"], [{ displayName: "A", symbol: "◯", comment: null }], []]);
     stage(scheduleTables(), { setting: () => ({ ok: false }) });
@@ -906,6 +1011,37 @@ try {
     });
     check("本文が null でも 400", (await memo(real, "null")).r.status, 400);
   }
+  /** 過ぎた日・中止の扱い (2026-12-29)。画面に出る行と同じ日だけを受ける。 */
+  const memoDays = async (mods) => {
+    const past16 = "2026/12/16(水) 21:30~0:00"; // 外した日。シートに行が残っている
+    const past17 = "2026/12/17(木) 21:30~0:00"; // シートの過去の行。開催した記録が無い
+    const LEFT = { ...SHEET, data: { ...SHEET.data, sessions: [...SHEET.data.sessions, { ...SHEET.data.sessions[2], rawDate: past16, date: new Date("2026-12-16T21:30:00+09:00") }] } };
+    const at = async (raw_date, rows, over = {}) => {
+      const tables = { ...scheduleTables(), schedule_past_sessions: [...scheduleTables().schedule_past_sessions, ...rows] };
+      stage({ ...tables, ...over.tables }, { sheet: () => LEFT, ...over, db: { rpc: (_n, a) => ({ data: { id: "new", raw_date: a.p_raw_date }, error: null }) } });
+      return (await answer(await mods.memos.POST(request("/api/v1/memos", { method: "POST", body: { raw_date, body: "x" } })))).status;
+    };
+    const cancelled = { ...NATIVE, tables: { native_schedule_sessions: [{ ...nativeRow("x", "26(土)", "2026-12-26T12:00:00+00:00", null), status: "CANCELLED" }] } };
+    return {
+      "外した日 (シートに行が残っている)": await at(past16, []),
+      開催しなかった候補日: await at(past17, []),
+      外した日の時刻違い: await at(DROPPED[1].raw_date, DROPPED),
+      まとめて返した日: await at(RETIMED[1].raw_date, RETIMED),
+      "まとめられた側の日付キー (mergedRawDates)": await at(RETIMED[0].raw_date, RETIMED),
+      今日から先のシートの行: await at("2026/12/24(木) 21:30~0:00", []),
+      自前作成式で中止にした予定: await at("2026/12/26(土) 21:00~23:00", [], cancelled),
+    };
+  };
+  const SHOWN_DAYS = {
+    "外した日 (シートに行が残っている)": 400,
+    開催しなかった候補日: 400,
+    外した日の時刻違い: 400,
+    まとめて返した日: 201,
+    "まとめられた側の日付キー (mergedRawDates)": 201,
+    今日から先のシートの行: 201,
+    自前作成式で中止にした予定: 400,
+  };
+  check("画面に出ない日のメモは受けない", await memoDays(real), SHOWN_DAYS);
 
   // ---- 10. 分析メモ ----
   console.log("\n10. 分析メモ");
@@ -1525,11 +1661,30 @@ try {
     const mixed = await build(join(outDir, "mixed"), {
       "src/lib/server/read-api-schedule.ts": (s) =>
         s
-          .replace('          .lt("parsed_date", new Date(todayMs).toISOString())\n', "")
+          .replace('      .lt("parsed_date", new Date(todayMs).toISOString())\n', "")
+          .replace("toMs: number = todayMs", "toMs: number")
+          .replace("readPastRows(todayMs))", "readPastRows(todayMs, todayMs))")
           .replace("excluded: rows.filter((r) => r.excluded_at).map(candidate),", "excluded: [],")
           .replace("      .filter((r) => !r.excluded_at)\n", ""),
     });
     check("絞らない写しは、これからの日と外した日が過去の日に混ざる", (await scheduleOf(mixed)).pastSessions.length, 4);
+    const anyDay = await build(join(outDir, "any-day"), {
+      "src/lib/server/read-api-schedule.ts": (s) => s.replace(" && s.date.getTime() >= todayMs)", ")").replace('.neq("status", "CANCELLED")', ""),
+    });
+    check("今日より前のシートの行・中止を見分けない写しは、画面に出ない日のメモを受ける", Object.values(await memoDays(anyDay)), [201, 201, 400, 201, 201, 201, 201]);
+    const input = "src/lib/read-api-input.ts";
+    const lenient = await build(join(outDir, "lenient"), {
+      [input]: (s) => s.replace('if (typeof v !== "number" || !Number.isFinite(v)) {\n    throw', 'if (typeof v !== "number" || !Number.isFinite(v)) {\n    return fallback;\n    throw').replace("if (!raw) return fallback;\n  const n", "const n"),
+    });
+    check("読めない数を既定にする写しは、先頭のページを返し、空の limit で 1 件だけになる", [await asked(lenient, { offset: "50" }), await listed(lenient, "?limit=&offset=")], [[60, 50, "t0"], [60, 1, "t0"]]);
+    const oneLevel = await build(join(outDir, "one-level"), {
+      "src/lib/server/read-api.ts": cut('/[\\\\"]/g', '/"/g'),
+    });
+    check("1 段しか逃がさない写しは、記号を「何でも」と読む", [await found(oneLevel, "P3_x"), await found(oneLevel, "100%")], [[TITLES[0], TITLES[1]], [TITLES[2], TITLES[3]]]);
+    const byLike = await build(join(outDir, "by-like"), {
+      "src/app/api/v1/videos/tags/route.ts": cut('.eq("label", label)', '.ilike("label", label)'),
+    });
+    check("ilike で外す写しは、* を含むタグと一緒にほかのタグも消す", await untag(byLike, { videoId: LINK_OPEN, tags: ["P*"] }), [200, null, ["散開"]]);
     const unmerged = await build(join(outDir, "unmerged"), {
       "src/lib/server/read-api-schedule.ts": cut(".filter((r) => kept.has(r.raw_date))", ".filter((r) => !r.excluded_at)"),
     });
@@ -1720,6 +1875,20 @@ try {
       "1 ページ 200 本に付くタグとログ": [1400, 1400],
       "1 回に渡す id は 200 まで": true,
     });
+    // 長い URL (画像は 1 本 170 字ほど) を 200 本並べても、照会が長くなりすぎない (2026-12-29)。
+    const longUrls = async (mods) => {
+      const url = (n) => `https://example.supabase.co/storage/v1/object/public/strategy-images/${"0".repeat(36)}/${"1".repeat(36)}-${n}.webp`;
+      const { db } = stage({
+        ...contentTables(),
+        category_links: rows(200, (i, n) => ({ id: `l${n}`, category_id: "c-open", kind: "image", title: `t${n}`, url: url(n), posted_at: ago(i * MIN), created_at: ago(1), is_favorite: false })),
+        fflogs_report_videos: rows(200, (i, n) => ({ id: `v${n}`, report_code: `R${n}`, video_url: url(n), offset_seconds: 0, label: null, sort_order: 0 })),
+      });
+      const r = await get(mods, "videos", "?kind=image&limit=200");
+      return [r.status, r.data?.videos.length ?? null, r.data?.videos.every((v, i) => v.reportVideos.length === 1 && v.reportVideos[0].reportCode === `R${String(i).padStart(4, "0")}`) ?? null, Math.max(...db.log.map((q) => q.inChars)) <= 9_000];
+    };
+    check("長い URL の 200 本も、ログとの対応つきで返す", await longUrls(real), [200, 200, true, true]);
+    const wholeUrls = await build(join(outDir, "whole-urls"), { "src/lib/fetch-all-pages.ts": (s) => s.replace("maxChars = 6_000", "maxChars = 9e9") });
+    check("対照: 割らない写しは 500", (await longUrls(wholeUrls)).slice(0, 2), [500, null]);
     const SEATS = 9;
     const busy = () => ({
       native_schedule_sessions: rows(250, (i, n) => ({ ...nativeRow(`s${n}`, "26(土)", "2026-12-26T12:00:00+00:00", "21:00") })),
@@ -1735,7 +1904,7 @@ try {
       "src/lib/fetch-all-pages.ts": (s) => s.replace("if (got.length < to - from + 1) {", "if (true) {"),
     });
     const cutOff = await totals(onePage);
-    check("対照: 1 ページだけ読む写しは、どれも 1000 行で切れる", [cutOff.軽減表[1] < 2500, cutOff.ロット[0], cutOff.タグで絞った動画の総数[0], cutOff["1 ページ 200 本に付くタグとログ"], (await seats(onePage))[1] < 250], [true, 1000, 1000, [1000, 1000], true]);
+    check("対照: 1 ページだけ読む写しは、どれも 1000 行で切れる", [cutOff.軽減表[1] < 2500, cutOff.ロット[0], cutOff.タグで絞った動画の総数[0], cutOff["1 ページ 200 本に付くタグとログ"].map((n) => n < 1400), (await seats(onePage))[1] < 250], [true, 1000, 1000, [true, true], true]);
     // 途中のページだけの失敗も、読めた分で返さない。
     const secondPage = (table) => ({ db: { fail: (q) => q.table === table && q.range?.[0] === 1000 } });
     const partial = {};

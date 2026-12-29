@@ -8,6 +8,7 @@ import {
   LINK_TAG_MAX_PER_LINK,
   linkTagError,
   normalizeLinkTag,
+  sameLinkTag,
 } from "@/lib/link-tags";
 
 /**
@@ -145,16 +146,25 @@ export async function removeCategoryLinkTagAction(
   if (!normalized) return { ok: false, reason: "タグを指定してください" };
 
   const supabase = createSupabaseServiceRoleClient();
-  // ilike は % / _ をワイルドカードとして解釈するのでエスケープする
-  // (ラベルは自由入力なので「100%」のような値が来得る)。
-  const escaped = normalized.replace(/([\\%_])/g, "\\$1");
-  const { error } = await supabase
+  // 2026-12-29: 今付いている名前を読み、同じものをそのままの名前で消す。以前は
+  // `ilike` で消していたが、PostgREST は `*` も「何でも」と読み (逃がす書き方が
+  // 無い)、`*` を含むタグを外すと、同じリンクのほかのタグまで消えた。
+  const { data: existing, error: readError } = await supabase
     .from("tags")
-    .delete()
+    .select("label")
     .eq("target_type", "category_link")
-    .eq("target_id", id)
-    .ilike("label", escaped);
-  if (error) return { ok: false, reason: dbError("タグ削除", error) };
+    .eq("target_id", id);
+  if (readError) return { ok: false, reason: dbError("タグ取得", readError) };
+  for (const { label: current } of (existing ?? []) as Array<{ label: string }>) {
+    if (!sameLinkTag(current, normalized)) continue;
+    const { error } = await supabase
+      .from("tags")
+      .delete()
+      .eq("target_type", "category_link")
+      .eq("target_id", id)
+      .eq("label", current);
+    if (error) return { ok: false, reason: dbError("タグ削除", error) };
+  }
   revalidateQuietly();
   return { ok: true };
 }

@@ -7,6 +7,10 @@
  *
  * REST は 400、MCP は -32602 (引数の誤り) で返す (呼ぶ側が `ReadApiInputError` を
  * 見分ける)。
+ *
+ * 2026-12-29: 件数・ページの位置・お気に入り・種類も同じ決まりにした。**空 (`limit=`) は
+ * 指定なし、読めない値は断る**。以前は `limit=&offset=` が 1 件だけ、MCP の
+ * `offset: "50"` が先頭のページ、`favorite=yes` が絞り込みなしになっていた。
  */
 
 /** 呼ぶ側の入力の誤り。`message` はそのまま応答に出す (英語)。 */
@@ -27,13 +31,32 @@ export class ReadApiScopeError extends Error {
 
 export type PageParams = { limit: number; offset: number };
 
+/** 件数とページの位置を範囲に収める (範囲の外は、いちばん近い値にする)。 */
+const pageOf = (limit: number, offset: number): PageParams => ({
+  limit: Math.min(200, Math.max(1, Math.floor(limit))),
+  offset: Math.max(0, Math.floor(offset)),
+});
+
+/** REST の引数の数。指定が無い (null・空文字) ときは `fallback`、読めなければ断る。 */
+export function numberParam(params: URLSearchParams, name: string, fallback: number): number {
+  const raw = params.get(name)?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new ReadApiInputError(`${name} must be a number`);
+  return n;
+}
+
 export function parsePageParams(params: URLSearchParams): PageParams {
-  const limitRaw = Number(params.get("limit") ?? 50);
-  const offsetRaw = Number(params.get("offset") ?? 0);
-  return {
-    limit: Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50,
-    offset: Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0,
-  };
+  return pageOf(numberParam(params, "limit", 50), numberParam(params, "offset", 0));
+}
+
+/** REST の引数の真偽 (`true` / `1` / `false` / `0`)。指定が無いときは null。 */
+export function booleanParam(params: URLSearchParams, name: string): boolean | null {
+  const raw = params.get(name)?.trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === "true" || raw === "1") return true;
+  if (raw === "false" || raw === "0") return false;
+  throw new ReadApiInputError(`${name} must be true or false`);
 }
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -61,6 +84,29 @@ export function stringArg(args: Record<string, unknown>, name: string): string |
   const v = args[name];
   if (v === undefined || v === null || v === "") return null;
   if (typeof v !== "string") throw new ReadApiInputError(`${name} must be a string`);
+  return v;
+}
+
+/** MCP の引数の数。指定が無いときは `fallback`、数でない値は断る。 */
+export function numberArg(args: Record<string, unknown>, name: string, fallback: number): number {
+  const v = args[name];
+  if (v === undefined || v === null || v === "") return fallback;
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    throw new ReadApiInputError(`${name} must be a number`);
+  }
+  return v;
+}
+
+/** MCP の引数の件数とページの位置 (`parsePageParams` と同じ範囲)。 */
+export function pageArgs(args: Record<string, unknown>): PageParams {
+  return pageOf(numberArg(args, "limit", 50), numberArg(args, "offset", 0));
+}
+
+/** MCP の引数の真偽。指定が無いときは null、真偽でない値は断る。 */
+export function booleanArg(args: Record<string, unknown>, name: string): boolean | null {
+  const v = args[name];
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "boolean") throw new ReadApiInputError(`${name} must be a boolean`);
   return v;
 }
 
