@@ -390,6 +390,32 @@ try {
       ],
       [[2, ["Luminous Hammer", "二人目", null]], [0, [null, null]], [0, [null, "今回の分"]], [0, 0, 0, 0]],
     );
+    // 技名の辞書を引けなかった回に、保存してある名前を写す (2026-12-29)。
+    const names = (deaths, before) => {
+      const list = JSON.parse(JSON.stringify(deaths));
+      const n = m.keepAbilityNames(list, before);
+      return [n, m.deathAbilities(list).map((a) => [a.ja ?? null, a.en ?? null])];
+    };
+    const blow = (id, ability, over) => ({ t: 1_000, job: "Bard", ability, id, ...over });
+    const NAMED = [[blow(26814, "Akh Morn", { ja: "アク・モーン" })], null, "x", [{ ...env(5, "Bard"), hit }], [blow(7, "光る剣", { en: "Shining Blade" })]];
+    check(
+      "保存してある技名を、同じ ID の技に写す (別の pull の分も・最後に受けた技も)",
+      [
+        names([blow(26814, "Akh Morn"), { ...env(9, "Bard"), hit: { ability: "Luminous Hammer", id: 40187, gap: 5 } }], NAMED),
+        names([blow(40187, "Luminous Hammer"), blow(7, "光る剣")], NAMED),
+      ],
+      [[2, [["アク・モーン", null], [null, null], ["光の津波", null]]], [2, [["光の津波", null], [null, "Shining Blade"]]]],
+    );
+    check(
+      "  今回引けた名前・元の名前と同じもの・ID の無い技・知らない ID は変えない",
+      [
+        names([blow(26814, "Akh Morn", { ja: "今回の名前" })], NAMED),
+        names([blow(26814, "アク・モーン")], NAMED),
+        names([blow(undefined, "Akh Morn"), blow(999, "Akh Morn")], NAMED), names([blow(0, "別の技")], [[blow(0, "Akh Morn", { ja: "アク・モーン" })]]),
+        [[], [null], [[blow(0, "Akh Morn", { ja: "アク・モーン" })]]].map((before) => names([blow(26814, "Akh Morn")], before)[0]),
+      ],
+      [[0, [["今回の名前", null]]], [0, [[null, null]]], [0, [[null, null], [null, null]]], [0, [[null, null]]], [0, 0, 0]],
+    );
     const saved = m.asDeathEvents(JSON.parse(JSON.stringify([
       { t: 200_000, job: "Bard", ability: null, hit },
       { t: 201_000, job: "Bard", ability: null, hit: { ability: "", gap: 1 } },
