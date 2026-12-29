@@ -113,8 +113,8 @@ try {
   console.log("\n[時刻の書式]");
   check(
     "m:ss / h:mm:ss / 負",
-    [m.formatPrepClock(0), m.formatPrepClock(75.9), m.formatPrepClock(3723), m.formatPrepClock(-4.2)],
-    ["0:00", "1:15", "1:02:03", "-0:04"],
+    [m.formatPrepClock(0), m.formatPrepClock(75.9), m.formatPrepClock(3723), m.formatPrepClock(-4.2), m.formatPrepClock(-0.4), m.formatPrepClock(-1)],
+    ["0:00", "1:15", "1:02:03", "-0:04", "0:00", "-0:01"],
   );
 
   console.log("\n[画面の配線 (静的)]");

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import {
@@ -119,6 +119,8 @@ const SORT_STORAGE_KEY = "raid-repo:videos-sort-mode";
 // TODO #47 (2.1, 2026-04-30): お気に入りフィルタの ON/OFF も localStorage に
 // 残し、リロードしても直前の閲覧モードを維持する。SORT と同じ命名規則。
 const FAVORITES_FILTER_STORAGE_KEY = "raid-repo:videos-favorites-only";
+/** 「クリア動画が見つかりません」は 1 つだけ出す (同じ ID の知らせは置き換わる)。 */
+const CLEAR_MISSING_TOAST = { id: "clear-video-missing" };
 
 export function VideosList({
   categoryId,
@@ -215,6 +217,12 @@ export function VideosList({
   // TODO #47: お気に入りのみ表示するフィルタ。sortMode と独立で動き、
   // ON のときは `videos` を `isFavorite === true` で絞った結果のみ描画。
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  /**
+   * ★ のみの絞り込み中でも、飛んで来た先の動画 1 本は出すか (2026-12-29)。絞り込みは
+   * 次に開いたときも残るので、★ の無いクリア動画へのトロフィーを押しても、何も起きず
+   * 知らせも出なかった。絞り込みのボタンを押したら、ふつうの絞り込みに戻す。
+   */
+  const [showFocused, setShowFocused] = useState(true);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const stored = window.localStorage.getItem(SORT_STORAGE_KEY);
@@ -229,7 +237,17 @@ export function VideosList({
   useEffect(() => {
     if (!focusedVideoId) return;
     setFocusActive(true);
+    setShowFocused(true);
   }, [focusedVideoId, focusKey]);
+
+  // 一覧のトロフィーから来て、その日の動画が無いときも知らせる (2026-12-29。前は、この
+  // ページのトロフィーだけが知らせていた)。
+  const notifyMissing = useEffectEvent((dateIso: string) => {
+    if (findClearVideoId(dateIso) === null) toast.error(m.videos.clearVideoNotFound(dateIso), CLEAR_MISSING_TOAST);
+  });
+  useEffect(() => {
+    if (focusDate && !focusId) notifyMissing(focusDate);
+  }, [focusDate, focusId]);
 
   // 2.1 (2026-04-29) v2: URL の focus 系パラメータが乗った遷移時は
   // focusKey を毎回更新してスクロール useEffect を再発火させる。これ
@@ -321,7 +339,7 @@ export function VideosList({
     const iso = jstYmdString(new Date(firstClearAt));
     const matched = findClearVideoId(iso);
     if (!matched) {
-      toast.error(m.videos.clearVideoNotFound(iso));
+      toast.error(m.videos.clearVideoNotFound(iso), CLEAR_MISSING_TOAST);
       return;
     }
     setManualFocusId(matched);
@@ -381,7 +399,7 @@ export function VideosList({
     // TODO #47: favorites filter は sort より前段。空表示時の empty
     // state はカード件数 0 で既存 videos.length === 0 分岐に乗せる。
     const base = favoritesOnly
-      ? liveWithFav.filter((v) => v.isFavorite)
+      ? liveWithFav.filter((v) => v.isFavorite || (showFocused && v.id === focusedVideoId))
       : liveWithFav;
     if (sortMode === "date") {
       // 練習日 (題名の日付 > 投稿日時 > 作成日時) の新しい順。作成日時だけで
@@ -400,7 +418,7 @@ export function VideosList({
       return applyOptimisticOrder(base, optimisticOrder);
     }
     return [...base].reverse();
-  }, [liveWithFav, optimisticOrder, sortMode, favoritesOnly]);
+  }, [liveWithFav, optimisticOrder, sortMode, favoritesOnly, showFocused, focusedVideoId]);
 
   // お気に入りフィルタ ON 中の一括お気に入り解除 (や favoritesOnly トグル) で
   // 表示集合から外れたカードを選択集合からも掃除する。これをしないと、消えた
@@ -434,6 +452,7 @@ export function VideosList({
 
   const persistFavoritesOnly = (next: boolean) => {
     setFavoritesOnly(next);
+    setShowFocused(false);
     try {
       window.localStorage.setItem(
         FAVORITES_FILTER_STORAGE_KEY,

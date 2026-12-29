@@ -144,8 +144,12 @@ export async function compareImportRowsAction(input: {
 }
 
 /**
- * 主キーのほかにも「1 つだけ」の決まりがある表の行を、今の DB に合わせる (確認と
- * 取り込みで共通)。今は分析メモだけ (`settleAnalysisMemoRows`)。
+ * そのまま上書きすると困る表の行を、今の DB に合わせる (確認と取り込みで共通)。
+ *
+ * - 分析メモ: 1 つの対象に公開中 1 件・承認待ち 1 件 (`settleAnalysisMemoRows`)
+ * - 練習ログの通知の「前回どこまで」: 今の記録があれば、そちらを残す (2026-12-29)。
+ *   過去の値へ戻すと、次の同期で初討伐とベスト更新がもう一度投稿される。無い行は足す
+ *   (空の DB へ戻すときに、昔の討伐を初討伐として投稿しないため)
  */
 async function settleRows(
   db: ReturnType<typeof createSupabaseServiceRoleClient>,
@@ -153,6 +157,10 @@ async function settleRows(
   rows: ImportRow[],
   current: readonly ImportRow[],
 ): Promise<{ ok: true; rows: ImportRow[] } | Fail> {
+  if (table === "fflogs_notify_state") {
+    const now = new Map(current.map((r) => [r.category_id, r]));
+    return { ok: true, rows: rows.map((r) => now.get(r.category_id) ?? r) };
+  }
   if (table !== "analysis_memos") return { ok: true, rows };
   const categoryIds = [...new Set(rows.map((r) => r.category_id))].filter((v) => typeof v === "string");
   const open: ImportRow[] = [];

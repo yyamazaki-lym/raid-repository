@@ -128,18 +128,9 @@ export async function fetchTimeToClearByCategory(): Promise<
     ]),
   );
 
-  // 2026-07-12 監査 B-7: クリア後に増え続けるファーム動画 (集計対象は
-  // first_clear_at までなので絶対に使われない尾) を DB 段で落とす転送上限。
-  // タイトル日付優先ロジック (posted_at より古い開催日をタイトルから採る)
-  // があるため、最遅 first_clear_at + 30 日の余白を持たせる。posted_at IS
-  // NULL の行はタイトル/created_at 判定に回るため従来どおり全て取る。
-  const maxFirstClearMs = Math.max(
-    ...cats.map((c) => new Date(c.first_clear_at as string).getTime()),
-  );
-  const postedAtCapIso = new Date(
-    maxFirstClearMs + 30 * 24 * 60 * 60 * 1000,
-  ).toISOString();
-
+  // 2026-12-29: 投稿日で先に絞らない。2026-07-12 (監査 B-7) から、いちばん遅い初クリアの
+  // 30 日後より後の動画を DB の側で落としていたが、昔の録画を後からまとめて上げると
+  // (題名は録画の日、投稿日は上げた日)、動画のページは数えるのに一覧だけ数えなかった。
   // RD-4 (2026-12-08 監査): 1 回の SELECT (順序なし) だと 1000 行の上限で黙って
   // 切れ、どの動画が落ちるかも不定だった (クリアまでの時間が少なく出る)。
   // id 順にページを繰って取り切る。失敗・打ち切りは従来どおり `{}`。
@@ -150,7 +141,6 @@ export async function fetchTimeToClearByCategory(): Promise<
       .select("id, category_id, title, url, duration_seconds, posted_at, created_at")
       .in("category_id", catIds)
       .eq("kind", "video")
-      .or(`posted_at.lte.${postedAtCapIso},posted_at.is.null`)
       .order("id", { ascending: true })
       .range(from, to);
     return { data, error };

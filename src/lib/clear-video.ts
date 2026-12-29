@@ -1,4 +1,5 @@
 import { isClearTitle, isClearTitleForCategory } from "./clear-detection";
+import { videoBelongsToCategory } from "./content-groups";
 import { jstYmd, jstYmdString } from "./jst-date";
 import { extractDateFromTitle } from "./title-date";
 
@@ -21,14 +22,17 @@ function isOnDay(v: DatedVideo, dateIso: string): boolean {
 /**
  * クリア日 (JST の `YYYY-MM-DD`) の動画のうち、クリアの動画 (2026-12-25)。初クリアの日を
  * 決めるときと同じ判定を先に見て、無ければクリアの語だけ、それも無ければその日の先頭に
- * する (日付は合っている)。その日の動画が無ければ null。
+ * する (日付は合っている)。その日の動画が無ければ null。別のコンテンツの動画は、
+ * それしか無いときだけ選ぶ (2026-12-29)。
  */
 export function findClearVideo<T extends DatedVideo>(
   videos: readonly T[],
   dateIso: string,
   categoryName: string | null | undefined,
 ): T | null {
-  const sameDay = videos.filter((v) => isOnDay(v, dateIso));
+  const onDay = videos.filter((v) => isOnDay(v, dateIso));
+  const own = onDay.filter((v) => videoBelongsToCategory(v.title, categoryName));
+  const sameDay = own.length > 0 ? own : onDay;
   return (
     sameDay.find((v) => isClearTitleForCategory(v.title, categoryName)) ??
     sameDay.find((v) => isClearTitle(v.title)) ??
