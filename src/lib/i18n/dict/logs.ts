@@ -464,6 +464,11 @@ export const ja = {
       `${reports} レポート / ${fights} pull をこのコンテンツに割り当てました`,
     toastDone: (reports: number, pulls: number) =>
       `取り込み完了 — ${reports} レポート / ${pulls} pull`,
+    // 2026-12-29: 時間か FFLogs の回数の上限で、取りに行けなかった分。
+    remainingSuffix: (n: number, rateLimited: boolean) =>
+      rateLimited
+        ? ` ※残り ${n} レポートは取り込めていません (FFLogs の回数の上限)。1 時間ほど待ってから、もう一度取り込んでください`
+        : ` ※残り ${n} レポートは取り込めていません (時間切れ)。もう一度取り込むと、続きから取得します`,
     // 2026-12-09 監査 RF-4: 除外しているレポートの一覧と解除
     blockedTitle: (n: number) => `除外しているレポート (${n})`,
     blockedHint:
@@ -1226,6 +1231,10 @@ export const en: LogsMessages = {
       `Assigned ${reports} ${plural(reports, "report")} / ${fights} ${plural(fights, "pull")} to this content`,
     toastDone: (reports, pulls) =>
       `Imported — ${reports} ${plural(reports, "report")} / ${pulls} ${plural(pulls, "pull")}`,
+    remainingSuffix: (n, rateLimited) =>
+      rateLimited
+        ? ` — ${n} ${plural(n, "report")} not imported (FFLogs rate limit); wait about an hour and import again`
+        : ` — ${n} ${plural(n, "report")} not imported (out of time); import again to continue`,
     blockedTitle: (n) => `Excluded reports (${n})`,
     blockedHint:
       "Reports deleted as wrong imports. Removing the exclusion does not bring the pulls back by itself — paste the URL above to import it again (if a video or a date still points to it, the next sync also restores it).",

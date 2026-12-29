@@ -12,6 +12,7 @@ import { realignPullNoteCategories } from "./pull-note-category-sync";
 import { httpUrlError } from "@/lib/url-validation";
 import { jstYmdString } from "@/lib/jst-date";
 import { parseYouTubeId } from "@/lib/youtube";
+import { LOW_POINTS_RATIO } from "@/lib/fflogs-rate-budget";
 import {
   extractFflogsReportCodes,
   parseFflogsReportCode,
@@ -122,6 +123,15 @@ export async function importFflogsReportsAction(
       reattributed: number;
       failures: Array<{ reportCode: string; reason: string }>;
       videosBridged: number;
+      /**
+       * 時間か FFLogs の回数の上限で、取りに行けなかったレポートの数 (2026-12-29)。
+       * 台帳に載らないので、URL を貼っただけの分は夜の同期でも拾われない。
+       */
+      remaining: number;
+      /** FFLogs の回数の上限で止めたか (すぐ押し直しても進まない)。 */
+      rateLimited: boolean;
+      /** 詳細を取れなかった pull の数 (次の同期で取り直す)。 */
+      detailsMissing: number;
     }
   | { ok: false; reason: string }
 > {
@@ -157,6 +167,9 @@ export async function importFflogsReportsAction(
     reattributed: result.reattributed,
     failures: result.failures,
     videosBridged: result.videosBridged,
+    remaining: result.remaining,
+    rateLimited: result.rateLimited === true || (result.pointsRemainingRatio ?? 1) < LOW_POINTS_RATIO,
+    detailsMissing: result.detailsMissing,
   };
 }
 

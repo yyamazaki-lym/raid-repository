@@ -17,9 +17,11 @@ import { fetchErrorReason } from "@/lib/fetch-error-reason";
 import { parseFflogsReportCode } from "@/lib/fflogs-url";
 import {
   detailsLedgerReason,
+  detailsMissingReason,
   isArchivedReportError,
   needsLastHitRefetch,
   nextRefetchFailedReason,
+  parseDetailsMissing,
   shouldRetryMissingDetails,
   VIA_FALLBACK_MARK,
 } from "@/lib/fflogs-detail-retry";
@@ -70,6 +72,7 @@ import {
   extractDeathEvents,
   extractPlayerNames,
   isEnvironmentDeath,
+  keepLastHits,
   normalizePhaseTransitions,
   type LastHitPull,
   type LastHitStats,
@@ -677,6 +680,11 @@ async function syncFflogsFightsUnlocked(opts?: {
     priority: 0 | 1 | 2;
     /** 「最後に受けた技」だけを足す取り直し (`LAST_HIT_SINCE_MS`)。 */
     lastHitsOnly?: boolean;
+    /**
+     * 動画・日付ログに無く、台帳から拾った取り直し (2026-12-29)。保存済みの分類と日付を
+     * 保ち、失敗の回数を必ず数える (毎晩自動で選ぶので、終わりが無いと枠を使い続ける)。
+     */
+    fromLedger?: boolean;
   };
   const targets: Target[] = [];
   if (opts?.onlyCodes && opts.onlyCodes.length > 0) {
@@ -759,15 +767,17 @@ async function syncFflogsFightsUnlocked(opts?: {
   // URL から取り込んだだけのレポートは候補 (動画・日付ログ) に無いので、台帳から拾う。
   for (const [code, prev] of ledgerMap) {
     if (refs.has(code) || refsRes.blocked.has(code)) continue;
-    if (!needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) continue;
-    targets.push({
-      code,
-      categoryId: null,
-      sessionDate: null,
-      effectiveDate: prev.sessionDate,
-      priority: 1,
-      lastHitsOnly: true,
-    });
+    const base = { code, sessionDate: null, effectiveDate: prev.sessionDate, priority: 1 as const };
+    // 2026-12-29: pull を保存できなかったものと、詳細が欠けたもの。画面に「次の同期で
+    // 取り直します」と出しているのに、ここで拾っていなかったので、貼り直すまで残っていた。
+    // 保存できなかった方は、取り込んだときに選んだコンテンツを既定にする (まだ 1 本も
+    // 入っていないので、pull ごとの分類からは読み直せない)。
+    const saveFailedBefore = !prev.ok && prev.reason === PULL_SAVE_FAILED_REASON;
+    if (saveFailedBefore || (prev.ok && shouldRetryMissingDetails(prev.reason))) {
+      targets.push({ ...base, categoryId: saveFailedBefore ? prev.categoryId : null, fromLedger: true });
+    } else if (needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) {
+      targets.push({ ...base, categoryId: null, lastHitsOnly: true });
+    }
   }
   }
   // 新しい日付から処理する (見たいのは直近の練習)。日付不明は最優先で
@@ -829,7 +839,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     // 処理前の台帳 (取り込み済みか・前回の分類と日付)。
     const prevLedger = ledgerMap.get(ref.code);
     // 保存済みの分類・日付・通知を変えない取り直しか。
-    const preserve = opts?.preserveExisting === true || ref.lastHitsOnly === true;
+    const preserve =
+      opts?.preserveExisting === true || ref.lastHitsOnly === true || ref.fromLedger === true;
     let res = await fetchReportFights(token, ref.code);
     fetched += 1;
     // 2026-10-06: 取り直しの失敗の回数 (refetch-failed) に数えてよいのは、
@@ -909,7 +920,10 @@ async function syncFflogsFightsUnlocked(opts?: {
       // ⚠ `isPermanentSyncFailure` では判定しない — v2 が権限エラーで v1 が
       // タイムアウト・5xx だっただけの「非公開の可能性」(試行の羅列) も恒久扱い
       // になり、v1 で読めていた限定公開のレポートが非公開の失敗に化ける。
-      if (preserve && savedReason !== CONFIRMED_PRIVATE_REASON) {
+      // 2026-12-29: 台帳から拾った「保存できなかった」行は、レポートそのものが
+      // 読めなくなっていたら (消された等) その理由に書き換える (毎晩選ばれ続けない)。
+      const gone = ref.fromLedger === true && !prevLedger?.ok && reportSpecificFailure;
+      if (preserve && savedReason !== CONFIRMED_PRIVATE_REASON && !gone) {
         // 台帳に残らないので、runtime logs には残す (理由は画面にも返る)。
         console.warn(
           "[fflogs-fights] refetch failed (ledger kept):",
@@ -921,8 +935,10 @@ async function syncFflogsFightsUnlocked(opts?: {
         // 外す (削除済みなどで毎回選ばれて枠を使っていた)。他の印は上書きしない。
         // 2026-12-24: 夜の同期が自動で選ぶ取り直しは、どの失敗も数える (数えないと、
         // 読めないレポートが毎晩選ばれ続ける)。
-        if (prevLedger?.ok && (reportSpecificFailure || ref.lastHitsOnly)) {
-          const mark = nextRefetchFailedReason(prevLedger.reason);
+        if (prevLedger?.ok && (reportSpecificFailure || ref.lastHitsOnly || ref.fromLedger)) {
+          const mark = ref.fromLedger
+            ? detailsMissingReason(parseDetailsMissing(prevLedger.reason)?.missing ?? 0, prevLedger.reason)
+            : nextRefetchFailedReason(prevLedger.reason);
           if (mark) {
             await db
               .from("fflogs_report_syncs")
@@ -1058,6 +1074,7 @@ async function syncFflogsFightsUnlocked(opts?: {
       detailsArchivedHere = fetchedDetails.archived;
       detailsTruncatedHere = fetchedDetails.truncated;
       lastHitsDoneHere = fetchedDetails.lastHitsDone;
+      if (!lastHitsDoneHere) await keepSavedLastHits(db, ref.code, details);
       const reportStartMs = res.startMs;
       // 2026-09-06 W-2: フェーズ遷移はクエリに含められた時だけ列を送る。
       // PostgREST の一括 upsert は全行で同じキー集合を要求するので、
@@ -2286,7 +2303,8 @@ async function fetchFightDetails(
  * そういう死亡のある pull だけで、1 レポートにつき 1〜2 回の問い合わせになる。
  *
  * **best-effort**: 期限・HTTP・GraphQL のエラーでは何も付けずに戻る。死亡の記録は
- * そのまま保存される (直近 14 日のレポートは毎晩取り直すので、次の回で埋まる)。
+ * そのまま保存される (直近 14 日のレポートは毎晩取り直すので、次の回で埋まる)。前の回に
+ * 付いた分は、呼び出し側が写して残す (`keepSavedLastHits`)。
  * 詳細の打ち切り (`truncated`) や台帳の印には数えない。戻り値は最後まで読めたか
  * (1 回だけの取り直しを、読めなかったまま済みにしないため)。
  *
@@ -2363,6 +2381,29 @@ async function fetchLastHits(
     );
   }
   return true;
+}
+
+/**
+ * 「最後に受けた技」を最後まで読めなかった回に、保存してある分を残す (2026-12-29)。
+ * 補助なので、読めなければ何もしない (死亡の記録の保存は止めない)。
+ */
+async function keepSavedLastHits(
+  db: Db,
+  code: string,
+  details: ReadonlyMap<number, FightDetail>,
+): Promise<void> {
+  const { data, error } = await db
+    .from("fflogs_fights")
+    .select("fight_id, death_events")
+    .eq("report_code", code);
+  if (error) {
+    console.warn(`[fflogs-fights] saved last hits unreadable for ${code}:`, error.message);
+    return;
+  }
+  for (const row of data ?? []) {
+    const deaths = details.get(Number(row.fight_id))?.deathEvents;
+    if (deaths) keepLastHits(deaths, row.death_events);
+  }
 }
 
 /**

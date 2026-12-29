@@ -352,14 +352,21 @@ export function LogsView({
       return;
     }
     setLastSyncFailures(result.failures ?? []);
-    toast.success(
-      m.logsImport.toastDone(result.codesFound, result.fightsUpserted) +
-        (result.videosBridged > 0 ? m.logsSync.videosBridged(result.videosBridged) : "") +
-        (result.failed > 0 ? m.logsSync.failedSuffix(result.failed) : ""),
-    );
+    const done =
+      m.logsImport.toastDone(result.codesFound - result.remaining, result.fightsUpserted) +
+      (result.videosBridged > 0 ? m.logsSync.videosBridged(result.videosBridged) : "") +
+      (result.failed > 0 ? m.logsSync.failedSuffix(result.failed) : "") +
+      (result.detailsMissing > 0 ? m.logsSync.detailsMissingSuffix(result.detailsMissing) : "");
+    router.refresh();
+    if (result.remaining > 0) {
+      // 2026-12-29: 時間か FFLogs の回数の上限で残った分は、夜の同期でも拾われない。貼った
+      // URL を残して、続きを取り込めるようにする (まだの分から先に取りに行く)。
+      toast.warning(done + m.logsImport.remainingSuffix(result.remaining, result.rateLimited));
+      return;
+    }
+    toast.success(done);
     setImportOpen(false);
     setImportText("");
-    router.refresh();
   };
   // 2026-09-07: 1 レポートに複数動画。`id` が null なら「この report に
   // 動画を 1 本追加」、非 null ならその行の編集 (オフセットは行ごと)。

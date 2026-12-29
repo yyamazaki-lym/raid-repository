@@ -164,6 +164,17 @@ check(
 check("2. pull の保存失敗の理由を一覧に出す", /console\.warn\("\[fflogs-fights\] upsert failed:", error\.message\);\s*\/\/[^\n]*\n\s*failures\.push\(\{ reportCode: ref\.code/.test(sync), true);
 const view = read("src/app/(portal)/category/[slug]/logs/logs-view.tsx");
 check("トースト: 詳細を取れなかった件数を出す", /result\.detailsMissing > 0\s*\? m\.logsSync\.detailsMissingSuffix\(result\.detailsMissing\)/.test(view), true);
+check(
+  "URL の取り込み: 取りに行けなかった分を「完了」に数えず、貼った URL を残す",
+  /toastDone\(result\.codesFound - result\.remaining, result\.fightsUpserted\)/.test(view) &&
+    /if \(result\.remaining > 0\) \{[\s\S]{0,300}?toast\.warning\(done \+ m\.logsImport\.remainingSuffix\(result\.remaining, result\.rateLimited\)\);\s*return;\s*\}\s*toast\.success\(done\);\s*setImportOpen\(false\);\s*setImportText\(""\);/.test(view),
+  true,
+);
+check(
+  "日付に Logs を足した直後の取り込みも、取りに行けなかったら「取り込みました」と言わない",
+  /if \(r\.remaining > 0\) \{\s*toast\.warning\(m\.importDeferred, \{ id \}\);\s*return;\s*\}/.test(read("src/lib/logs-import-after-register.ts")),
+  true,
+);
 check("トースト: 保管扱いの件数を別に出す", /result\.detailsArchived > 0\s*\? m\.logsSync\.detailsArchivedSuffix\(result\.detailsArchived\)/.test(view), true);
 const action = read("src/lib/server/fflogs-fights-actions.ts");
 check("Server Action の型も件数を持つ", /detailsMissing: number;/.test(action) && /detailsArchived: number;/.test(action), true);
