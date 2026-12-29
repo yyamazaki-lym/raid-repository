@@ -87,6 +87,7 @@ export const ja = {
     pullBoxAria: "この日の pull を 1 つずつ並べた列",
     pullBoxLegendFloor: "数字 = 層 / ✓ = 討伐",
     pullBoxLegendPhase: "数字 = フェーズ / ✓ = 討伐",
+    pullBoxLegendIntermission: "数字 = フェーズ / 幕 = 幕間 / ✓ = 討伐",
     pullBoxUnknownSegment: "区間不明",
     pullBoxTitle: (o: {
       index: number;
@@ -107,7 +108,7 @@ export const ja = {
     floorFilterAllTitle: "すべての層の pull を表示 (URL の ?floor= を外す)",
     phaseFilterAria: "フェーズで絞り込む",
     phaseFilterAllTitle: "すべてのフェーズの pull を表示 (URL の ?phase= を外す)",
-    phaseFilterTitle: (phase: number) => `P${phase} まで到達した pull だけ表示`,
+    phaseFilterTitle: (phase: string) => `${phase} まで到達した pull だけ表示`,
     floorShort: (n: number) => `${n}層`,
     floorRange: (from: number, to: number) => `${from}-${to}層`,
     // 日の行
@@ -924,6 +925,7 @@ export const en: LogsMessages = {
     pullBoxAria: "Every pull of this day as one box each",
     pullBoxLegendFloor: "number = floor / ✓ = clear",
     pullBoxLegendPhase: "number = phase / ✓ = clear",
+    pullBoxLegendIntermission: "number = phase / I = intermission / ✓ = clear",
     pullBoxUnknownSegment: "unknown",
     pullBoxTitle: (o) =>
       `Pull ${o.index} ${o.clock} / ${o.segment} / ${o.result} / fight ${o.duration}` +
@@ -935,7 +937,7 @@ export const en: LogsMessages = {
     floorFilterAllTitle: "Show pulls from every floor (drops ?floor= from the URL)",
     phaseFilterAria: "Filter by phase",
     phaseFilterAllTitle: "Show pulls from every phase (drops ?phase= from the URL)",
-    phaseFilterTitle: (phase) => `Show only pulls that reached P${phase}`,
+    phaseFilterTitle: (phase) => `Show only pulls that reached ${phase}`,
     floorShort: (n) => `F${n}`,
     floorRange: (from, to) => `F${from}-${to}`,
     combatTime: (dur) => `Combat ${dur}`,

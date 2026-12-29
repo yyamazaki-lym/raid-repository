@@ -91,7 +91,7 @@ export async function fetchPullDetailAction(
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("fflogs_fights")
-    .select("death_events, phase_transitions")
+    .select("death_events, phase_transitions, phase_intermissions")
     .eq("report_code", code)
     .eq("fight_id", fightId)
     .maybeSingle();
@@ -105,6 +105,7 @@ export async function fetchPullDetailAction(
   );
   const transitions = asPhaseTransitions(
     (data as { phase_transitions?: unknown }).phase_transitions,
+    (data as { phase_intermissions?: unknown }).phase_intermissions,
   );
   if (!events || events.length === 0) {
     return { ok: true, deaths: [], missing: events === null };

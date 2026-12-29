@@ -11,7 +11,7 @@
  *   - 通知が既定 OFF であること
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -50,6 +50,9 @@ try {
     ],
     { stdio: "inherit" },
   );
+  // 相対 import に拡張子を補う (tsc は付けないので、そのままでは node が読めない)。
+  const compiled = join(outDir, "logs-notify.js");
+  writeFileSync(compiled, readFileSync(compiled, "utf8").replace('from "./fflogs-phase"', 'from "./fflogs-phase.js"'));
   const {
     LOGS_NOTIFY_KINDS,
     LOGS_EVENT_KINDS,
@@ -189,7 +192,7 @@ try {
     formatLogsNotifyMessage({
       categoryName: "絶オメガ",
       events: [
-        { kind: "bestUpdate", phase: 5, percentage: 44.25, bossPercentage: 88.5, phaseAdvanced: true },
+        { kind: "bestUpdate", phase: 5, percentage: 44.25, bossPercentage: 88.5, intermission: false, phaseAdvanced: true },
       ],
     }),
     "📈 **絶オメガ** の到達フェーズが更新されました (P5 / 残り 88.5%)",
@@ -209,9 +212,10 @@ try {
   const best = (over) =>
     formatLogsNotifyMessage({ categoryName: "X", events: [{ kind: "bestUpdate", phase: 5, percentage: 27.29, bossPercentage: null, phaseAdvanced: false, ...over }] }).split("更新されました")[1];
   check("ボスの残りが取れていなければ「全体の残り」", best({}), " (P5 / 全体の残り 27.29%)");
+  check("幕間で終わった pull は「P4 の後の幕間」", best({ phase: 4, intermission: true, bossPercentage: 85.05 }), " (P4 の後の幕間 / 残り 85.05%)");
   check("フェーズの無いコンテンツは今までどおり", [best({ phase: null }), best({ phase: 0 })], [" (残り 27.29%)", " (P0 / 残り 27.29%)"]);
   check("ボスの残りは「前回」と比べない (全体の残りだけで決める)", [
-    detectLogsEvents(snap(5, 27.29), { ...snap(5, 27.29), bestBossPercentage: 68.23 }, 0),
+    detectLogsEvents(snap(5, 27.29), { ...snap(5, 27.29), bestBossPercentage: 68.23, bestIntermission: true }, 0),
     detectLogsEvents(snap(5, 30), { ...snap(5, 27.29), bestBossPercentage: 68.23 }, 0)[0].bossPercentage,
   ], [[], 68.23]);
   check(
@@ -235,7 +239,8 @@ try {
   check(
     "いまの到達度は、ボスの残り HP も同じ 1 本から読む (討伐は 0)",
     [
-      /\.select\("fight_percentage, boss_percentage, kill"\)/.test(server),
+      /\.select\("fight_percentage, boss_percentage, last_phase_intermission, kill"\)/.test(server) &&
+        /bestIntermission: best\?\.last_phase_intermission === true,/.test(server),
       /bestBossPercentage: best\?\.kill === true \? 0 : toPercent\(best\?\.boss_percentage \?\? null\),/.test(server),
     ],
     [true, true],

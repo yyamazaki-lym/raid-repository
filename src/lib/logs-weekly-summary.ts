@@ -26,6 +26,7 @@
  * `@/` を import しない純モジュール (`scripts/check-logs-weekly-summary.mjs`)。
  */
 import { firstPhaseReaches } from "./fflogs-fight-detail";
+import { isIntermissionPhase, phaseName } from "./fflogs-phase";
 import {
   bestReachOf,
   deepestScope,
@@ -324,7 +325,9 @@ export function summarizeWeek(
     }
     for (const [id, date] of [...firstReach.entries()].sort((a, b) => a[0] - b[0])) {
       if (!inThisWeek(date)) continue;
-      milestones.push({ label: `P${id}`, date });
+      // 幕間は節目にしない (フェーズへの初到達だけ)。
+      if (isIntermissionPhase(id)) continue;
+      milestones.push({ label: phaseName(id), date });
     }
   }
 
@@ -367,7 +370,7 @@ export function formatHoursMinutes(ms: number): string {
  */
 export function formatReach(reach: WeeklyReach, floors: FloorMap, phaseModel: boolean): string {
   const segment =
-    reach.segment === null ? "" : floors ? floorLabel(floors, reach.segment, "ja") : phaseModel ? `P${reach.segment}` : "";
+    reach.segment === null ? "" : floors ? floorLabel(floors, reach.segment, "ja") : phaseModel ? phaseName(reach.segment) : "";
   const shown = shownRemaining(phaseModel && !floors, reach.percentage, reach.bossPercentage);
   const result = reach.cleared
     ? "CLEAR"

@@ -1,12 +1,14 @@
 import {
   asPhaseTransitions,
   firstPhaseReaches,
+  intermissionsIn,
   phaseSpans,
   phaseTimeTotals,
   type PhaseFirstReach,
   type PhaseSpan,
   type PhaseTimeTotal,
 } from "./fflogs-fight-detail";
+import { phaseOfRow } from "./fflogs-phase";
 import { jstYmdString } from "./jst-date";
 import { normalizeSessionDate } from "./session-date";
 
@@ -26,7 +28,10 @@ export type PhaseTotalsRow = {
   start_ms?: unknown;
   end_ms?: unknown;
   phase_transitions?: unknown;
+  /** 幕間の番号 (2026-12-29)。`phase_transitions` の番号を直すのに使う。 */
+  phase_intermissions?: unknown;
   last_phase?: unknown;
+  last_phase_intermission?: unknown;
   session_date?: unknown;
   /** 討伐の pull か (2026-12-16、フェーズの突破の表で使う)。 */
   kill?: unknown;
@@ -42,6 +47,7 @@ export type PhaseTotalsRow = {
  * `reached = endedHere + advanced` になる。
  */
 export type PhaseFunnelRow = {
+  /** 並びの番号 (幕間は 4.5 の形、`fflogs-phase.ts`)。 */
   id: number;
   reached: number;
   endedHere: number;
@@ -89,6 +95,8 @@ export function phaseFunnel(
     date: string | null;
   }>,
   days: number = PHASE_FUNNEL_DAYS,
+  /** この戦闘の幕間 (2026-12-29)。そこで終わった pull が無くても行を出す。 */
+  between: ReadonlyArray<number> = [],
 ): PhaseFunnel | null {
   const known = pulls.filter(
     (p): p is { reachedPhase: number; kill: boolean; date: string } =>
@@ -104,13 +112,17 @@ export function phaseFunnel(
   if (from === null) return null;
   const inRange = known.filter((p) => p.date >= from && p.date <= to);
   if (inRange.length === 0) return null;
-  const maxPhase = Math.max(...inRange.map((p) => Math.floor(p.reachedPhase)));
+  const maxPhase = Math.max(...inRange.map((p) => p.reachedPhase));
   const rows: PhaseFunnelRow[] = [];
-  for (let id = 1; id <= maxPhase; id++) {
+  const ids = [
+    ...Array.from({ length: Math.floor(maxPhase) }, (_, i) => i + 1),
+    ...intermissionsIn([...between, ...inRange.map((p) => p.reachedPhase)]),
+  ].sort((a, b) => a - b);
+  for (const id of ids) {
     let reached = 0;
     let endedHere = 0;
     for (const p of inRange) {
-      const r = Math.floor(p.reachedPhase);
+      const r = p.reachedPhase;
       if (r < id) continue;
       reached += 1;
       if (r === id && !p.kill) endedHere += 1;
@@ -119,12 +131,6 @@ export function phaseFunnel(
     rows.push({ id, reached, endedHere, advanced: reached - endedHere });
   }
   return { rows, pulls: inRange.length, from, to };
-}
-
-function numberOrNull(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
 }
 
 /**
@@ -172,16 +178,20 @@ export function phaseTotalsFromRows(
     date: string | null;
     kill: boolean;
   }> = [];
+  // 幕間は、切り替わりの記録から分かったものも行にする (そこで終わった pull が無くても)。
+  const seen: number[] = [];
   for (const r of rows) {
     const startMs = Number(r.start_ms);
     const endMs = Number(r.end_ms);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
     const durationMs = Math.max(0, endMs - startMs);
-    const transitions = asPhaseTransitions(r.phase_transitions);
+    const transitions = asPhaseTransitions(r.phase_transitions, r.phase_intermissions);
+    if (transitions !== null) seen.push(...transitions.map((t) => t.id));
     if (transitions !== null) spansList.push(phaseSpans(transitions, durationMs));
     // 到達フェーズ: last_phase が基本。遷移が取れていればその最大 ID とも
     // 突き合わせる (片方しか無いレポートがあるため)。
-    const lastPhase = numberOrNull(r.last_phase);
+    // 2026-12-29: 2 つの番号は体系が違うので、並びの番号に直してから比べる。
+    const lastPhase = phaseOfRow(r);
     const maxTransition =
       transitions && transitions.length > 0
         ? Math.max(...transitions.map((t) => t.id))
@@ -205,10 +215,11 @@ export function phaseTotalsFromRows(
   }
   const totals = phaseTimeTotals(spansList);
   if (totals.length === 0) return null;
+  const between = intermissionsIn(seen);
   return {
     totals,
     pulls: spansList.filter((s) => s !== null).length,
-    firstReach: firstPhaseReaches(reaches),
-    funnel: phaseFunnel(reaches),
+    firstReach: firstPhaseReaches(reaches, between),
+    funnel: phaseFunnel(reaches, PHASE_FUNNEL_DAYS, between),
   };
 }

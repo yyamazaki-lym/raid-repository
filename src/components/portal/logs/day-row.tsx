@@ -42,6 +42,7 @@ import { formatMs } from "@/lib/fflogs-fight-detail";
 import type { ManualDay, ManualSegment } from "@/lib/practice-log-manual";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { PERF_TEXT } from "@/lib/perf-tone";
+import { phaseRangeLabel } from "@/lib/fflogs-phase";
 import { requestShowAnalysis } from "@/lib/portal-commands";
 import { type ReportVideoLink } from "@/lib/supabase/fflogs-fights";
 import { PullBoxRow } from "./pull-box-row";
@@ -350,7 +351,7 @@ export function DayRow({
             const maxP = Math.max(...dayPhases);
             return (
               <span className={chipClass + phaseToneClass(minP === maxP ? maxP : null)}>
-                {minP === maxP ? `P${maxP}` : `P${minP}-${maxP}`}
+                {phaseRangeLabel(minP, maxP, locale)}
               </span>
             );
           })()}

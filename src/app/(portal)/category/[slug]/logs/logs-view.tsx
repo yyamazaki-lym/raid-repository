@@ -96,6 +96,7 @@ import {
   FFLOGS_REPORT_LINKS_BOOKMARKLET,
 } from "@/lib/fflogs-url";
 import { Textarea } from "@/components/ui/textarea";
+import { phaseLabel, phaseName } from "@/lib/fflogs-phase";
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { useServerText } from "@/lib/i18n/use-server-text";
 import { DayRow, type DayAnalysis } from "@/components/portal/logs/day-row";
@@ -555,7 +556,7 @@ export function LogsView({
   );
   const wipeSegmentTag = (segment: number | null): SegmentTag | null => {
     if (segment === null) return null;
-    if (!floors) return { label: `P${segment}`, className: phaseTextToneClass(segment) };
+    if (!floors) return { label: phaseLabel(segment, locale), className: phaseTextToneClass(segment) };
     return {
       label: floorLabel(floors, segment, locale),
       // 4 層後半だけ色相を分ける (`floor-clear-card.tsx` と同じ扱い)。
@@ -659,7 +660,7 @@ export function LogsView({
       }));
   }, [floors, tierFights, locale]);
   // UI-5 (2026-09-08): 絶はフェーズで絞る (従来は絞り込みが無かった)。
-  // 観測された `lastPhase` の集合。
+  // 観測された `lastPhase` の集合 (幕間で終わった pull があれば、幕間も選べる)。
   const phaseChoices = useMemo(() => {
     if (!showPhase) return [];
     const set = new Set<number>();
@@ -910,7 +911,8 @@ export function LogsView({
       ];
     }
     if (showPhase) {
-      const top = Math.min(MANUAL_MAX_PHASE, (phaseCount ?? 0) + 1);
+      // 最深が幕間 (4.5) なら、次のフェーズ (P5) まで。
+      const top = Math.min(MANUAL_MAX_PHASE, Math.floor(phaseCount ?? 0) + 1);
       return [
         ...Array.from({ length: top }, (_, i) => top - i).map((p) => ({
           key: `p${p}`,
@@ -1729,7 +1731,7 @@ export function LogsView({
             shownTotalClears > 0
               ? m.logs.kill
               : showPhase && summary.bestPhase !== null
-                ? `P${summary.bestPhase}`
+                ? phaseLabel(summary.bestPhase, locale)
                 : floors && summary.days.length > 0
                   ? (() => {
                       const maxIdx = Math.max(
@@ -1960,7 +1962,7 @@ export function LogsView({
                         <span
                           className={phaseTextToneClass(t.bestPhase)}
                         >
-                          P{t.bestPhase}{" "}
+                          {phaseLabel(t.bestPhase, locale)}{" "}
                         </span>
                       )}
                       <span className={percentageToneClass(t.bestPercentage)}>
@@ -2057,9 +2059,9 @@ export function LogsView({
               onChange={onPickPhase}
               choices={phaseChoices.map((p) => ({
                 value: p,
-                label: `P${p}`,
+                label: phaseLabel(p, locale),
                 toneClass: phaseToneClass(p),
-                title: m.logs.phaseFilterTitle(p),
+                title: m.logs.phaseFilterTitle(phaseName(p, locale)),
               }))}
             />
           )}

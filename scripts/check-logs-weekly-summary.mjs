@@ -298,6 +298,18 @@ try {
   check("更新していなければ「更新」と書かない", [s4.improved, formatWeeklySummaryMessage({ categoryName: "X", summary: s4, floors: null, phaseModel: true }).split("\n")[2]], [false, "・最高到達: P5 全体の残25.0%"]);
   const s5 = summarizeWeek(ult.slice(2), W, null, true, "ja");
   check("前の週までが無ければ比べない", [s5.bestBefore, s5.improved], [null, false]);
+  // 2026-12-29: フェーズの間の幕間 (4.5 = P4 の後の幕間)。最高到達には出し、初到達には数えない。
+  {
+    const p4 = fight({ date: "2026-09-22", at: "22:00", sec: 300, enc: 1065, phase: 4, pct: 35, boss: 50 });
+    const between = fight({ date: "2026-09-30", at: "22:00", sec: 420, enc: 1065, phase: 4.5, pct: 29.25, boss: 85.05 });
+    const p5 = fight({ date: "2026-10-01", at: "22:00", sec: 500, enc: 1065, phase: 5, pct: 24, boss: 80 });
+    const line = (list) => {
+      const s = summarizeWeek(list, W, null, true, "ja");
+      return [formatWeeklySummaryMessage({ categoryName: "X", summary: s, floors: null, phaseModel: true }).split("\n")[2], s.milestones.map((m) => m.label)];
+    };
+    check("幕間が最深の週", line([p4, between]), ["・最高到達: P4 の後の幕間 残85.0% (前の週までの P4 残50.0% から更新)", []]);
+    check("次のフェーズに着いた週: 初到達は P5 だけ", line([p4, between, p5]), ["・最高到達: P5 残80.0% (前の週までの P4 残50.0% から更新)", ["P5"]]);
+  }
   // 2026-12-29: 手動の記録の残% はそのフェーズのボスの残り HP。戦闘全体の残りに直して比べる。
   const manualP5 = (best) => [{ id: "m", date: "2026-10-01", logMinutes: null, note: null, segments: [{ encounterId: null, phase: 5, pulls: 3, kills: 0, bestPercentage: best }] }];
   {
@@ -334,6 +346,7 @@ check("プレビューは印も投稿も触らない", preview.length > 0 && !/c
 check("ログ合計のためにログの開始を読む (読まないと最初の pull から数えて短くなる)", /const FIGHT_COLUMNS =\s*"[^"]*\breport_start_ms\b[^"]*";/.test(server) && /reportStartMs: numberOrNull\(r\.report_start_ms\),/.test(server), true);
 check("フェーズのボスの残り HP を読む (読まないと、いつも「全体の残」になる)", /const FIGHT_COLUMNS =\s*"[^"]*\bboss_percentage\b[^"]*";/.test(server) && /bossPercentage: normalizePercentage\(numberOrNull\(r\.boss_percentage\)\),/.test(server), true);
 const page = read("src/lib/supabase/fflogs-fights.ts");
+check("到達フェーズは、幕間の印と組で読む", /const FIGHT_COLUMNS =\s*"[^"]*\blast_phase, last_phase_intermission\b[^"]*";/.test(server) && /lastPhase: phaseOfRow\(r\),/.test(server), true);
 check("  練習ログの画面も読む (絶だけ)", /"report_code, [^"]*\bboss_percentage\b[^"]*";/.test(page) && /bossPercentage: opts\?\.ultimate\s*\? normalizePercentage\(numberOrNull\(r\.boss_percentage\)\)\s*: null,/.test(page), true);
 check("層 / フェーズの決め方は練習ログの画面と同じ", /buildFloorMap\(fights, resolveFloorCount\(model, category\.name\), "ja"\)/.test(server) && /filterToFloorCluster\(fights, floors\)/.test(server), true);
 const route = read("src/app/api/cron/fflogs-sync/route.ts");

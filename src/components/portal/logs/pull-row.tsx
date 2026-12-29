@@ -86,6 +86,7 @@ import {
 import { useLocale, useMessages } from "@/lib/i18n/client";
 import { PERF_CHIP, PERF_TEXT, perfForDeaths } from "@/lib/perf-tone";
 import { type ReportVideoLink } from "@/lib/supabase/fflogs-fights";
+import { isIntermissionPhase, phaseLabel, phaseName } from "@/lib/fflogs-phase";
 import { isBeforeVideoStart, videoSecondsForPull } from "@/lib/video-sync";
 import { PhaseSpanBar } from "./phase-span-bar";
 import { PullDetailPanel } from "./pull-detail-panel";
@@ -301,8 +302,13 @@ export function PullRow({
               {floorLabel(floors, floor, locale)}
             </span>
           ) : showPhase && fight.lastPhase !== null ? (
-            <span className={chipClass + phaseToneClass(fight.lastPhase)}>
-              P{fight.lastPhase}
+            <span
+              className={chipClass + phaseToneClass(fight.lastPhase)}
+              title={
+                isIntermissionPhase(fight.lastPhase) ? phaseName(fight.lastPhase, locale) : undefined
+              }
+            >
+              {phaseLabel(fight.lastPhase, locale)}
             </span>
           ) : reserve.phase ? (
             <span className="w-[3.75rem] shrink-0" aria-hidden />
@@ -409,7 +415,7 @@ export function PullRow({
             }
             title={
               m.logs.wipeFirstDeath(formatMs(fight.wipe.t)) +
-              (fight.wipe.phase !== null ? ` (P${fight.wipe.phase})` : "") +
+              (fight.wipe.phase !== null ? ` (${phaseName(fight.wipe.phase, locale)})` : "") +
               ` / ${jobAbbr(fight.wipe.job)}` +
               (wipeAbility ? ` ← ${wipeAbility}` : "") +
               (fight.wipe.cluster > 1 ? m.logs.wipeCluster(fight.wipe.cluster) : "") +

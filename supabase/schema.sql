@@ -2159,6 +2159,8 @@ ALTER TABLE public.fflogs_fights
 --                     落ちたかではなく「どのジョブが何で落ちたか」だけ)。
 --   phase_transitions jsonb 配列 [{ "id": <FFLogs フェーズ ID>, "t": <ms> }, ...]。
 --                     fights.phaseTransitions 由来。フェーズ滞在時間の算出用。
+--                     ⚠ id は幕間も数えた通し番号で、last_phase とは別の番号。
+--                     読むときに下の phase_intermissions で直す。
 -- どちらも best-effort で、取れなかった pull は NULL のまま (UI は非表示)。
 ALTER TABLE public.fflogs_fights
   ADD COLUMN IF NOT EXISTS death_events jsonb;
@@ -2170,6 +2172,18 @@ ALTER TABLE public.fflogs_fights
 -- 取り込んだ pull。同期が 1 回だけ取り直して埋める)。
 ALTER TABLE public.fflogs_fights
   ADD COLUMN IF NOT EXISTS boss_percentage numeric;
+-- 2026-12-29: フェーズの間の幕間 (絶竜詩の P4 と P5 の間など)。FFLogs の lastPhase は、
+-- 幕間で終わった pull では幕間だけの通し番号 (1) になり、P1 と区別できなかった。
+--   last_phase_intermission  true = last_phase のフェーズの後の幕間で終わった (last_phase
+--                            には手前のフェーズの番号を入れる)。NULL = 取れていない
+--   phase_intermissions      jsonb 配列。この戦闘の幕間の通し番号 (絶竜詩は [5]、絶
+--                            アレキサンダーは [2, 4]、幕間が無ければ [])。
+--                            phase_transitions の id を直すのに使う。NULL = 取れていない
+-- 読む側は src/lib/fflogs-phase.ts (「P4 の後の幕間」= 4.5 として並べる)。
+ALTER TABLE public.fflogs_fights
+  ADD COLUMN IF NOT EXISTS last_phase_intermission boolean;
+ALTER TABLE public.fflogs_fights
+  ADD COLUMN IF NOT EXISTS phase_intermissions jsonb;
 ALTER TABLE public.fflogs_fights
   DROP CONSTRAINT IF EXISTS fflogs_fights_detail_json_sane;
 ALTER TABLE public.fflogs_fights
@@ -2177,6 +2191,7 @@ ALTER TABLE public.fflogs_fights
   CHECK (
     (death_events IS NULL OR jsonb_typeof(death_events) = 'array')
     AND (phase_transitions IS NULL OR jsonb_typeof(phase_transitions) = 'array')
+    AND (phase_intermissions IS NULL OR jsonb_typeof(phase_intermissions) = 'array')
   ) NOT VALID;
 
 -- ---- 6b-5. fflogs_report_syncs (fights 同期の台帳) ---------------------
@@ -4151,7 +4166,8 @@ GRANT EXECUTE ON FUNCTION public.fflogs_duplicate_pulls(bigint) TO service_role;
 --      近似で、FFLogs のティア encounter が連番であることに依存している。
 --      厳密な判定は従来どおり練習ログ画面が行う (カードは要約)。
 -- 2. encounter が 1 つだけ (絶 / 討滅) → **フェーズモデル**。
---    区間 index は last_phase。segment_count は NULL を返し、呼び出し側は
+--    区間 index は last_phase (幕間で終わった pull は 0.5 を足して、手前の
+--    フェーズと次のフェーズの間に並べる)。segment_count は NULL を返し、呼び出し側は
 --    「100 − 戦闘全体の残り」を到達度にする (`progressValue` と同じ分岐)。
 --    2026-12-29: 前はフェーズの数を返し、いまのフェーズの中の削りとして
 --    fight_percentage を足していた。fight_percentage は戦闘全体の残りなので、
@@ -4303,22 +4319,22 @@ LANGUAGE sql STABLE SET search_path = public AS $$
   -- **そのフェーズのボスの残り HP** なので、pull (戦闘全体の残り) と比べる前に直す。
   -- 両方の値がある pull から直線を当てる。TS の `phaseScale` / `wholeRemaining`
   -- (`src/lib/fflogs-progress.ts`) と同じ計算。片方だけ変えないこと。
-  -- 後のフェーズで終わった pull より残りが少ないものは入れない (幕間で終わった pull は、
-  -- 絶竜詩の P4 と P5 の間でも番号が 1 で入っている。理由は TS の説明)。
+  -- 後のフェーズで終わった pull より残りが少ないものは入れない (幕間の印がまだ取れて
+  -- いない pull は、絶竜詩の P4 と P5 の間でも番号が 1 で入っている。理由は TS の説明)。
   phase_max AS (
     SELECT f.category_id,
-           f.last_phase AS phase,
+           f.last_phase + CASE WHEN f.last_phase_intermission THEN 0.5 ELSE 0 END AS phase,
            MAX(f.fight_percentage)::float8 AS whole_max
       FROM public.fflogs_fights f
      WHERE f.category_id IS NOT NULL
        AND f.last_phase IS NOT NULL
        AND f.fight_percentage IS NOT NULL
        AND NOT f.kill
-     GROUP BY f.category_id, f.last_phase
+     GROUP BY 1, 2
   ),
   phase_scale AS (
     SELECT f.category_id,
-           f.last_phase AS phase,
+           f.last_phase + CASE WHEN f.last_phase_intermission THEN 0.5 ELSE 0 END AS phase,
            regr_slope(f.fight_percentage::float8, f.boss_percentage::float8) AS slope,
            regr_intercept(f.fight_percentage::float8, f.boss_percentage::float8) AS intercept,
            MAX(f.fight_percentage)::float8 AS whole_max,
@@ -4331,10 +4347,10 @@ LANGUAGE sql STABLE SET search_path = public AS $$
        AND NOT EXISTS (
              SELECT 1 FROM phase_max pm
               WHERE pm.category_id = f.category_id
-                AND pm.phase > f.last_phase
+                AND pm.phase > f.last_phase + CASE WHEN f.last_phase_intermission THEN 0.5 ELSE 0 END
                 AND f.fight_percentage::float8 < pm.whole_max - 0.05
            )
-     GROUP BY f.category_id, f.last_phase
+     GROUP BY 1, 2
   ),
   -- 手動の記録の区間に、戦闘全体の残り (whole) を付ける。残% が無ければ、その
   -- フェーズに着いたところ (ボス 100%)。直線を当てられないフェーズは、そこで
@@ -4377,7 +4393,7 @@ LANGUAGE sql STABLE SET search_path = public AS $$
            f.encounter_id,
            CASE
              WHEN COALESCE(tm.floor_count, 0) > 1 THEN t.segment_index
-             ELSE f.last_phase
+             ELSE f.last_phase + CASE WHEN f.last_phase_intermission THEN 0.5 ELSE 0 END
            END AS segment_index,
            CASE WHEN COALESCE(tm.floor_count, 0) > 1 THEN tm.floor_count END AS segment_count,
            tm.final_encounter_id
@@ -4435,7 +4451,7 @@ LANGUAGE sql STABLE SET search_path = public AS $$
            -- 2026-11-08: 手動の記録の行は 1 行で複数 pull なので、行数ではなく n の和。
            -- 2026-12-08 監査 RA-3: 和が integer を越えても落とさない (上限で止める)。
            LEAST(SUM(r.n), 2147483647)::integer AS pulls,
-           MAX(r.segment_index)::integer AS segment,
+           MAX(r.segment_index) AS segment,
            MAX(r.segment_count)::integer AS segment_count,
            -- クリア = 最終区間の討伐。層モデルでは最終 encounter の kill、
            -- 単一 encounter では素の kill (TS の `isClearFight` と同じ)。
@@ -4451,7 +4467,7 @@ LANGUAGE sql STABLE SET search_path = public AS $$
   SELECT d.category_id,
          d.day,
          d.pulls,
-         d.segment,
+         FLOOR(d.segment)::integer AS segment,
          d.segment_count,
          -- 残り (戦闘全体) はその日の最深区間の中でだけ最小を採る (docstring)。
          (SELECT MIN(CASE WHEN r2.kill THEN 0 ELSE r2.fight_percentage END)

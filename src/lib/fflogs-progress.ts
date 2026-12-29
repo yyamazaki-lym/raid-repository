@@ -11,6 +11,7 @@
 import { jstYmdString } from "./jst-date";
 import { normalizeSessionDate } from "./session-date";
 import type { PhaseSpan, WipeSummary } from "./fflogs-fight-detail";
+import { isIntermissionPhase, phaseLabel } from "./fflogs-phase";
 import { PERF_TEXT, perfForRemainingPercent } from "./perf-tone";
 import { BREAK_CAP_MS, cappedBreakIntervals, unionLengthMs } from "./fflogs-session";
 import { duplicatePulls, pullKey } from "./fflogs-duplicate-pulls";
@@ -59,6 +60,7 @@ export type FightRow = {
    * いないもの) は null。
    */
   bossPercentage: number | null;
+  /** 到達フェーズの並びの番号 (`fflogs-phase.ts`。P4 の後の幕間は 4.5)。 */
   lastPhase: number | null;
   /** FFLogs の encounter ID。零式ティアでは層ごとに異なる。 */
   encounterId: number | null;
@@ -407,10 +409,10 @@ export function filterManualToSegment(
  * 重みは FFLogs が公開していないので、**両方の値がある pull から直線を当てて**出す
  * (絶もうひとつの未来・絶オメガ・絶竜詩で、当てた直線と実際の値の差は 0.01 以内)。
  *
- * ⚠ 幕間で終わった pull は、フェーズの番号が幕間の通し番号 (1) で入っている。絶竜詩の
- * P4 と P5 の間の幕間 (全体の 30〜25%) が「P1」になり、混ぜると P1 の直線が大きくずれる。
- * 後のフェーズで終わった pull より全体の残りが少ないものは、そのフェーズの pull では
- * ないので計算に入れない (2026-12-29、本番の絶竜詩の 15 本で見つけた)。
+ * ⚠ 幕間の印 (`last_phase_intermission`) がまだ取れていない pull は、幕間で終わっていても
+ * 番号が 1 で入っている。絶竜詩の P4 と P5 の間 (全体の 30〜25%) が「P1」になり、混ぜると
+ * P1 の直線が大きくずれる。後のフェーズで終わった pull より全体の残りが少ないものは、
+ * そのフェーズの pull ではないので計算に入れない (2026-12-29)。
  *
  * 使うのは 3 か所: フェーズの境目の縦線 / 手動の記録 (フェーズのボスの残り HP しか
  * 分からない) を pull と同じ物差しに直す / 一覧のカードの SQL
@@ -496,9 +498,14 @@ export function wholeRemaining(
 export function phaseBoundaries(scale: PhaseScale | null, phaseCount: number | null): number[] {
   if (!scale || phaseCount === null) return [];
   const out: number[] = [];
-  for (let p = 1; p < phaseCount; p++) {
-    const cur = scale.get(p);
-    const next = scale.get(p + 1);
+  // 幕間 (4.5 など) は、そこで終わった pull があるときだけ境目になる。
+  const phases = [
+    ...Array.from({ length: Math.floor(phaseCount) }, (_, i) => i + 1),
+    ...[...scale.keys()].filter((p) => isIntermissionPhase(p) && p > 1 && p <= phaseCount),
+  ].sort((a, b) => a - b);
+  for (let i = 0; i + 1 < phases.length; i++) {
+    const cur = scale.get(phases[i]!);
+    const next = scale.get(phases[i + 1]!);
     // 次のフェーズに着いたところ (そのボスが 100%)。無ければ、このフェーズのボスが 0% の
     // ところ。先に次を見るのは、1 つのフェーズの中でボスが替わると (絶竜詩の P1)、
     // このフェーズの直線の終わりが実際の終わりとずれるため。
@@ -1111,7 +1118,7 @@ export function pullBreakdown(
   const out: PullBreakdownItem[] = [...byPhase.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([phase, count]) => ({
-      label: `P${phase}`,
+      label: phaseLabel(phase, locale),
       count,
       kind: "phase" as const,
       displayFloor: null,
@@ -1239,6 +1246,8 @@ export function floorTextToneClass(displayFloor: number | null): string {
  * 既定色 (呼び出し側で薄さを変えたいので `text-foreground/75`)。
  */
 export function phaseTextToneClass(phase: number | null): string {
+  // 幕間はどのフェーズの色でもない (2026-12-29)。
+  if (isIntermissionPhase(phase)) return "text-slate-300";
   switch (phase) {
     case 1:
       return "text-sky-200";
@@ -1264,6 +1273,7 @@ export function phaseTextToneClass(phase: number | null): string {
  * 同じ色相の bg のみ版。8 以降 / 不明は cyan。
  */
 export function phaseBarToneClass(phase: number | null): string {
+  if (isIntermissionPhase(phase)) return "bg-slate-400/70";
   switch (phase) {
     case 1:
       return "bg-sky-400/70";
@@ -1309,6 +1319,7 @@ export function observedPhaseCount(fights: FightRow[]): number | null {
  * 範囲 (複数フェーズに挑んだ日) と 8 以降は cyan。
  */
 export function phaseToneClass(phase: number | null): string {
+  if (isIntermissionPhase(phase)) return "border-slate-400/45 bg-slate-400/10 text-slate-200";
   switch (phase) {
     case 1:
       return "border-sky-400/45 bg-sky-400/10 text-sky-200";
