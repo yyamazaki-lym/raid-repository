@@ -294,6 +294,40 @@ export function rowsToWrite(
 }
 
 /**
+ * 分析メモ (`analysis_memos`) の行を、「1 つの対象に、公開中は 1 件・承認待ちは 1 件」に
+ * 合わせる (2026-12-29)。ほかの表には使わない。
+ *
+ * 書き出した後に同じ日・週の分析が新しい版に替わっていると、ファイルの前の版は
+ * 「公開中」のまま。そのまま書くと DB の unique 索引に当たり、主キーの照合では
+ * 拾えないので、その塊 (分析メモはほぼ全部が 1 塊) が 1 行も入らなかった。
+ * **いま公開中・承認待ちの分析を優先する**:
+ *
+ * - 同じ対象に別の公開中 (承認待ち) があるとき: DB にある行は今のまま。DB に無い行は
+ *   「新しい版に置き換わったもの」として足す
+ * - もう公開・却下・取り下げをした分析は、承認待ちに戻さない (今のまま)
+ *
+ * 「今のまま」は DB の行をそのまま返す (中身が同じ行に数えられ、書かれない)。
+ * `sameKey` は同じ主キーの今の行、`open` は同じコンテンツの公開中と承認待ちの行。
+ */
+export function settleAnalysisMemoRows(
+  fileRows: readonly ImportRow[],
+  sameKey: readonly ImportRow[],
+  open: readonly ImportRow[],
+): ImportRow[] {
+  const slotOf = (r: ImportRow) => keyString(r, ["category_id", "kind", "subject_key", "status"]);
+  const currentById = new Map(sameKey.map((r) => [r.id, r]));
+  const holderOf = new Map(open.map((r) => [slotOf(r), r.id]));
+  return fileRows.map((r) => {
+    if (r.status !== "approved" && r.status !== "draft") return r;
+    const current = currentById.get(r.id);
+    if (r.status === "draft" && current && current.status !== "draft") return current;
+    const holder = holderOf.get(slotOf(r));
+    if (holder === undefined || holder === r.id) return r;
+    return current ?? { ...r, status: "archived", archived_reason: "replaced" };
+  });
+}
+
+/**
  * 行を、JSON にしたときのバイト数が `maxBytes` を超えず、行の数が `maxRows`
  * を超えない塊に分ける。1 行だけでバイト数の上限を超える行は、その 1 行で
  * 1 塊にする (送ってみて、Server Action の上限で失敗したらその塊の失敗として

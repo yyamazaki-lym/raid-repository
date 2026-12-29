@@ -327,7 +327,7 @@ check("delete を使わない (ファイルに無い行は消さない)", /\.del
   check("確認: 書き込まない", /\.(insert|update|upsert|delete|rpc)\(/.test(body), false);
   // 2026-12-15: 今の行を読む所を `readCurrentRows` に出した (取り込みも同じ読み方で
   // 同じ行を見分ける)。export していない関数なので、body には続きとして入っている。
-  check("確認: 純関数で 3 つに分け、件数だけを返す (行は返さない)", /return \{ ok: true, \.\.\.classifyImportRows\(rows, read\.rows, v\.keyColumns\) \};/.test(body), true);
+  check("確認: 純関数で 3 つに分け、件数だけを返す (行は返さない)", /return \{ ok: true, \.\.\.classifyImportRows\(settled\.rows, read\.rows, v\.keyColumns\) \};/.test(body), true);
   check("確認: 今の行は readCurrentRows で読み、読めなければ失敗で返す", /const read = await readCurrentRows\(db, input\.table, rows, v\.keyColumns\);\s*if \(!read\.ok\) return \{ ok: false, reason: read\.reason \};/.test(body), true);
   check(
     "確認: 1 回の照会が 1000 行を超えても読み切る (主キーの並びでページを送る)",
@@ -354,7 +354,7 @@ check("delete を使わない (ファイルに無い行は消さない)", /\.del
   check("取り込み: URL の確かめの後で今の行を読み、その後で書く", guardAt < readAt && readAt < body.indexOf(".upsert(toWrite,"), true);
   check(
     "取り込み: 読み切れないときだけ全部を書き、読み取りの失敗は塊の失敗で返す",
-    /if \(!read\.ok && !read\.tooMany\) return \{ ok: false, reason: read\.reason \};\s*const toWrite = read\.ok\s*\? rowsToWrite\(rows, read\.rows, v\.keyColumns\)\s*: rows;/.test(body),
+    /if \(!read\.ok && !read\.tooMany\) return \{ ok: false, reason: read\.reason \};\s*const settled = read\.ok \? await settleRows\(db, input\.table, rows, read\.rows\) : null;\s*if \(settled && !settled\.ok\) return settled;\s*const toWrite = read\.ok && settled\s*\? rowsToWrite\(settled\.rows, read\.rows, v\.keyColumns\)\s*: rows;/.test(body),
     true,
   );
   check(

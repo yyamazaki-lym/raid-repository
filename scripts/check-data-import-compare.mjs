@@ -17,6 +17,7 @@
  *      キーは照会にも件数にも入らない
  *   6. 対照: ページ送りを止めた写しでは、1・2 ページ目より後の行を「追加」に
  *      数え違える (この検査が、ページ送りが壊れたら赤くなることの確かめ)
+ *   8. 分析メモ: 書き出した後に新しい版が公開されていても、塊ごと失敗しない
  *
  * 偽の DB は PostgREST と同じく、`in()` で絞り、`order()` の列で並べ、`range()`
  * の範囲を **1 回 1000 行まで** 返す。
@@ -53,6 +54,7 @@ const EXPECTED_IMPORTS = [
   "./db-error",
   "@/lib/supabase/server",
   "@/lib/data-export",
+  "@/lib/fetch-all-pages",
   "@/lib/url-safe",
   "@/lib/data-import",
 ];
@@ -81,7 +83,7 @@ function makeDb(tables) {
   const state = { tables, requests: [], rowsRead: 0, failAt: 0, cache: new Map(), writes: [], failWrite: false };
   const client = () => ({
     from(table) {
-      const q = { column: null, values: [], orders: [] };
+      const q = { column: null, values: [], orders: [], not: [] };
       const api = {
         select: () => api,
         // 取り込み (2026-12-15): 書いた行を記録し、主キーの列だけを返す。DB の行は
@@ -101,6 +103,10 @@ function makeDb(tables) {
           q.values = [...values];
           return api;
         },
+        neq(column, value) {
+          q.not.push([column, value]);
+          return api;
+        },
         order(column, opts) {
           q.orders.push(opts?.ascending === false ? `${column} desc` : column);
           return api;
@@ -110,11 +116,11 @@ function makeDb(tables) {
           if (state.failAt && state.requests.length === state.failAt) {
             return { data: null, error: { message: "boom (偽の DB の失敗)" } };
           }
-          const cacheKey = JSON.stringify([table, q.column, q.values, q.orders]);
+          const cacheKey = JSON.stringify([table, q.column, q.values, q.orders, q.not]);
           let sorted = state.cache.get(cacheKey);
           if (!sorted) {
             const wanted = new Set(q.values);
-            sorted = (state.tables[table] ?? []).filter((r) => wanted.has(r[q.column]));
+            sorted = (state.tables[table] ?? []).filter((r) => wanted.has(r[q.column]) && q.not.every(([c, v]) => r[c] !== v));
             sorted.sort((a, b) => {
               for (const c of q.orders) {
                 if (a[c] < b[c]) return -1;
@@ -141,7 +147,7 @@ const range = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i);
 const outDir = mkdtempSync(join(tmpdir(), "data-import-compare-check-"));
 try {
   // --- 組み立て ---
-  for (const name of ["data-import", "data-export", "text-limits", "url-safe"]) {
+  for (const name of ["data-import", "data-export", "fetch-all-pages", "text-limits", "url-safe"]) {
     emit(outDir, `lib/${name}.js`, rewriteLibImports(transpile(read(`src/lib/${name}.ts`), `${name}.ts`)));
   }
   emit(outDir, "lib/server/db-error.js", transpile(read("src/lib/server/db-error.ts"), "db-error.ts"));
@@ -168,7 +174,7 @@ try {
   const { compareImportRowsAction, applyImportBatchAction } = await import(pathToFileURL(real).href);
   const { compareImportRowsAction: compareWithoutPaging } = await import(pathToFileURL(broken).href);
   // 対照 (2026-12-15): 同じ行を外さずに全部を書く写し (2026-12-14 までの動き)。
-  const SKIP_SAME = "? rowsToWrite(rows, read.rows, v.keyColumns)";
+  const SKIP_SAME = "? rowsToWrite(settled.rows, read.rows, v.keyColumns)";
   check("同じ行を外す式が、Action に 1 か所だけある", actionsSource.split(SKIP_SAME).length - 1, 1);
   const writeAll = emit(
     outDir,
@@ -452,6 +458,75 @@ try {
     const control = makeDb({ fflogs_report_videos: range(300).map((n) => video(n)) });
     const all = await apply(control, sameFile, { action: applyWritingAll });
     check("(対照) 外さない写しは、今と同じ 300 行を全部書く", [all.result.written, control.state.writes[0]?.rows.length], [300, 300]);
+  }
+
+  // --- 8. 分析メモ: 1 つの対象に、公開中 1 件・承認待ち 1 件 (2026-12-29) ---
+  console.log("\n8. 分析メモ: 書き出した後に新しい版が公開されていても、塊ごと失敗しない");
+  {
+    const memo = (id, subject, status, over = {}) => ({
+      id, category_id: "C1", kind: "session-review", subject_key: subject, status,
+      archived_reason: status === "archived" ? "replaced" : null, title: `題名 ${id}`, ...over,
+    });
+    const now = [
+      memo("a-old", "2026-12-01", "archived"), memo("a-new", "2026-12-01", "approved"),
+      memo("b-new", "2026-12-02", "approved"),
+      memo("c", "2026-12-03", "approved", { title: "管理者が直した題名" }),
+      memo("d-new", "2026-12-04", "draft"),
+      memo("e", "2026-12-05", "archived", { archived_reason: "withdrawn" }),
+      memo("f", "2026-12-06", "approved"),
+      memo("g-other", "2026-12-08", "approved", { category_id: "C2" }),
+      memo("h-week", "2026-12-08", "approved", { kind: "weekly" }),
+      memo("i-pub", "2026-12-10", "approved"),
+    ];
+    const file = [
+      memo("a-old", "2026-12-01", "approved"), // 書き出しの後に、新しい版に替わった
+      memo("b-old", "2026-12-02", "approved"), // 同じで、前の版は DB から消えている
+      memo("c", "2026-12-03", "draft"), // 書き出しの後に承認した
+      memo("d-old", "2026-12-04", "draft"), // 別の承認待ちがある
+      memo("e", "2026-12-05", "approved"), // 取り下げた (同じ対象に、ほかの公開中は無い)
+      memo("f", "2026-12-06", "approved", { title: "前の題名" }), // 自分が公開中
+      memo("g", "2026-12-08", "approved"), // 別のコンテンツ・別の種別の公開中とは、ぶつからない
+      memo("z", "2026-12-09", "archived", { archived_reason: "rejected" }),
+      memo("i", "2026-12-10", "draft"), // 公開中とは別に、承認待ちは 1 件持てる
+      memo("g-other", "2026-12-08", "approved", { category_id: "C2" }), // 別のコンテンツの、今と同じ行
+    ];
+    /** 本物の DB と同じく、書いた後に 1 つの対象へ 2 件並ぶか (部分 unique 索引に当たるか)。 */
+    const clashes = (writes) => {
+      const after = new Map(now.map((r) => [r.id, r]));
+      for (const r of writes) after.set(r.id, r);
+      const slots = [...after.values()].filter((r) => r.status !== "archived").map((r) => [r.category_id, r.kind, r.subject_key, r.status].join("|"));
+      return slots.filter((s, i) => slots.indexOf(s) !== i);
+    };
+    const memos = makeDb({ analysis_memos: now });
+    const input = { part: "logs", table: "analysis_memos", rows: file };
+    check("この表の主キーは id (この検査が効く前提)", importKeyColumns("logs", "analysis_memos"), ["id"]);
+    const counted = await run(memos, input);
+    check("確認: 追加 5・中身が変わる 2・今と同じ 3", counted.result, { ok: true, added: 5, changed: 2, same: 3 });
+    const applied = await run(memos, input, { action: applyImportBatchAction });
+    check("取り込み: 確認で見せた数のとおりに書く", applied.result, { ok: true, written: 7, unchanged: 3 });
+    const written = memos.state.writes[0]?.rows ?? [];
+    check("  前の版は「置き換わったもの」で足し、公開・取り下げが済んだ分析は承認待ちに戻さない", written.map((r) => [r.id, r.status, r.archived_reason]), [
+      ["b-old", "archived", "replaced"],
+      ["d-old", "archived", "replaced"],
+      ["e", "approved", null],
+      ["f", "approved", null],
+      ["g", "approved", null],
+      ["z", "archived", "rejected"],
+      ["i", "draft", null],
+    ]);
+    check("  書いた後に、1 つの対象に公開中・承認待ちが 2 件並ばない", clashes(written), []);
+    check("  (対照) ファイルのまま書くと 2 件並ぶ (本物の DB は塊ごと断る)", clashes(file), ["C1|session-review|2026-12-01|approved", "C1|session-review|2026-12-02|approved", "C1|session-review|2026-12-04|draft"]);
+    const failing = makeDb({ analysis_memos: now });
+    failing.state.failAt = 2;
+    const warn = console.warn;
+    console.warn = () => {};
+    let failed;
+    try {
+      failed = await run(failing, input, { action: applyImportBatchAction });
+    } finally {
+      console.warn = warn;
+    }
+    check("今の公開中を読めなければ、書かずに失敗で返す", [failed.result, failing.state.writes.length], [{ ok: false, reason: "取り込みの確認に失敗しました" }, 0]);
   }
 } finally {
   delete globalThis.__importCompareCheck;

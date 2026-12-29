@@ -7,6 +7,7 @@ import {
   isRuntimeStateSettingKey,
   isSensitiveSettingKey,
 } from "@/lib/data-export";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { isSafeUrl } from "@/lib/url-safe";
 import {
   IMPORT_BATCH_MAX_ROWS,
@@ -15,6 +16,7 @@ import {
   importKeyColumns,
   keyString,
   rowsToWrite,
+  settleAnalysisMemoRows,
   type ImportDiffCounts,
   type ImportRow,
 } from "@/lib/data-import";
@@ -136,7 +138,39 @@ export async function compareImportRowsAction(input: {
   const db = createSupabaseServiceRoleClient();
   const read = await readCurrentRows(db, input.table, rows, v.keyColumns);
   if (!read.ok) return { ok: false, reason: read.reason };
-  return { ok: true, ...classifyImportRows(rows, read.rows, v.keyColumns) };
+  const settled = await settleRows(db, input.table, rows, read.rows);
+  if (!settled.ok) return settled;
+  return { ok: true, ...classifyImportRows(settled.rows, read.rows, v.keyColumns) };
+}
+
+/**
+ * 主キーのほかにも「1 つだけ」の決まりがある表の行を、今の DB に合わせる (確認と
+ * 取り込みで共通)。今は分析メモだけ (`settleAnalysisMemoRows`)。
+ */
+async function settleRows(
+  db: ReturnType<typeof createSupabaseServiceRoleClient>,
+  table: string,
+  rows: ImportRow[],
+  current: readonly ImportRow[],
+): Promise<{ ok: true; rows: ImportRow[] } | Fail> {
+  if (table !== "analysis_memos") return { ok: true, rows };
+  const categoryIds = [...new Set(rows.map((r) => r.category_id))].filter((v) => typeof v === "string");
+  const open: ImportRow[] = [];
+  for (let i = 0; i < categoryIds.length; i += IN_CHUNK) {
+    const ids = categoryIds.slice(i, i + IN_CHUNK);
+    const got = await fetchAllPages<ImportRow>(async (from, to) =>
+      db
+        .from("analysis_memos")
+        .select("id, category_id, kind, subject_key, status")
+        .in("category_id", ids)
+        .neq("status", "archived")
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    if (got.error) return { ok: false, reason: dbError("取り込みの確認", got.error) };
+    open.push(...got.rows);
+  }
+  return { ok: true, rows: settleAnalysisMemoRows(rows, current, open) };
 }
 
 /**
@@ -238,8 +272,10 @@ export async function applyImportBatchAction(input: {
   const db = createSupabaseServiceRoleClient();
   const read = await readCurrentRows(db, input.table, rows, v.keyColumns);
   if (!read.ok && !read.tooMany) return { ok: false, reason: read.reason };
-  const toWrite = read.ok
-    ? rowsToWrite(rows, read.rows, v.keyColumns)
+  const settled = read.ok ? await settleRows(db, input.table, rows, read.rows) : null;
+  if (settled && !settled.ok) return settled;
+  const toWrite = read.ok && settled
+    ? rowsToWrite(settled.rows, read.rows, v.keyColumns)
     : rows;
   const unchanged = rows.length - toWrite.length;
   if (toWrite.length === 0) return { ok: true, written: 0, unchanged };

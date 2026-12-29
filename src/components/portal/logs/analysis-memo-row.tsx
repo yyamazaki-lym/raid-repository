@@ -119,12 +119,12 @@ export function MemoRow({
             )}
           </span>
           <span className="text-[13px] leading-snug font-medium break-words text-foreground/90">
-            {memo.erased ? t.erasedTitle : <AnalysisText text={memo.title} />}
+            {memo.erased ? t.erasedTitle : <AnalysisText text={detail?.title ?? memo.title} />}
           </span>
           {/* 開いた後は下に全文が出るので、畳んでいる間だけ出す。 */}
           {!open && !memo.erased && !hit?.findings.length && (
             <span className="line-clamp-2 text-[12px] leading-relaxed break-words text-muted-foreground">
-              <AnalysisText text={memo.summary} />
+              <AnalysisText text={detail?.summary ?? memo.summary} />
             </span>
           )}
         </span>
@@ -152,7 +152,7 @@ export function MemoRow({
               </>
             )}
             <p className="text-[11px] leading-relaxed text-muted-foreground/80">
-              {t.source(memo.generator, jstDateTimeString(new Date(memo.dataAsOf)))}
+              {t.source(detail.generator, jstDateTimeString(new Date(detail.dataAsOf)))}
               {memo.edited ? ` · ${t.edited}` : ""}
             </p>
             {isAdmin && !isDraft && (
@@ -243,7 +243,7 @@ function MemoContent({ memo, detail }: { memo: AnalysisMemoMeta; detail: Analysi
   return (
     <>
       <p className="text-[12px] leading-relaxed break-words whitespace-pre-line text-foreground/85">
-        <AnalysisText text={memo.summary} />
+        <AnalysisText text={detail.summary} />
       </p>
       {detail.findings.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">{t.noFindings}</p>
