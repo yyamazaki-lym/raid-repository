@@ -27,16 +27,23 @@
  */
 import { firstPhaseReaches } from "./fflogs-fight-detail";
 import {
+  bestReachOf,
+  deepestScope,
   fightDate,
+  fightReach,
   floorLabel,
   formatPercentage,
   isClearFight,
+  manualReach,
   manualSegmentClears,
   manualSegmentIndex,
+  phaseScale,
+  shownRemaining,
   totalLogMs,
   unionLengthMs,
   type FightRow,
   type FloorMap,
+  type PhaseScale,
   type ProgressLocale,
 } from "./fflogs-progress";
 import { floorFirstClears } from "./fflogs-session";
@@ -45,7 +52,6 @@ import { jstHour, jstYmdString } from "./jst-date";
 import {
   manualDayLogMs,
   manualDayPulls,
-  manualSegmentPercentage,
   type ManualDay,
 } from "./practice-log-manual";
 
@@ -113,8 +119,10 @@ export function isWeeklySummaryDueAt(now: Date): boolean {
 /** 到達。区間は零式なら層 index、絶ならフェーズ。区間の概念が無ければ null。 */
 export type WeeklyReach = {
   segment: number | null;
-  /** その区間での最小の残 HP%。討伐していれば 0。 */
+  /** その区間での最小の、戦闘全体の残り (%)。討伐していれば 0。比べるのはこの値。 */
   percentage: number | null;
+  /** 同じ到達の、そのフェーズのボスの残り HP (%、2026-12-29)。絶だけ (ほかは null)。 */
+  bossPercentage: number | null;
   /** その区間を討伐したか。 */
   cleared: boolean;
 };
@@ -158,9 +166,8 @@ function segmentOf(f: FightRow, floors: FloorMap, phaseModel: boolean): number |
 }
 
 /**
- * 最高到達。区間の最大を取り、その区間の pull だけで残 HP% の最小を出す
- * (`summarize` の `bestPercentageOf` と同じ考え方 — 下の区間の討伐 = 0% を
- * 混ぜると数字が意味を失う)。
+ * 最高到達。区間の最大を取り、その区間の pull だけで残りの最小を出す
+ * (`summarize` と同じ `bestReachOf` — 下の区間の討伐 = 0% を混ぜると数字が意味を失う)。
  */
 export function bestReach(
   fights: ReadonlyArray<FightRow>,
@@ -168,39 +175,29 @@ export function bestReach(
   phaseModel: boolean,
   /** 手動の記録 (2026-11-08)。区間ごとの残 HP% と討伐を pull と同じ物差しで見る。 */
   manual: ReadonlyArray<ManualDay> = [],
+  /** 絶のフェーズの位置。週で絞った pull を渡すときは、絞る前の全部から出したもの。 */
+  scale: PhaseScale | null = !floors && phaseModel ? phaseScale(fights) : null,
 ): WeeklyReach | null {
   const items = [
-    ...fights.map((f) => ({
-      segment: segmentOf(f, floors, phaseModel),
-      pct: f.kill ? 0 : f.fightPercentage,
-      kill: f.kill,
-    })),
+    ...fights.map((f) => ({ ...fightReach(f, floors, scale !== null), kill: f.kill })),
     ...manual.flatMap((d) =>
-      d.segments.map((s) => ({
-        segment: manualSegmentIndex(s, floors, phaseModel),
-        pct: manualSegmentPercentage(s),
-        kill: s.kills > 0,
-      })),
+      d.segments.map((s) => ({ ...manualReach(s, floors, scale), kill: s.kills > 0 })),
     ),
   ];
   if (items.length === 0) return null;
-  const known = items.map((i) => i.segment).filter((s): s is number => s !== null);
-  const top = known.length > 0 ? Math.max(...known) : null;
-  const scope = top === null ? items : items.filter((i) => i.segment === top);
-  let percentage: number | null = null;
-  let cleared = false;
-  for (const i of scope) {
-    if (i.kill) cleared = true;
-    const p = i.pct;
-    if (p === null || !Number.isFinite(p)) continue;
-    if (percentage === null || p < percentage) percentage = p;
-  }
-  return { segment: top, percentage, cleared };
+  const { segment, items: scope } = deepestScope(items);
+  const best = bestReachOf(scope);
+  return {
+    segment,
+    percentage: best.pct,
+    bossPercentage: best.boss,
+    cleared: scope.some((i) => i.kill),
+  };
 }
 
 /**
- * `a` が `b` より先まで進んでいるか (区間が深い、同じ区間なら残 HP% が低い)。
- * 討伐は `bestReach` が残 0% として入れるので、残 HP% の比較に含まれる。
+ * `a` が `b` より先まで進んでいるか (区間が深い、同じ区間なら戦闘全体の残りが少ない)。
+ * 討伐は `bestReach` が残 0% として入れるので、残りの比較に含まれる。
  */
 export function isReachAhead(a: WeeklyReach, b: WeeklyReach): boolean {
   if (a.segment !== null && (b.segment === null || a.segment > b.segment)) return true;
@@ -262,8 +259,9 @@ export function summarizeWeek(
   const logMs =
     totalLogMs(inWeekAll) + manualInWeek.reduce((acc, d) => acc + manualDayLogMs(d), 0);
 
-  const best = bestReach(inWeek, floors, phaseModel, manualInWeek);
-  const bestBefore = bestReach(before, floors, phaseModel, manualBefore);
+  const scale = !floors && phaseModel ? phaseScale(upToEnd) : null;
+  const best = bestReach(inWeek, floors, phaseModel, manualInWeek, scale);
+  const bestBefore = bestReach(before, floors, phaseModel, manualBefore, scale);
   const isClear = (f: FightRow) => isClearFight(f, floors);
   const manualClears = (d: ManualDay) =>
     d.segments.reduce((acc, s) => acc + manualSegmentClears(s, floors), 0);
@@ -363,14 +361,18 @@ export function formatHoursMinutes(ms: number): string {
   return h > 0 ? `${h}時間${m}分` : `${m}分`;
 }
 
-/** 到達の表示 (`P5 残23.4%` / `4層前半 CLEAR` / `残12.0%`)。 */
+/**
+ * 到達の表示 (`P5 残68.2%` / `4層前半 CLEAR` / `残12.0%`)。絶はそのフェーズのボスの
+ * 残り HP (FFLogs の画面と同じ)。取れていなければ `P5 全体の残27.3%` と書き分ける。
+ */
 export function formatReach(reach: WeeklyReach, floors: FloorMap, phaseModel: boolean): string {
   const segment =
     reach.segment === null ? "" : floors ? floorLabel(floors, reach.segment, "ja") : phaseModel ? `P${reach.segment}` : "";
+  const shown = shownRemaining(phaseModel && !floors, reach.percentage, reach.bossPercentage);
   const result = reach.cleared
     ? "CLEAR"
-    : reach.percentage !== null
-      ? `残${formatPercentage(reach.percentage)}`
+    : shown.pct !== null
+      ? `${shown.whole ? "全体の残" : "残"}${formatPercentage(shown.pct)}`
       : "";
   return [segment, result].filter((s) => s.length > 0).join(" ");
 }

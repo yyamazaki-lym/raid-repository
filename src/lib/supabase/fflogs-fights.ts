@@ -185,7 +185,7 @@ export async function fetchCategoryFights(
   try {
     const supabase = await createClient();
     const columns =
-      "report_code, fight_id, session_date, name, kill, fight_percentage, last_phase, difficulty, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms, report_start_ms";
+      "report_code, fight_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, difficulty, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms, report_start_ms";
     const paged = await fetchAllCategoryFightRows(supabase, columns, categoryId);
     if (!paged) return empty;
     const { rows: data, count } = paged;
@@ -206,6 +206,10 @@ export async function fetchCategoryFights(
       kill: (r.kill as boolean) === true,
       // 100 倍値で入っている環境があるためここで 0-100 に正規化する。
       fightPercentage: normalizePercentage(numberOrNull(r.fight_percentage)),
+      // 画面で使うのは、フェーズと並べて出す絶だけ (ほかはページの大きさのために送らない)。
+      bossPercentage: opts?.ultimate
+        ? normalizePercentage(numberOrNull(r.boss_percentage))
+        : null,
       lastPhase: numberOrNull(r.last_phase),
       encounterId: numberOrNull(r.encounter_id),
       difficulty: numberOrNull(r.difficulty),

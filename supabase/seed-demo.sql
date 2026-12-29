@@ -23,6 +23,8 @@
 --     追加機能がデータを入れても画面に出ない)
 --   - 2026-12-10: Section 10 追加。これからの予定が候補日だけになっていた
 --     (確定の予定が 9 月から 1 件も無い) ので、近い 2 週の候補日を確定にする
+--   - 2026-12-29: Section 11 追加。絶の pull の残りを、本物の FFLogs と同じ
+--     2 つの値 (戦闘全体の残りと、そのフェーズのボスの残り HP) に分ける
 --   - 2026-12-10: Section 10 を 1 回きり (sentinel) から「流れるたびに、
 --     これからの確定が無ければ足す」へ。選んだ日が過ぎても、次に seed が
 --     流れたときに戻るようにする (この節だけ sentinel を持たない)
@@ -1498,4 +1500,52 @@ BEGIN
   END LOOP;
 
   RAISE NOTICE 'Demo seed (upcoming decisions) applied — % sessions confirmed, % attendances filled.', v_rows, v_att;
+END $$;
+
+-- ============================================================================
+-- Section 11: 絶の pull の残りを、戦闘全体とフェーズのボスの 2 つに分ける (2026-12-29)
+-- ============================================================================
+-- FFLogs は 1 本の pull に 2 つの % を持つ: 戦闘全体の残り (fight_percentage) と、
+-- そのフェーズのボスの残り HP (boss_percentage)。Section 3 の絶の pull は、フェーズの
+-- 中の残りのつもりの値を fight_percentage に入れていて、boss_percentage は無かった。
+-- 画面は絶のフェーズと並べて boss_percentage を出すので、本物と同じ形に直す。
+--
+--   - 絶 (demoFru…): いまの値を boss_percentage に移し、fight_percentage は
+--     フェーズの範囲 (P1 = 100〜90 / P2 = 90〜70 / P3 = 70〜50 / P4 = 50〜40。
+--     絶もうひとつの未来の実際の配分) に置き直した戦闘全体の残りにする
+--   - 零式 (demoArc…): 1 層 = 1 つの戦闘なので 2 つは同じ値
+--   - 冪等: sentinel `demo_seed_boss_percentage_applied` で 2 回目以降スキップ。
+--     加えて boss_percentage が NULL の行だけを書く (2 回かけても値が縮まない)
+DO $$
+DECLARE
+  v_fru integer := 0;
+  v_arc integer := 0;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.app_settings WHERE key = 'demo_seed_boss_percentage_applied') THEN
+    RAISE NOTICE 'Demo seed (boss percentage) already applied — skipping.';
+    RETURN;
+  END IF;
+
+  UPDATE public.fflogs_fights f
+     SET boss_percentage  = f.fight_percentage,
+         fight_percentage = round(w.low + (w.high - w.low) * f.fight_percentage / 100, 2)
+    FROM (VALUES (1, 90, 100), (2, 70, 90), (3, 50, 70), (4, 40, 50), (5, 0, 40)) AS w(phase, low, high)
+   WHERE f.report_code LIKE 'demoFru%'
+     AND f.last_phase = w.phase
+     AND f.boss_percentage IS NULL
+     AND f.fight_percentage IS NOT NULL
+     AND NOT f.kill;
+  GET DIAGNOSTICS v_fru = ROW_COUNT;
+
+  UPDATE public.fflogs_fights f
+     SET boss_percentage = f.fight_percentage
+   WHERE f.report_code LIKE 'demoArc%'
+     AND f.boss_percentage IS NULL;
+  GET DIAGNOSTICS v_arc = ROW_COUNT;
+
+  INSERT INTO public.app_settings (key, value) VALUES
+    ('demo_seed_boss_percentage_applied', '1')
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+
+  RAISE NOTICE 'Demo seed (boss percentage) applied — ultimate % pulls, savage % pulls.', v_fru, v_arc;
 END $$;

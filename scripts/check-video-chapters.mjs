@@ -63,7 +63,9 @@ try {
   // 層の名前は FloorMap を作った時の言語 (画面は表示言語で作る)
   const floorsEn = prog.buildFloorMap(tierFights, 4, "en");
   check("英語", chapterPullLabel(fight({}), 3, floorsEn, false, "en"), `#3 ${prog.floorLabel(floorsEn, 1, "en")} 42.0% left`);
-  check("絶: フェーズ", chapterPullLabel(fight({ lastPhase: 5, encounterId: 9001 }), 7, null, true, "ja"), "#7 P5 残42.0%");
+  const ult = (o) => fight({ lastPhase: 5, encounterId: 9001, fightPercentage: 27.29, ...o });
+  check("絶: フェーズと、そのフェーズのボスの残り HP", chapterPullLabel(ult({ bossPercentage: 68.23 }), 7, null, true, "ja"), "#7 P5 残68.2%");
+  check("絶: ボスの残りが取れていなければ、全体の残りと書く", ["ja", "en"].map((l) => chapterPullLabel(ult({}), 7, null, true, l)), ["#7 P5 全体の残27.3%", "#7 P5 27.3% left overall"]);
   check("絶の討伐", chapterPullLabel(fight({ lastPhase: 5, kill: true, fightPercentage: 0 }), 8, null, true, "ja"), "#8 P5 CLEAR");
   check("残% が無ければ省く", chapterPullLabel(fight({ fightPercentage: null }), 2, floors, false, "ja"), "#2 1層");
 

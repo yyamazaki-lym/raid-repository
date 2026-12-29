@@ -121,7 +121,24 @@ MCP に書き込みツールは出さない。
     `recentDeaths` は直近 10 回分の pull を全部読む（2026-12-23 から。
     前は新しい 200 日ぶんまで・新しい 1000 本まで）
   - `bestFightPercentage` は 0〜100 に直した値（2026-12-23 から。`pulls` の
-    `fightPercentage` と同じ。前は DB の値のままで、100 倍の値が混ざりえた）
+    `fightPercentage` と同じ。前は DB の値のままで、100 倍の値が混ざりえた）。
+    いちばん先まで進んだ pull の**戦闘全体の残り**で、ボスの残り HP ではない
+    （下の「残りの 2 つの値」）
+  - `bestBossPercentage`（2026-12-29 追加）は、その同じ pull の、
+    **そのフェーズのボスの残り HP**。討伐は 0、取れていなければ `null`
+- **残りの 2 つの値**（2026-12-29 から。`pulls` は `fightPercentage` と
+  `bossPercentage`、集計は `best〜`）。前の説明は「残り HP」とだけ書いていて、
+  フェーズのボスの残り HP と読めた。
+  - `fightPercentage` = 戦闘全体の残り。例: 絶もうひとつの未来の P5 は全体の
+    40〜0% に当たるので、P5 のボスが残り 68.2% のとき 27.3 になる。
+    どこまで進んだかを比べるときはこちらを使う
+  - `bossPercentage` = そのフェーズのボスの残り HP。FFLogs の画面の「68% P5」と
+    同じ値。**「P5 残◯%」とフェーズと並べて書くときはこちらを使う**
+  - 零式は、1 層にフェーズが無ければ 2 つは同じ。フェーズのある層
+    （クルーザー級の 4 層など）では違うので、「4 層 残◯%」には
+    `fightPercentage` を使う
+  - 手元に残してある前の文章で「P5 残 27.3%」のように書いたものは、
+    `fightPercentage` をボスの残り HP と読んだもの
 - `pulls` は `fflogs_fights` の 1 行を 1 本の pull として、新しい順に返す
   （2026-12-22 追加。スコープは既存の `read:practice` なので、
   発行済みのキーでそのまま読める）。`date` で 1 日、`from` / `to` で
@@ -130,7 +147,9 @@ MCP に書き込みツールは出さない。
   - `reportCode` / `fightId` / `fflogsUrl`（その pull を FFLogs で開く URL）
   - `sessionDate` / `category` / `name`（ボス名）/ `encounterId`
   - `startedAt`（開始、ISO 8601 の UTC）/ `durationSeconds`
-  - `kill` / `lastPhase` / `fightPercentage`（終了時点の残り HP、0〜100）
+  - `kill` / `lastPhase` / `fightPercentage`（終了時点の戦闘全体の残り、0〜100）/
+    `bossPercentage`（終了時点の、そのフェーズのボスの残り HP、0〜100。取れて
+    いない pull は `null`。2026-12-29 追加。上の「残りの 2 つの値」）
   - `partyDps`（PT 合計。個人の内訳は持たない）/ `deaths`
   - `deathEvents`: 死亡の時系列
     `{ tSeconds, job, ability, environment, lastHit, phase }`。

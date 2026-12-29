@@ -152,6 +152,7 @@ type FightRow = {
   session_date: string | null;
   kill: boolean;
   fight_percentage: number | null;
+  boss_percentage: number | null;
   last_phase: number | null;
   start_ms: number;
   end_ms: number;
@@ -163,15 +164,23 @@ export type PracticeSession = {
   pulls: number;
   kills: number;
   bestLastPhase: number | null;
+  /** いちばん先まで進んだ pull の、戦闘全体の残り (0-100)。 */
   bestFightPercentage: number | null;
+  /** その pull の、そのフェーズのボスの残り HP (0-100)。取れていなければ null。 */
+  bestBossPercentage: number | null;
   totalMinutes: number;
   /** フェーズ別の到達プル数。キーはフェーズ番号で、そのフェーズ以上に到達したプル数を数える。 */
   phaseReachCounts: Record<string, number>;
 };
 
+/** そのフェーズのボスの残り HP (0-100)。討伐は 0、取れていなければ null。 */
+function bossPercentageOf(row: { kill?: unknown; boss_percentage?: unknown }): number | null {
+  return row.kill === true ? 0 : normalizePercentage(numberOrNull(row.boss_percentage));
+}
+
 /** 日ごとの集計に要る列 (pull の鍵は、数えない pull を外すのに使う)。 */
 const SESSION_FIGHT_COLUMNS =
-  "report_code, fight_id, category_id, session_date, kill, fight_percentage, last_phase, start_ms, end_ms";
+  "report_code, fight_id, category_id, session_date, kill, fight_percentage, boss_percentage, last_phase, start_ms, end_ms";
 /** 死亡の集計に要る列。 */
 const DEATH_FIGHT_COLUMNS = "report_code, fight_id, session_date, death_events";
 /** 日ごとの集計の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
@@ -307,6 +316,7 @@ export async function listPracticeSessions(
         kills: 0,
         bestLastPhase: null,
         bestFightPercentage: null,
+        bestBossPercentage: null,
         totalMinutes: 0,
         phaseReachCounts: {},
       };
@@ -324,11 +334,12 @@ export async function listPracticeSessions(
     // 100 倍の値で入っている行があるので、比べる前に `pulls` と同じ 0〜100 に直す
     // (直さずに比べると、34.21% の 3421 が 60% より浅いことになる)。
     const percentage = normalizePercentage(numberOrNull(row.fight_percentage));
-    if (percentage !== null) {
-      session.bestFightPercentage =
-        session.bestFightPercentage == null
-          ? percentage
-          : Math.min(session.bestFightPercentage, percentage);
+    if (
+      percentage !== null &&
+      (session.bestFightPercentage == null || percentage < session.bestFightPercentage)
+    ) {
+      session.bestFightPercentage = percentage;
+      session.bestBossPercentage = bossPercentageOf(row);
     }
     session.totalMinutes += Math.max(0, (row.end_ms - row.start_ms) / 60000);
   }
@@ -445,9 +456,12 @@ export async function getProgressSummary(
       (best, s) => (s.bestLastPhase == null ? best : Math.max(best ?? 0, s.bestLastPhase)),
       null,
     );
-    const bestPct = sessions.reduce<number | null>(
-      (best, s) =>
-        s.bestFightPercentage == null ? best : Math.min(best ?? Infinity, s.bestFightPercentage),
+    const best = sessions.reduce<PracticeSession | null>(
+      (cur, s) =>
+        s.bestFightPercentage !== null &&
+        (cur === null || s.bestFightPercentage < (cur.bestFightPercentage ?? Infinity))
+          ? s
+          : cur,
       null,
     );
     summaries.push({
@@ -456,7 +470,8 @@ export async function getProgressSummary(
       pulls,
       kills,
       bestLastPhase: bestPhase,
-      bestFightPercentage: bestPct === Infinity ? null : bestPct,
+      bestFightPercentage: best?.bestFightPercentage ?? null,
+      bestBossPercentage: best?.bestBossPercentage ?? null,
       lastSessionDate: sessions[0]?.sessionDate ?? null,
       recentSessions,
       // 直近 10 セッションの死亡集計 (ジョブ別・致命技別、名前なし)。
@@ -511,8 +526,16 @@ export type PullRecord = {
   durationSeconds: number;
   kill: boolean;
   lastPhase: number | null;
-  /** 終了時点のボスの残り HP (0-100)。小さいほど深い。kill は 0。 */
+  /**
+   * 終了時点の **戦闘全体の残り** (0-100)。小さいほど深い。kill は 0。フェーズの
+   * ある戦闘 (絶など) では、ボスの残り HP ではない。
+   */
   fightPercentage: number | null;
+  /**
+   * 終了時点の、**そのフェーズのボスの残り HP** (0-100、2026-12-29)。FFLogs の画面の
+   * 「68% P5」の値。kill は 0。取れていない pull は null。
+   */
+  bossPercentage: number | null;
   /** PT 合計の DPS (個人の内訳は持たない)。未取得は null。 */
   partyDps: number | null;
   deaths: number | null;
@@ -574,7 +597,7 @@ export type PullRecord = {
 };
 
 const PULL_COLUMNS =
-  "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms";
+  "report_code, fight_id, category_id, session_date, name, kill, fight_percentage, boss_percentage, last_phase, encounter_id, party_dps, deaths, death_events, phase_transitions, start_ms, end_ms";
 /** 数えない pull の判定に要る列だけ (`fflogs-duplicate-pulls.ts` の `DuplicateCheckFight`)。 */
 const DUPLICATE_CHECK_COLUMNS = "report_code, fight_id, encounter_id, start_ms, end_ms";
 /** 注釈の読み取りの 1 ページ (PostgREST の既定の 1 回の上限と同じ)。 */
@@ -834,6 +857,7 @@ export async function listPulls(input: {
       lastPhase: numberOrNull(r.last_phase),
       // 100 倍の値で入っている環境があるので、画面と同じ直し方で 0-100 にする。
       fightPercentage: normalizePercentage(numberOrNull(r.fight_percentage)),
+      bossPercentage: bossPercentageOf(r),
       partyDps: numberOrNull(r.party_dps),
       deaths: numberOrNull(r.deaths),
       deathEvents:

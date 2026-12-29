@@ -23,7 +23,7 @@ import {
 export { unionLengthMs } from "./fflogs-session";
 
 /**
- * FFLogs の残 HP% を「0-100 のパーセント」に正規化する。
+ * FFLogs の % (`fightPercentage` / `bossPercentage`) を「0-100 のパーセント」に正規化する。
  *
  * v1 系の `boss_percentage` は 100 倍値 (3421 = 34.21%) で返っていた歴史が
  * あり、v2 の `fightPercentage` も環境によって 100 倍値が観測される。
@@ -44,10 +44,21 @@ export type FightRow = {
   name: string | null;
   kill: boolean;
   /**
-   * 終了時点のボス残 HP (%)。小さいほど深く到達している。kill なら 0。
+   * 終了時点の **戦闘全体の残り** (%)。小さいほど深く到達している。kill なら 0。
    * 読み出し時に `normalizePercentage` を通した 0-100 の値。
+   *
+   * ⚠ フェーズのある戦闘 (絶) では「そのフェーズのボスの残り HP」ではない
+   * (2026-12-29 に FFLogs の画面と突き合わせた。絶もうひとつの未来の P5 は全体の
+   * 40〜0% なので、P5 のボスが残 68% のとき、この値は 27.3%)。フェーズと並べて
+   * 出すのは `bossPercentage` のほう (`shownRemaining`)。
    */
   fightPercentage: number | null;
+  /**
+   * 終了時点の **そのフェーズのボスの残り HP** (%、2026-12-29)。FFLogs の画面の
+   * 「68% P5」の 68%。取れていない pull (この列を足す前に取り込み、まだ取り直して
+   * いないもの) は null。
+   */
+  bossPercentage: number | null;
   lastPhase: number | null;
   /** FFLogs の encounter ID。零式ティアでは層ごとに異なる。 */
   encounterId: number | null;
@@ -387,6 +398,205 @@ export function filterManualToSegment(
   });
 }
 
+/**
+ * 絶のフェーズが、戦闘全体の残りのどこに当たるか (2026-12-29)。
+ *
+ * FFLogs は 1 本の pull に 2 つの % を持つ。`bossPercentage` = そのフェーズの
+ * ボスの残り HP、`fightPercentage` = 戦闘全体の残り。同じフェーズの中では 2 つは
+ * 直線の関係になる (絶もうひとつの未来の P5 は 全体 = 0.4 × ボス)。フェーズごとの
+ * 重みは FFLogs が公開していないので、**両方の値がある pull から直線を当てて**出す
+ * (絶もうひとつの未来・絶オメガ・絶竜詩で、当てた直線と実際の値の差は 0.01 以内)。
+ *
+ * 使うのは 3 か所: フェーズの境目の縦線 / 手動の記録 (フェーズのボスの残り HP しか
+ * 分からない) を pull と同じ物差しに直す / 一覧のカードの SQL
+ * (`category_progress_by_day` の phase_scale が同じ計算をする。片方だけ変えないこと)。
+ */
+export type PhaseScale = ReadonlyMap<
+  number,
+  {
+    /** 全体 = `intercept` + `slope` × ボス。両方の値がある pull が足りなければ null。 */
+    slope: number | null;
+    intercept: number | null;
+    /** このフェーズで終わった pull の、戦闘全体の残りの最大 (= いちばん手前)。 */
+    max: number | null;
+    /** 同じく最小 (= いちばん奥)。 */
+    min: number | null;
+  }
+>;
+
+export function phaseScale(
+  fights: ReadonlyArray<Pick<FightRow, "kill" | "lastPhase" | "fightPercentage" | "bossPercentage">>,
+): PhaseScale {
+  const byPhase = new Map<number, Array<{ whole: number; boss: number | null }>>();
+  for (const f of fights) {
+    if (f.kill || f.lastPhase === null || f.fightPercentage === null) continue;
+    const list = byPhase.get(f.lastPhase) ?? [];
+    list.push({ whole: f.fightPercentage, boss: f.bossPercentage ?? null });
+    byPhase.set(f.lastPhase, list);
+  }
+  const out = new Map<number, { slope: number | null; intercept: number | null; max: number | null; min: number | null }>();
+  for (const [phase, list] of byPhase) {
+    // 最小二乗法 (Postgres の regr_slope / regr_intercept と同じ式)。
+    const both = list.filter((p): p is { whole: number; boss: number } => p.boss !== null);
+    const n = both.length;
+    const meanBoss = both.reduce((acc, p) => acc + p.boss, 0) / Math.max(1, n);
+    const meanWhole = both.reduce((acc, p) => acc + p.whole, 0) / Math.max(1, n);
+    const sxx = both.reduce((acc, p) => acc + (p.boss - meanBoss) ** 2, 0);
+    const sxy = both.reduce((acc, p) => acc + (p.boss - meanBoss) * (p.whole - meanWhole), 0);
+    const slope = sxx > 0 ? sxy / sxx : null;
+    out.set(phase, {
+      slope,
+      intercept: slope === null ? null : meanWhole - slope * meanBoss,
+      max: maxOrNull(list.map((p) => p.whole)),
+      min: minOrNull(list.map((p) => p.whole)),
+    });
+  }
+  return out;
+}
+
+/**
+ * フェーズとボスの残り HP から、戦闘全体の残り (%) を出す。ボスの残りが分からなければ
+ * そのフェーズに着いたところ (ボス 100%) とみなす (過大より過小に倒す)。
+ *
+ * 直線を当てられないフェーズは、そこで終わった pull のいちばん手前の値、1 本も無い
+ * フェーズ (手動の記録の日に初めて着いた) は、それより前のフェーズのいちばん奥の値。
+ */
+export function wholeRemaining(
+  scale: PhaseScale,
+  phase: number | null,
+  boss: number | null,
+): number | null {
+  if (phase === null) return null;
+  const line = scale.get(phase);
+  const raw =
+    line && line.slope !== null && line.intercept !== null
+      ? line.intercept + line.slope * (boss ?? 100)
+      : (line?.max ??
+        minOrNull([...scale.entries()].filter(([p]) => p < phase).map(([, v]) => v.min)));
+  return raw === null ? null : Math.max(0, Math.min(100, raw));
+}
+
+/**
+ * 到達度のバー (0-100、左から) の上での、フェーズの境目の位置。直線を当てられず
+ * 位置が分からない境目は返さない (縦線を引かない)。
+ */
+export function phaseBoundaries(scale: PhaseScale | null, phaseCount: number | null): number[] {
+  if (!scale || phaseCount === null) return [];
+  const out: number[] = [];
+  for (let p = 1; p < phaseCount; p++) {
+    const cur = scale.get(p);
+    const next = scale.get(p + 1);
+    // そのフェーズのボスが 0% のところ。無ければ、次のフェーズのボスが 100% のところ。
+    const whole =
+      cur?.intercept ??
+      (next && next.slope !== null && next.intercept !== null
+        ? next.intercept + next.slope * 100
+        : null);
+    if (whole === null) continue;
+    out.push(Math.max(0, Math.min(100, 100 - whole)));
+  }
+  return out;
+}
+
+/** 到達 1 件。区間 (零式の層 / 絶のフェーズ) と、戦闘全体の残り・そのフェーズのボスの残り。 */
+export type Reach = {
+  segment: number | null;
+  /** 戦闘全体の残り (%)。比べるのはこの値。討伐は 0。 */
+  pct: number | null;
+  /** そのフェーズのボスの残り HP (%)。絶だけ。討伐は 0。 */
+  boss: number | null;
+};
+
+export function fightReach(f: FightRow, floors: FloorMap, phaseModel: boolean): Reach {
+  const segment = floors
+    ? f.encounterId !== null
+      ? (floors.byEncounter.get(f.encounterId) ?? null)
+      : null
+    : phaseModel
+      ? f.lastPhase
+      : null;
+  if (f.kill) return { segment, pct: 0, boss: phaseModel ? 0 : null };
+  return {
+    segment,
+    pct: f.fightPercentage,
+    boss: phaseModel ? (f.bossPercentage ?? null) : null,
+  };
+}
+
+/**
+ * 手動の記録の区間の到達。絶の手動の記録の残% は **そのフェーズのボスの残り HP**
+ * (ログの無い日に分かるのは、ゲームの画面に出ていたボスの HP だけ) なので、戦闘全体の
+ * 残りに直してから pull と比べる。
+ */
+export function manualReach(
+  s: ManualSegment,
+  floors: FloorMap,
+  scale: PhaseScale | null,
+): Reach {
+  const phaseModel = scale !== null;
+  const segment = manualSegmentIndex(s, floors, phaseModel);
+  const best = manualSegmentPercentage(s);
+  if (!scale) return { segment, pct: best, boss: null };
+  return {
+    segment,
+    pct: s.kills > 0 ? 0 : wholeRemaining(scale, s.phase, best),
+    boss: best,
+  };
+}
+
+/**
+ * いちばん先の区間だけに絞る。区間が 1 つも分からなければ全部。
+ *
+ * 層モデルがあるとき、下層の kill (消化) を 0% として混ぜると消化日が常に「残0%」に
+ * なり数字が意味を失う (2026-08-28 実機報告)。
+ */
+export function deepestScope<T extends { segment: number | null }>(
+  list: ReadonlyArray<T>,
+): { segment: number | null; items: T[] } {
+  const segment = maxOrNull(list.map((r) => r.segment));
+  return {
+    segment,
+    items: segment === null ? [...list] : list.filter((r) => r.segment === segment),
+  };
+}
+
+/**
+ * いちばん先まで進んだ 1 件 (戦闘全体の残りが最小のもの)。同じ値ならボスの残りが
+ * 少ないほう (1 本もログの無いフェーズの、手動の記録どうし)。
+ */
+export function bestReachOf(list: ReadonlyArray<Reach>): { pct: number | null; boss: number | null } {
+  let best: Reach | null = null;
+  for (const r of deepestScope(list).items) {
+    if (r.pct === null || !Number.isFinite(r.pct)) continue;
+    if (
+      best === null ||
+      r.pct < best.pct! ||
+      (r.pct === best.pct && (r.boss ?? Infinity) < (best.boss ?? Infinity))
+    ) {
+      best = r;
+    }
+  }
+  return { pct: best?.pct ?? null, boss: best?.boss ?? null };
+}
+
+/**
+ * 画面・投稿に「残」として出す値 (2026-12-29)。
+ *
+ * 絶はフェーズ (P5) と並べて出すので、FFLogs の画面と同じ「そのフェーズのボスの残り
+ * HP」。取れていない pull は戦闘全体の残りになるので、`whole` を立てて文言を分ける
+ * (同じ「残」で出すと、また別の数字に見える)。零式・討滅は区間 (層) = 1 つの戦闘
+ * なので、今までどおり戦闘全体の残り。
+ */
+export function shownRemaining(
+  phaseModel: boolean,
+  whole: number | null,
+  boss: number | null | undefined,
+): { pct: number | null; whole: boolean } {
+  if (!phaseModel) return { pct: whole, whole: false };
+  if (boss !== null && boss !== undefined) return { pct: boss, whole: false };
+  return { pct: whole, whole: whole !== null };
+}
+
 export type DaySummary = {
   /** JST 暦日 `YYYY-MM-DD`。 */
   date: string;
@@ -395,8 +605,10 @@ export type DaySummary = {
   kills: number;
   /** 最終層クリア (絶なら kill) の数。 */
   clears: number;
-  /** その日の最良 (最小) 残 HP%。取得できない場合は null。 */
+  /** その日のベストの pull の、戦闘全体の残り (%)。取得できない場合は null。 */
   bestPercentage: number | null;
+  /** 同じ pull の、そのフェーズのボスの残り HP (%)。絶だけ (ほかは null)。 */
+  bestBossPercentage: number | null;
   /** その日の最深到達フェーズ。 */
   bestPhase: number | null;
   /** その日に挑んだ最高層 (層の概念が無いカテゴリでは null)。 */
@@ -430,8 +642,16 @@ export type ProgressSummary = {
   totalPulls: number;
   /** 最終層クリア (絶なら kill) の数 (手動の記録を含む)。 */
   totalClears: number;
+  /** ベストの pull の、戦闘全体の残り (%)。 */
   bestPercentage: number | null;
+  /** 同じ pull の、そのフェーズのボスの残り HP (%)。絶だけ (ほかは null)。 */
+  bestBossPercentage: number | null;
   bestPhase: number | null;
+  /**
+   * 絶のフェーズごとの、戦闘全体に対する位置 (2026-12-29、`phaseScale`)。フェーズで
+   * 管理しないコンテンツは null。
+   */
+  phaseScale: PhaseScale | null;
   /** 初クリアの pull (時系列で最初の最終層 kill)。**ログの pull だけ**。 */
   firstKill: FightRow | null;
   /**
@@ -457,12 +677,13 @@ export function summarize(
   fights: FightRow[],
   floors: FloorMap = buildFloorMap(fights),
   /**
-   * フェーズ管理コンテンツ (絶) か (2026-09-03)。true のとき残 HP% を
-   * **最深フェーズ内** に限定して集計する。FFLogs の `fightPercentage` は
-   * 到達フェーズのボス残 HP なので (WCL がこの値を
-   * `lastPhaseForPercentageDisplay` と対で返すのがその根拠)、フェーズを
-   * 跨いで最小値を採ると「P1 で 0.5% まで削った」が「P7 で 30%」に
-   * 勝ってしまう。層モデルで最深層に絞っているのと同じ理由。
+   * フェーズ管理コンテンツ (絶) か (2026-09-03)。true のときベストを
+   * **最深フェーズ内** に限定して選び、そのフェーズのボスの残り HP も返す
+   * (`bestBossPercentage`)。
+   *
+   * 2026-12-29: ここには「`fightPercentage` は到達フェーズのボス残 HP」と書いて
+   * あったが、実際は戦闘全体の残り (型の説明を参照)。最深フェーズに絞るのは、
+   * ボスの残り HP がフェーズの中でしか比べられないため。
    */
   phaseModel = false,
   /**
@@ -477,6 +698,11 @@ export function summarize(
    * 層で絞るときは呼び出し側が `filterManualToSegment` で絞って渡す。
    */
   manual: ReadonlyArray<ManualDay> = [],
+  /**
+   * フェーズの位置 (2026-12-29)。フェーズで絞った pull を渡すときに、絞る前の
+   * `summarize` の `phaseScale` を渡す (絞った pull だけだと直線を当てられない)。
+   */
+  knownScale: PhaseScale | null = null,
 ): ProgressSummary {
   const isCounted = (f: FightRow) => !duplicateOf.has(pullKey(f));
   const counted = duplicateOf.size === 0 ? fights : fights.filter(isCounted);
@@ -501,37 +727,14 @@ export function summarize(
     floors && f.encounterId !== null
       ? (floors.byEncounter.get(f.encounterId) ?? null)
       : null;
-  // 残% のスコープとなる「区間」= 零式なら層、絶ならフェーズ。
-  const segmentOf = (f: FightRow): number | null =>
-    floors ? floorOf(f) : phaseModel ? f.lastPhase : null;
-
-  // 「最深区間でのベスト残%」。層モデルがあるとき、下層の kill (消化) を
-  // 0% として混ぜると消化日が常に「残0%」になり数字が意味を失う
-  // (2026-08-28 実機報告)。最高到達層の戦闘だけで残% を出す。
-  // フェーズ管理 (絶) も同様に最深フェーズ内で見る (2026-09-03)。
-  // 2026-11-08: 手動の記録の区間も同じ物差しで並べる (区間 + 残%)。
-  type Reach = { segment: number | null; pct: number | null };
-  const fightReach = (f: FightRow): Reach => ({
-    segment: segmentOf(f),
-    pct: f.kill ? 0 : f.fightPercentage,
-  });
-  const manualReach = (s: ManualSegment): Reach => ({
-    segment: manualSegmentIndex(s, floors, phaseModel),
-    pct: manualSegmentPercentage(s),
-  });
-  const bestPercentageOf = (list: Reach[]): number | null => {
-    let scope = list;
-    if (floors || phaseModel) {
-      const idxs = list
-        .map((r) => r.segment)
-        .filter((v): v is number => v !== null);
-      if (idxs.length > 0) {
-        const top = Math.max(...idxs);
-        scope = list.filter((r) => r.segment === top);
-      }
-    }
-    return minOrNull(scope.map((r) => r.pct));
-  };
+  // 「最深区間でのベスト」(区間 = 零式なら層、絶ならフェーズ。`bestReachOf`)。
+  // 2026-11-08: 手動の記録の区間も同じ物差しで並べる (区間 + 戦闘全体の残り)。
+  const scale = !floors && phaseModel ? (knownScale ?? phaseScale(counted)) : null;
+  const bestOf = (pulls: FightRow[], segs: ManualSegment[]) =>
+    bestReachOf([
+      ...pulls.map((f) => fightReach(f, floors, scale !== null)),
+      ...segs.map((s) => manualReach(s, floors, scale)),
+    ]);
   const manualSegs = (list: ReadonlyArray<ManualDay>): ManualSegment[] =>
     list.flatMap((d) => d.segments);
   const sumOf = (segs: ManualSegment[], f: (s: ManualSegment) => number) =>
@@ -547,6 +750,7 @@ export function summarize(
     const md = manualByDay.get(date) ?? null;
     const segs = md?.segments ?? [];
     const manualPulls = sumOf(segs, (s) => s.pulls);
+    const dayBest = bestOf(dayCounted, segs);
     days.push({
       date,
       pulls: dayCounted.length + manualPulls,
@@ -554,10 +758,8 @@ export function summarize(
       clears:
         dayCounted.filter((f) => isClearFight(f, floors)).length +
         sumOf(segs, (s) => manualSegmentClears(s, floors)),
-      bestPercentage: bestPercentageOf([
-        ...dayCounted.map(fightReach),
-        ...segs.map(manualReach),
-      ]),
+      bestPercentage: dayBest.pct,
+      bestBossPercentage: dayBest.boss,
       bestPhase: maxOrNull([...dayCounted.map((f) => f.lastPhase), ...manualPhases(segs)]),
       bestFloor: maxOrNull([
         ...dayCounted.map(floorOf),
@@ -592,14 +794,14 @@ export function summarize(
     firstManualClear !== null && (firstLoggedClear === null || firstManualClear < firstLoggedClear)
       ? firstManualClear
       : firstLoggedClear;
+  const best = bestOf(counted, allManual);
   return {
     totalPulls: counted.length + sumOf(allManual, (s) => s.pulls),
     totalClears: clears.length + sumOf(allManual, (s) => manualSegmentClears(s, floors)),
-    bestPercentage: bestPercentageOf([
-      ...counted.map(fightReach),
-      ...allManual.map(manualReach),
-    ]),
+    bestPercentage: best.pct,
+    bestBossPercentage: best.boss,
     bestPhase: maxOrNull([...counted.map((f) => f.lastPhase), ...manualPhases(allManual)]),
+    phaseScale: scale,
     firstKill,
     firstClearDate,
     fastestClearSeconds:
@@ -620,14 +822,17 @@ export function summarize(
 export type ProgressPoint = {
   date: string;
   pulls: number;
+  /** ベストの pull の、戦闘全体の残り (%)。 */
   bestPercentage: number | null;
+  /** 同じ pull の、そのフェーズのボスの残り HP (%)。絶だけ。 */
+  bestBossPercentage: number | null;
   bestPhase: number | null;
   /** その日に挑んだ最高層 (層の概念が無いカテゴリでは null)。 */
   bestFloor: number | null;
   /**
-   * バー用の到達度 (0-100)。層 (零式) / フェーズ (絶) の概念があるカテゴリ
-   * では全体に対する進捗 = (突破済み区間数 + 現在区間の削り) / 区間数。
-   * 無ければ 100 − 残 HP%。クリア日は 100。
+   * バー用の到達度 (0-100)。層 (零式) のあるカテゴリでは全体に対する進捗 =
+   * (突破済みの層数 + いまの層の削り) / 層数。絶とそれ以外は 100 − 戦闘全体の
+   * 残り。クリア日は 100。
    */
   progress: number;
   isRecord: boolean;
@@ -642,9 +847,13 @@ export type ProgressPoint = {
 /**
  * 到達度 (0-100) の計算式 (2026-09-08 に `progressTimeline` から切り出し)。
  *
- * 「区間」= 零式の層 / 絶のフェーズ。区間モデルがあるコンテンツでは
- * **突破済みの区間数 + 現在区間の削り** を全区間で割る。無ければ
- * 100 − 残 HP%。
+ * 「区間」= 零式の層。層のあるコンテンツでは **突破済みの層数 + いまの層の削り**
+ * を全部の層で割る。無ければ (絶・討滅) 100 − 戦闘全体の残り。
+ *
+ * 2026-12-29: 絶もフェーズの数で割っていたのをやめた。`remainingPercent` は戦闘全体の
+ * 残りなので、フェーズの中の削りとして足すと大きく出る (P5 のボスが残 68% = 全体の
+ * 残 27.3% の pull が 95% になっていた。正しくは 73%)。零式は 1 層 = 1 つの戦闘なので、
+ * 戦闘全体の残り = その層の残りで、今までどおり。
  *
  * UI-1 (プル・ボックス列) が pull 単位で同じ値を要るので関数にした。
  * 日単位 (`progressTimeline`) と pull 単位 (`pullProgress`) で式が分かれると、
@@ -653,11 +862,11 @@ export type ProgressPoint = {
 export function progressValue(opts: {
   /** クリア (最終区間の討伐)。true なら無条件で 100。 */
   hasClear: boolean;
-  /** 到達区間 (1 始まり)。取れなければ null。 */
+  /** 到達した層 (1 始まり)。取れなければ null。 */
   segment: number | null;
-  /** 区間の総数。null なら区間モデルが無いコンテンツ。 */
+  /** 層の総数。null なら層の無いコンテンツ (絶・討滅)。 */
   segmentCount: number | null;
-  /** 区間内のボス残 HP% (0-100)。取れなければ null。 */
+  /** 戦闘全体の残り (0-100)。取れなければ null。 */
   remainingPercent: number | null;
 }): number {
   if (opts.hasClear) return 100;
@@ -666,9 +875,8 @@ export function progressValue(opts: {
       opts.remainingPercent !== null
         ? Math.max(0, Math.min(1, 1 - opts.remainingPercent / 100))
         : 0;
-    // 区間が分かっているコンテンツで区間が取れない (FFLogs が lastPhase を
-    // 返していない) 場合は **最も浅い区間** に置く。バー全体に対する
-    // 100 − 残% として描くと、P1 で死んだ pull が「ほぼ討伐」に見えてしまう
+    // 層のあるコンテンツで層が取れない場合は **最も浅い層** に置く。バー全体に
+    // 対する 100 − 残% として描くと、1 層の pull が「ほぼ討伐」に見えてしまう
     // (過大より過小に倒す)。
     const seg = opts.segment ?? 1;
     return Math.max(
@@ -703,7 +911,8 @@ export function pullProgress(
   return progressValue({
     hasClear: isClearFight(f, floors),
     segment,
-    segmentCount,
+    // 絶はフェーズの数で割らない (`progressValue` の説明)。
+    segmentCount: floors ? segmentCount : null,
     // 討伐した pull は残 0% (FFLogs が値を返さないことがある)。
     remainingPercent: f.kill ? 0 : f.fightPercentage,
   });
@@ -714,9 +923,9 @@ export function progressTimeline(
   floors: FloorMap = null,
   /**
    * フェーズ管理コンテンツ (絶) の区間数 (`observedPhaseCount`)。
-   * 2026-09-03 実機要望「絶の方も P 毎に線を引いて見やすくできるか
-   * (零式でいう層毎のようなもの)」。層と同じ「区間」として扱い、バーを
-   * P1..PN に等分する。null なら従来どおり区間分割なし。
+   * 記録更新 (旗) を「フェーズが進んだか、同じフェーズで先へ進んだか」で決めるのに
+   * 使う。バーの長さは戦闘全体の残りで決まり、フェーズの数では割らない
+   * (2026-12-29。境目の縦線は `phaseBoundaries`)。
    */
   phaseCount: number | null = null,
 ): ProgressPoint[] {
@@ -761,7 +970,7 @@ export function progressTimeline(
     const progress = progressValue({
       hasClear,
       segment,
-      segmentCount,
+      segmentCount: floors ? segmentCount : null,
       remainingPercent: d.bestPercentage,
     });
 
@@ -781,6 +990,7 @@ export function progressTimeline(
       date: d.date,
       pulls: d.pulls,
       bestPercentage: d.bestPercentage,
+      bestBossPercentage: d.bestBossPercentage,
       bestPhase: d.bestPhase,
       bestFloor: d.bestFloor,
       progress,
@@ -938,7 +1148,9 @@ export function formatPercentage(p: number | null): string {
 }
 
 /**
- * 残 HP% の文字色。2026-09-06 (UI-12) から共通の 5 段階スケール
+ * 残りの文字色。**戦闘全体の残り** (`fightPercentage`) を渡す — フェーズのボスの残り HP を
+ * 渡すと、P1 のボスを残 2% まで削っただけの pull が「討伐寸前」の色になる (2026-12-29)。
+ * 2026-09-06 (UI-12) から共通の 5 段階スケール
  * (`perf-tone.ts`: 良い = emerald → lime → amber → orange → rose = 悪い) に
  * 乗せる。旧実装 (2026-08-30) は「残りが少ないほど暖色」の熱量色で、
  * rose が「討伐寸前」と「死亡」の両方を意味していた。数値は必ず併記する

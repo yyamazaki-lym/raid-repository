@@ -19,6 +19,7 @@ import {
   detailsLedgerReason,
   detailsMissingReason,
   isArchivedReportError,
+  needsBossPercentFill,
   needsLastHitRefetch,
   nextRefetchFailedReason,
   parseDetailsMissing,
@@ -170,6 +171,22 @@ const DEATH_TIME_FIX_SINCE_MS = Date.parse("2026-12-15T12:00:00Z");
  * 値は #640 を配った後 (本番の配信は 07:08:44Z) の時刻。
  */
 const LAST_HIT_SINCE_MS = Date.parse("2026-12-24T07:10:00Z");
+/**
+ * 2026-12-29: pull ごとに「そのフェーズのボスの残り HP」(`boss_percentage`) も取るように
+ * なった。それより前に同期したレポートを 1 回だけ取り直して足す (オーナーの依頼)。
+ *
+ * 足すのはこの 1 列だけにする (`bossOnly`)。pull の一覧を 1 回読むだけで、死亡の記録・
+ * 分類・日付・出席・通知には触らない。直近 14 日のレポートは普通の取り直しで入るので、
+ * この時刻は配る前でよい (それより古いレポートを、配るまでの間に古い版で同期しない)。
+ */
+const BOSS_PERCENT_SINCE_MS = Date.parse("2026-12-29T07:00:00Z");
+/**
+ * 1 回の同期で `boss_percentage` だけを足すレポートの数。普通の取り込みの枠
+ * (`DEFAULT_REPORT_LIMIT`) とは別に数える — 1 レポートにつき問い合わせ 1 回と軽い。
+ */
+const BOSS_FILL_REPORT_LIMIT = 120;
+/** 同じく、1 レポートの pull を並べて書く数。 */
+const BOSS_FILL_UPDATE_BATCH = 10;
 const FETCH_TIMEOUT_MS = 20_000;
 /** 同期全体の時間予算 (cron の maxDuration=300s に対する余裕込み)。 */
 const TIME_BUDGET_MS = 120_000;
@@ -287,7 +304,13 @@ type FightPayload = {
   kill?: boolean | null;
   difficulty?: number | null;
   encounterID?: number | null;
+  /** 戦闘全体の残り (%)。絶ではフェーズのボスの残り HP ではない。 */
   fightPercentage?: number | null;
+  /**
+   * そのフェーズのボスの残り HP (%、2026-12-29)。`undefined` = クエリに含めなかった
+   * (fallback クエリ) か、代替経路の応答に無かった。
+   */
+  bossPercentage?: number | null;
   lastPhase?: number | null;
   startTime: number;
   endTime: number;
@@ -653,6 +676,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     priority: 0 | 1 | 2;
     /** 「最後に受けた技」だけを足す取り直し (`LAST_HIT_SINCE_MS`)。 */
     lastHitsOnly?: boolean;
+    /** フェーズのボスの残り HP だけを足す取り直し (`BOSS_PERCENT_SINCE_MS`)。 */
+    bossOnly?: boolean;
     /**
      * 動画・日付ログに無く、台帳から拾った取り直し (2026-12-29)。保存済みの分類と日付を
      * 保ち、失敗の回数を必ず数える (毎晩自動で選ぶので、終わりが無いと枠を使い続ける)。
@@ -735,6 +760,8 @@ async function syncFflogsFightsUnlocked(opts?: {
     }
     if (needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) {
       targets.push({ ...withDate, priority: 1, lastHitsOnly: true });
+    } else if (needsBossPercentFill(prev, BOSS_PERCENT_SINCE_MS)) {
+      targets.push({ ...withDate, priority: 1, bossOnly: true });
     }
   }
   // URL から取り込んだだけのレポートは候補 (動画・日付ログ) に無いので、台帳から拾う。
@@ -750,6 +777,8 @@ async function syncFflogsFightsUnlocked(opts?: {
       targets.push({ ...base, categoryId: saveFailedBefore ? prev.categoryId : null, fromLedger: true });
     } else if (needsLastHitRefetch(prev, LAST_HIT_SINCE_MS)) {
       targets.push({ ...base, categoryId: null, lastHitsOnly: true });
+    } else if (needsBossPercentFill(prev, BOSS_PERCENT_SINCE_MS)) {
+      targets.push({ ...base, categoryId: null, bossOnly: true });
     }
   }
   }
@@ -804,7 +833,13 @@ async function syncFflogsFightsUnlocked(opts?: {
     opts?.limit ?? DEFAULT_REPORT_LIMIT,
     rateBudget,
   );
-  const sliced = targets.slice(0, limit);
+  // `boss_percentage` だけを足す分は、普通の取り込みの後に、別の枠で取りに行く。
+  const sliced = [
+    ...targets.filter((t) => !t.bossOnly).slice(0, limit),
+    ...targets
+      .filter((t) => t.bossOnly)
+      .slice(0, reportLimitForBudget(BOSS_FILL_REPORT_LIMIT, rateBudget)),
+  ];
 
   let fetched = 0;
   // 2026-09-07: 取得経路の内訳。v2 (OAuth) で読めたレポートだけがフェーズ遷移 /
@@ -915,6 +950,32 @@ async function syncFflogsFightsUnlocked(opts?: {
       }
     }
     if (res.ok && !fromV2) fetchedViaFallback += 1;
+    // 2026-12-29: フェーズのボスの残り HP だけを足す取り直し。
+    if (ref.bossOnly) {
+      const filled = res.ok
+        ? await fillBossPercentages(db, ref.code, res.fights)
+        : { ok: false as const, reason: failureReason ?? res.reason };
+      if (!filled.ok) {
+        failed += 1;
+        if (failures.length < 10) {
+          failures.push({ reportCode: ref.code, reason: filled.reason.slice(0, 200) });
+        }
+      }
+      // 足せたか、もう読めないと分かった (消された・非公開になった) ら、台帳の時刻だけを
+      // 進めて次から選ばない。一時的な失敗は時刻を進めず (次の同期でもう一度)、回数を
+      // 書ける行には回数を残す。ほかの印 (保管扱いなど) と ok は、どの場合も変えない。
+      const settled =
+        filled.ok ||
+        (!res.ok && (reportSpecificFailure || failureReason === CONFIRMED_PRIVATE_REASON));
+      const mark = settled ? null : nextRefetchFailedReason(prevLedger?.reason);
+      if (settled || mark) {
+        await db
+          .from("fflogs_report_syncs")
+          .update(settled ? { synced_at: new Date().toISOString() } : { reason: mark })
+          .eq("report_code", ref.code);
+      }
+      return;
+    }
     if (!res.ok) {
       failed += 1;
       const savedReason = (failureReason ?? res.reason).slice(0, 300);
@@ -1088,6 +1149,8 @@ async function syncFflogsFightsUnlocked(opts?: {
       // PostgREST の一括 upsert は全行で同じキー集合を要求するので、
       // 「含めるか」はレポート単位で決める (同じクエリで取れた fights)。
       const hasPhases = acceptedFights.some((f) => f.phaseTransitions !== undefined);
+      // 2026-12-29: ボスの残り HP も同じ (1 本も取れていなければ、保存してある値を残す)。
+      const hasBoss = acceptedFights.some((f) => typeof f.bossPercentage === "number");
       const baseRow = (f: FightPayload) => ({
         report_code: ref.code,
         fight_id: f.id,
@@ -1097,6 +1160,9 @@ async function syncFflogsFightsUnlocked(opts?: {
         kill: f.kill === true,
         fight_percentage:
           typeof f.fightPercentage === "number" ? f.fightPercentage : null,
+        ...(hasBoss
+          ? { boss_percentage: typeof f.bossPercentage === "number" ? f.bossPercentage : null }
+          : {}),
         last_phase: typeof f.lastPhase === "number" ? f.lastPhase : null,
         difficulty: typeof f.difficulty === "number" ? f.difficulty : null,
         encounter_id: typeof f.encounterID === "number" ? f.encounterID : null,
@@ -1750,6 +1816,7 @@ async function fetchReportFights(
   // 2026-09-06 W-2: フェーズ遷移 (`phaseTransitions { id startTime }`) 付き。
   // FFLogs 側でフィールドが消えても機能全体が死なないよう、拒否されたら
   // 従来の full → minimal の順に落とす (3 段の fallback)。
+  // 2026-12-29: ボスの残り HP (`bossPercentage`) もここにだけ足す。
   const withPhases = `query ($code: String!) {
     reportData {
       report(code: $code) {
@@ -1763,6 +1830,7 @@ async function fetchReportFights(
           difficulty
           encounterID
           fightPercentage
+          bossPercentage
           lastPhase
           startTime
           endTime
@@ -1999,6 +2067,9 @@ export function parseFightsPayload(text: string): ReportFightsResult {
         fightPercentage: pct100x(
           num(f.fightPercentage) ?? num(f.bossPercentage),
         ),
+        ...(num(f.bossPercentage) === null
+          ? {}
+          : { bossPercentage: pct100x(num(f.bossPercentage)) }),
         // 2026-09-07: v1 / 内部 JSON にもフェーズ遷移 (`phases: [{ id, startTime }]`)
         // が付くことがある。あれば v2 と同じ形で渡す (無ければ undefined = 列を
         // 触らない)。unlisted で v1 経路になったレポートでもフェーズ滞在時間が
@@ -2387,6 +2458,37 @@ async function fetchLastHits(
     );
   }
   return true;
+}
+
+/**
+ * 保存済みの pull に、そのフェーズのボスの残り HP だけを足す (2026-12-29、`bossOnly`)。
+ *
+ * ⚠ upsert ではなく update にする。取り込みで外した pull (難易度の下限など) や、読んでいる
+ * 間に消されたレポートの行を、作り直してしまわないため。
+ */
+async function fillBossPercentages(
+  db: Db,
+  code: string,
+  fights: ReadonlyArray<FightPayload>,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const known = fights.filter((f) => typeof f.bossPercentage === "number");
+  if (known.length === 0 && fights.length > 0) {
+    return { ok: false, reason: "FFLogs の応答に、ボスの残り HP がありませんでした" };
+  }
+  for (const batch of chunk(known, BOSS_FILL_UPDATE_BATCH)) {
+    const results = await Promise.all(
+      batch.map((f) =>
+        db
+          .from("fflogs_fights")
+          .update({ boss_percentage: f.bossPercentage })
+          .eq("report_code", code)
+          .eq("fight_id", f.id),
+      ),
+    );
+    const error = results.find((r) => r.error)?.error;
+    if (error) return { ok: false, reason: `ボスの残り HP の保存に失敗: ${error.message}` };
+  }
+  return { ok: true };
 }
 
 /**

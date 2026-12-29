@@ -85,13 +85,18 @@ export function parseLogsNotifyEnabled(raw: string | null | undefined): boolean 
 /**
  * カテゴリの到達度スナップショット。同期の前後で比較してイベントを出す。
  *
- * `bestPercentage` は **小さいほど深い** (残 HP%)。`null` は未取得。
+ * `bestPercentage` は **小さいほど深い** (戦闘全体の残り)。`null` は未取得。
  */
 export type LogsSnapshot = {
   /** 到達した最深フェーズ (層モデルのコンテンツでは最深 encounter の層番号)。 */
   bestPhase: number | null;
-  /** その最深フェーズでの最小残 HP%。 */
+  /** その最深フェーズでの、戦闘全体の残りの最小 (%)。比べるのはこの値。 */
   bestPercentage: number | null;
+  /**
+   * 同じ pull の、そのフェーズのボスの残り HP (%、2026-12-29)。文面に出すだけで、
+   * 前回の記録 (`fflogs_notify_state`) には持たない。取れていなければ null。
+   */
+  bestBossPercentage?: number | null;
   /** 討伐があるか。 */
   hasClear: boolean;
 };
@@ -103,6 +108,8 @@ export type LogsEvent =
       /** 更新後の到達度。 */
       phase: number | null;
       percentage: number | null;
+      /** そのフェーズのボスの残り HP (%)。取れていなければ null。 */
+      bossPercentage: number | null;
       /** フェーズ自体が進んだか (残 HP% だけの更新と区別する)。 */
       phaseAdvanced: boolean;
     }
@@ -115,10 +122,9 @@ export type LogsEvent =
  * この順に並べる (初討伐が一番大きいニュース)。
  *
  * ベスト更新の判定:
- *   - フェーズが進んだ → 更新 (残 HP% は比較しない。新しいフェーズの削りは
- *     必ず 100% から始まるので、前フェーズの残 HP% と比べると必ず「後退」に
- *     見えてしまう)
- *   - フェーズが同じ → 残 HP% が下がったときだけ更新
+ *   - フェーズが進んだ → 更新 (残りは比較しない)
+ *   - フェーズが同じ → 戦闘全体の残りが下がったときだけ更新 (同じフェーズの中では、
+ *     ボスの残り HP で比べるのと同じ順番になる)
  *   - フェーズが下がった → 更新ではない (その日の調子が悪かっただけ)
  *
  * `prev` が null (初回同期) のときは **ベスト更新を出さない** — 初めて
@@ -157,6 +163,7 @@ export function detectLogsEvents(
         kind: "bestUpdate",
         phase: next.bestPhase,
         percentage: next.bestPercentage,
+        bossPercentage: next.bestBossPercentage ?? null,
         phaseAdvanced,
       });
     }
@@ -187,8 +194,16 @@ export function formatLogsNotifyMessage(input: {
       lines.push(`🏆 **${input.categoryName}** を初討伐しました!`);
     } else if (e.kind === "bestUpdate") {
       const where = e.phase !== null ? `P${e.phase}` : null;
+      // フェーズと並べるのは、FFLogs の画面と同じ「そのフェーズのボスの残り HP」。
+      // 取れていなければ戦闘全体の残りだと分かるように書く (2026-12-29)。
       const pct =
-        e.percentage !== null ? `残り ${formatPercent(e.percentage)}%` : null;
+        e.phase !== null && e.bossPercentage != null
+          ? `残り ${formatPercent(e.bossPercentage)}%`
+          : e.percentage === null
+            ? null
+            : e.phase !== null && e.phase > 0
+              ? `全体の残り ${formatPercent(e.percentage)}%`
+              : `残り ${formatPercent(e.percentage)}%`;
       const detail = [where, pct].filter(Boolean).join(" / ");
       lines.push(
         e.phaseAdvanced

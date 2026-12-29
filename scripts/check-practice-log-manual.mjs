@@ -114,7 +114,7 @@ try {
   console.log("2. 集計への足し込み");
   const fight = (o) => ({
     reportCode: o.code ?? "R1", fightId: o.id, sessionDate: o.date, name: null,
-    kill: o.kill ?? false, fightPercentage: o.pct ?? null, lastPhase: o.phase ?? null,
+    kill: o.kill ?? false, fightPercentage: o.pct ?? null, bossPercentage: o.boss ?? null, lastPhase: o.phase ?? null,
     encounterId: o.enc ?? null, difficulty: null, partyDps: null, deaths: o.deaths ?? null,
     wipe: null, phases: null, startMs: Date.parse(`${o.date}T${o.at ?? "21:00"}:00+09:00`) + o.id * 1000,
     endMs: Date.parse(`${o.date}T${o.at ?? "21:00"}:00+09:00`) + o.id * 1000 + (o.sec ?? 300) * 1000,
@@ -165,12 +165,28 @@ try {
     check("絞り込み: 区間が残らない日は落ちる", prog.filterManualToSegment(manual, floors, false, 1).length, 0);
     // 絶
     const ult = [
-      fight({ id: 1, date: "2026-10-01", enc: 1000, phase: 2, pct: 40 }),
-      fight({ id: 2, date: "2026-10-01", enc: 1000, phase: 3, pct: 70 }),
+      fight({ id: 1, date: "2026-10-01", enc: 1000, phase: 2, pct: 75, boss: 25 }),
+      fight({ id: 2, date: "2026-10-01", enc: 1000, phase: 3, pct: 60, boss: 50 }),
     ];
     const um = [md("u1", "2026-10-02", [[null, 4, 5, 0, 33], [null, 3, 2, 0, 10], [null, null, 1, 0, null]])];
     const us = prog.summarize(ult, null, true, undefined, um);
-    check("絶: 最深フェーズは手動の P4、残% は P4 の中", [us.bestPhase, us.bestPercentage], [4, 33]);
+    // 2026-12-29: 手動の残% は、そのフェーズのボスの残り HP。ログの無い P4 の、戦闘全体の
+    // 残りは分からないので、前のフェーズのいちばん奥 (60) とみなす。
+    check("絶: 最深フェーズは手動の P4、残% は P4 の中", [us.bestPhase, us.bestPercentage, us.bestBossPercentage], [4, 60, 33]);
+    {
+      const p5 = [
+        fight({ id: 1, date: "2026-10-01", enc: 1000, phase: 5, pct: 32, boss: 80 }),
+        fight({ id: 2, date: "2026-10-01", enc: 1000, phase: 5, pct: 28, boss: 70 }),
+      ];
+      const day = (best) => prog.summarize(p5, null, true, undefined, [md("u3", "2026-10-02", [[null, 5, 4, 0, best]])]);
+      const both = (s) => [s.bestPercentage, s.bestBossPercentage].map((v) => (v === null ? null : Math.round(v * 100) / 100));
+      check("絶: 手動の残% は、ログから当てた直線で戦闘全体の残りに直して比べる", [both(day(50)), both(day(75))], [[20, 50], [28, 70]]);
+      const noBest = day(null);
+      check("絶: 残% の無い手動の日は、そのフェーズに着いたところ", both(noBest.days.find((d) => d.date === "2026-10-02")), [40, null]);
+      const only = prog.summarize([], null, true, undefined, [md("u4", "2026-10-02", [[null, 5, 4, 0, 50]])], noBest.phaseScale);
+      check("絶: フェーズで絞ったときは、絞る前の直線を使う", both(only), [20, 50]);
+      check("零式: 手動の残% はそのまま", [day("2026-10-03"), prog.summarize(savage, floors, false, undefined, manual).days.find((d) => d.date === "2026-10-03").bestPercentage][1], 20);
+    }
     check("絶: 内訳は P ごと、フェーズ不明は「不明」", prog.pullBreakdown(ult, null, true, "ja", um).map((b) => `${b.label}:${b.count}`), ["P2:1", "P3:3", "P4:5", "不明:1"]);
     const uk = [md("u2", "2026-10-03", [[null, 5, 4, 1, null]])];
     check("絶: 手動の討伐は「討伐」の内訳とクリア", [prog.pullBreakdown(ult, null, true, "ja", uk).map((b) => `${b.label}:${b.count}`), prog.summarize(ult, null, true, undefined, uk).totalClears], [["P2:1", "P3:1", "P5:3", "討伐:1"], 1]);
@@ -181,7 +197,7 @@ try {
     check("週: 日数・pull に手動を足す", [w.days, w.pulls], [4, 24]);
     check("週: ログ合計に練習時間を足す (120 分)", w.logMs - ws.summarizeWeek(savage, W, floors, false, "ja").logMs, 120 * 60000);
     check("週: 討伐数と初討伐の日", [w.clears, w.firstClearDate], [1, "2026-10-05"]);
-    check("週: 最高到達は 4 層の討伐", w.best, { segment: 4, percentage: 0, cleared: true });
+    check("週: 最高到達は 4 層の討伐", w.best, { segment: 4, percentage: 0, bossPercentage: null, cleared: true });
     check("週: 初突破に手動の日の 3 層", w.milestones, [{ label: "1層", date: "2026-10-01" }, { label: "3層", date: "2026-10-03" }]);
     const onlyManualWeek = ws.summarizeWeek([], { start: "2026-10-06", end: "2026-10-12" }, floors, false, "ja", [md("x", "2026-10-07", [[104, null, 3, 0, 5]], 60)]);
     check("週: 手動の記録だけの週も送る", onlyManualWeek && [onlyManualWeek.days, onlyManualWeek.pulls, onlyManualWeek.logMs], [1, 3, 3600000]);
@@ -425,6 +441,20 @@ try {
       const fn = schemaSrc.slice(schemaSrc.indexOf("CREATE OR REPLACE FUNCTION public.practice_log_days"));
       check("practice_log_days は (day, category_id) で並べる", /GROUP BY d\.category_id, d\.day\s*ORDER BY d\.day DESC, d\.category_id/.test(fn.slice(0, 1500)), true);
     }
+    // 2026-12-29: 一覧のカードの SQL も、手動の残% を戦闘全体の残りに直す (TS の phaseScale
+    // と同じ計算。値の突き合わせは PGlite で行った)。絶の到達度はフェーズの数で割らない。
+    {
+      const schemaSrc = read("supabase/schema.sql");
+      const at = schemaSrc.indexOf("CREATE OR REPLACE FUNCTION public.category_progress_by_day");
+      const fn = schemaSrc.slice(at, schemaSrc.indexOf("$$;", at));
+      check("一覧の SQL: フェーズごとに、全体の残りとボスの残りの直線を当てる", [
+        /regr_slope\(f\.fight_percentage::float8, f\.boss_percentage::float8\) AS slope/.test(fn),
+        /ps\.intercept \+ ps\.slope \* COALESCE\(ms\.best, 100\)::float8,\s*ps\.whole_max,/.test(fn),
+        /FROM manual_whole ms/.test(fn),
+      ], [true, true, true]);
+      check("一覧の SQL: 絶では区間の数を返さない (返すと、フェーズの数で割ってしまう)", (fn.match(/CASE WHEN COALESCE\(tm\.floor_count, 0\) > 1 THEN tm\.floor_count END AS segment_count/g) ?? []).length === 2 && !/phase_count/.test(fn), true);
+    }
+    check("画面: 日の絞り込みに、絞る前のフェーズの位置を渡す", /filterManualToSegment\(manualDays, floors, showPhase, segment\),\s*summary\.phaseScale,/.test(view), true);
     check("欠けている日: 自前作成式は確定・有志練習でない日", /\.eq\("status", "DECISION"\)/.test(missing) && /is_optional !== true/.test(missing), true);
   }
 } finally {

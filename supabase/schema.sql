@@ -1862,7 +1862,7 @@ CREATE TABLE IF NOT EXISTS public.fflogs_notify_state (
                   REFERENCES public.categories(id) ON DELETE CASCADE,
   -- 到達した最深フェーズ (層モデルでは最深 encounter の層番号)。
   best_phase      integer,
-  -- その最深フェーズでの最小残 HP% (小さいほど深い)。
+  -- その最深フェーズでの、戦闘全体の残りの最小 (%。小さいほど深い)。
   best_percentage numeric(6,3),
   -- 初討伐を通知済みか。
   has_clear       boolean NOT NULL DEFAULT false,
@@ -2118,8 +2118,9 @@ CREATE TABLE IF NOT EXISTS public.fflogs_fights (
   session_date     text,
   name             text,
   kill             boolean NOT NULL DEFAULT false,
-  -- FFLogs の fightPercentage は「終了時点のボス残 HP (%)」。小さいほど
-  -- 到達点が深い。kill=true の pull では 0。
+  -- FFLogs の fightPercentage = 終了時点の「戦闘全体の残り (%)」。小さいほど
+  -- 到達点が深い。kill=true の pull では 0。フェーズのある戦闘 (絶) では、その
+  -- フェーズのボスの残り HP ではない (それは下の boss_percentage)。
   fight_percentage numeric,
   last_phase       integer,
   difficulty       integer,
@@ -2163,6 +2164,12 @@ ALTER TABLE public.fflogs_fights
   ADD COLUMN IF NOT EXISTS death_events jsonb;
 ALTER TABLE public.fflogs_fights
   ADD COLUMN IF NOT EXISTS phase_transitions jsonb;
+-- 2026-12-29: そのフェーズのボスの残り HP (%)。FFLogs の bossPercentage で、画面の
+-- 「68% P5」の 68% (fight_percentage は戦闘全体の残りなので、同じ pull で 27.3%)。
+-- 練習ログの画面で、絶のフェーズと並べて出す。NULL = 取れていない (この列を足す前に
+-- 取り込んだ pull。同期が 1 回だけ取り直して埋める)。
+ALTER TABLE public.fflogs_fights
+  ADD COLUMN IF NOT EXISTS boss_percentage numeric;
 ALTER TABLE public.fflogs_fights
   DROP CONSTRAINT IF EXISTS fflogs_fights_detail_json_sane;
 ALTER TABLE public.fflogs_fights
@@ -4128,8 +4135,8 @@ GRANT EXECUTE ON FUNCTION public.fflogs_duplicate_pulls(bigint) TO service_role;
 --
 -- ## なぜ DB 側でやるか
 --
--- 到達度の計算 (`progressValue` / `progressTimeline`) は「突破済み区間数 +
--- 現在区間の削り」なので **ティア全体の区間数**が要る。区間数は全期間の
+-- 零式の到達度の計算 (`progressValue` / `progressTimeline`) は「突破済みの層数 +
+-- いまの層の削り」なので **ティア全体の層数**が要る。層数は全期間の
 -- encounter を見ないと決まらないのに、カードに出したいのは直近数週間だけ。
 -- JS 側で出そうとすると全 pull を /category に転送することになる
 -- (13c-2 と同じ問題)。ここで「日 × カテゴリ」の数十行に縮約する。
@@ -4144,9 +4151,11 @@ GRANT EXECUTE ON FUNCTION public.fflogs_duplicate_pulls(bigint) TO service_role;
 --      近似で、FFLogs のティア encounter が連番であることに依存している。
 --      厳密な判定は従来どおり練習ログ画面が行う (カードは要約)。
 -- 2. encounter が 1 つだけ (絶 / 討滅) → **フェーズモデル**。
---    区間 index は last_phase、区間数はカテゴリ全期間の max(last_phase)。
--- 3. どちらも決まらなければ segment_count = NULL を返し、呼び出し側は
---    「100 − 残 HP%」に倒す (`progressValue` と同じ分岐)。
+--    区間 index は last_phase。segment_count は NULL を返し、呼び出し側は
+--    「100 − 戦闘全体の残り」を到達度にする (`progressValue` と同じ分岐)。
+--    2026-12-29: 前はフェーズの数を返し、いまのフェーズの中の削りとして
+--    fight_percentage を足していた。fight_percentage は戦闘全体の残りなので、
+--    到達度が大きく出ていた (P5 の全体の残 27.3% が 95%。正しくは 73%)。
 --
 -- 残 HP% は **その日の最深区間の中**で最小を採る。層を跨いで最小を採ると
 -- 消化で下層を倒した日が必ず「残 0%」になる (2026-08-28 実機報告と同じ罠)。
@@ -4290,21 +4299,46 @@ LANGUAGE sql STABLE SET search_path = public AS $$
      WHERE mr.pulls_n BETWEEN 1 AND 2147483647
        AND mr.pulls_n = trunc(mr.pulls_n)
   ),
-  -- 絶 / 討滅 (encounter 1 つ) 用のフェーズ数。
-  -- 2026-11-08: 手動の記録のフェーズも数える (練習ログの画面と同じ。手動の日に
-  -- 初めて着いたフェーズがあると、ログだけでは区間数が足りない)。
-  phase_meta AS (
-    SELECT x.category_id, MAX(x.phase)::integer AS phase_count
-      FROM (
-        SELECT f.category_id, f.last_phase AS phase
-          FROM public.fflogs_fights f
-         WHERE f.category_id IS NOT NULL AND f.last_phase IS NOT NULL
-        UNION ALL
-        SELECT ms.category_id, ms.phase
-          FROM manual_seg ms
-         WHERE ms.phase IS NOT NULL
-      ) x
-     GROUP BY x.category_id
+  -- 2026-12-29: 絶のフェーズが戦闘全体の残りのどこに当たるか。手動の記録の残% は
+  -- **そのフェーズのボスの残り HP** なので、pull (戦闘全体の残り) と比べる前に直す。
+  -- 両方の値がある pull から直線を当てる。TS の `phaseScale` / `wholeRemaining`
+  -- (`src/lib/fflogs-progress.ts`) と同じ計算。片方だけ変えないこと。
+  phase_scale AS (
+    SELECT f.category_id,
+           f.last_phase AS phase,
+           regr_slope(f.fight_percentage::float8, f.boss_percentage::float8) AS slope,
+           regr_intercept(f.fight_percentage::float8, f.boss_percentage::float8) AS intercept,
+           MAX(f.fight_percentage)::float8 AS whole_max,
+           MIN(f.fight_percentage)::float8 AS whole_min
+      FROM public.fflogs_fights f
+     WHERE f.category_id IS NOT NULL
+       AND f.last_phase IS NOT NULL
+       AND f.fight_percentage IS NOT NULL
+       AND NOT f.kill
+     GROUP BY f.category_id, f.last_phase
+  ),
+  -- 手動の記録の区間に、戦闘全体の残り (whole) を付ける。残% が無ければ、その
+  -- フェーズに着いたところ (ボス 100%)。直線を当てられないフェーズは、そこで
+  -- 終わった pull のいちばん手前、1 本も無いフェーズは、前のフェーズのいちばん奥。
+  manual_whole AS (
+    SELECT ms.*,
+           COALESCE(
+             ps.intercept + ps.slope * COALESCE(ms.best, 100)::float8,
+             ps.whole_max,
+             (SELECT MIN(pb.whole_min)
+                FROM phase_scale pb
+               WHERE pb.category_id = ms.category_id AND pb.phase < ms.phase)
+           ) AS whole
+      FROM manual_seg ms
+      LEFT JOIN phase_scale ps
+             ON ps.category_id = ms.category_id AND ps.phase = ms.phase
+  ),
+  -- フェーズで進むコンテンツ。フェーズの分からない手動の区間の残% は、どのフェーズの
+  -- ボスか決まらないので使わない (画面と同じ。戦闘全体の残りとして読むと大きく出る)。
+  phased AS (
+    SELECT ps.category_id FROM phase_scale ps WHERE ps.phase >= 1
+    UNION
+    SELECT ms.category_id FROM manual_seg ms WHERE ms.phase IS NOT NULL
   ),
   -- 直近ぶんの pull に、区間 index と区間数を付ける。
   -- 2026-11-08: 手動の記録の区間も同じ形で足す (下の UNION ALL)。pull 1 本 = 1 行
@@ -4326,15 +4360,11 @@ LANGUAGE sql STABLE SET search_path = public AS $$
              WHEN COALESCE(tm.floor_count, 0) > 1 THEN t.segment_index
              ELSE f.last_phase
            END AS segment_index,
-           CASE
-             WHEN COALESCE(tm.floor_count, 0) > 1 THEN tm.floor_count
-             ELSE pm.phase_count
-           END AS segment_count,
+           CASE WHEN COALESCE(tm.floor_count, 0) > 1 THEN tm.floor_count END AS segment_count,
            tm.final_encounter_id
       FROM public.fflogs_fights f
       CROSS JOIN bounds b
       LEFT JOIN tier_meta  tm ON tm.category_id = f.category_id
-      LEFT JOIN phase_meta pm ON pm.category_id = f.category_id
       LEFT JOIN tier t
              ON t.category_id = f.category_id
             AND t.encounter_id = f.encounter_id
@@ -4350,27 +4380,28 @@ LANGUAGE sql STABLE SET search_path = public AS $$
        AND dp.report_code IS NULL
     UNION ALL
     -- 2026-11-08: 手動の記録の区間。討伐があれば残 0% (kill)、無ければ区間の最良の
-    -- 残 HP%。層が分からない区間 (encounter NULL) やティア外の区間も pull 数には
+    -- 残り。層が分からない区間 (encounter NULL) やティア外の区間も pull 数には
     -- 入れる (練習ログの画面の `summarize` と同じ。区間 index は NULL)。
+    -- 2026-12-29: 絶のフェーズの区間は、戦闘全体の残りに直した値 (manual_whole)。
     SELECT ms.category_id,
            ms.day,
            ms.pulls AS n,
            ms.kills > 0 AS kill,
-           ms.best AS fight_percentage,
+           CASE
+             WHEN COALESCE(tm.floor_count, 0) > 1 OR ph.category_id IS NULL THEN ms.best
+             WHEN ms.whole IS NOT NULL THEN LEAST(100, GREATEST(0, ms.whole))::numeric
+           END AS fight_percentage,
            ms.encounter_id,
            CASE
              WHEN COALESCE(tm.floor_count, 0) > 1 THEN t.segment_index
              ELSE ms.phase
            END AS segment_index,
-           CASE
-             WHEN COALESCE(tm.floor_count, 0) > 1 THEN tm.floor_count
-             ELSE pm.phase_count
-           END AS segment_count,
+           CASE WHEN COALESCE(tm.floor_count, 0) > 1 THEN tm.floor_count END AS segment_count,
            tm.final_encounter_id
-      FROM manual_seg ms
+      FROM manual_whole ms
       CROSS JOIN bounds b
       LEFT JOIN tier_meta  tm ON tm.category_id = ms.category_id
-      LEFT JOIN phase_meta pm ON pm.category_id = ms.category_id
+      LEFT JOIN phased     ph ON ph.category_id = ms.category_id
       LEFT JOIN tier t
              ON t.category_id = ms.category_id
             AND t.encounter_id = ms.encounter_id
@@ -4403,7 +4434,7 @@ LANGUAGE sql STABLE SET search_path = public AS $$
          d.pulls,
          d.segment,
          d.segment_count,
-         -- 残 HP% はその日の最深区間の中でだけ最小を採る (docstring)。
+         -- 残り (戦闘全体) はその日の最深区間の中でだけ最小を採る (docstring)。
          (SELECT MIN(CASE WHEN r2.kill THEN 0 ELSE r2.fight_percentage END)
             FROM recent r2
            WHERE r2.category_id = d.category_id

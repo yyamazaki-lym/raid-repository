@@ -122,7 +122,7 @@ try {
   check("時間", [formatHoursMinutes(6 * 3600000 + 12 * 60000), formatHoursMinutes(45 * 60000), formatHoursMinutes(0)], ["6時間12分", "45分", "0分"]);
 
   console.log("\n到達の比べ方");
-  const r = (segment, percentage, cleared = false) => ({ segment, percentage, cleared });
+  const r = (segment, percentage, cleared = false, bossPercentage = null) => ({ segment, percentage, bossPercentage, cleared });
   check("深い区間は先", isReachAhead(r(4, 50), r(3, 10)), true);
   check("浅い区間は後", isReachAhead(r(3, 10), r(4, 50)), false);
   check("同じ区間で残 HP% が低い", isReachAhead(r(5, 20), r(5, 25)), true);
@@ -133,12 +133,12 @@ try {
   check("pull が無ければ到達なし", bestReach([], null, false), null);
 
   // pull を作る (JST の時刻で書く)。
-  const fight = ({ date, at, sec, enc = 101, kill = false, pct = null, deaths = null, phase = null }) => {
+  const fight = ({ date, at, sec, enc = 101, kill = false, pct = null, boss = null, deaths = null, phase = null }) => {
     const startMs = Date.parse(`${date}T${at}:00+09:00`);
     return {
       // 1 日 1 本のレポート (本番の形)。
       reportCode: `R-${date}`, fightId: startMs, sessionDate: date, name: null, kill,
-      fightPercentage: pct, lastPhase: phase, encounterId: enc, difficulty: null,
+      fightPercentage: pct, bossPercentage: boss, lastPhase: phase, encounterId: enc, difficulty: null,
       partyDps: null, deaths, wipe: null, phases: null,
       startMs, endMs: startMs + sec * 1000, reportStartMs: null,
     };
@@ -265,20 +265,16 @@ try {
 
   console.log("\n絶の週");
   const ult = [
-    fight({ date: "2026-09-22", at: "22:00", sec: 300, enc: 1000, phase: 2, pct: 70 }),
-    fight({ date: "2026-09-22", at: "22:10", sec: 400, enc: 1000, phase: 3, pct: 40 }),
-    fight({ date: "2026-09-30", at: "22:00", sec: 500, enc: 1000, phase: 4, pct: 55 }),
-    fight({ date: "2026-09-30", at: "22:15", sec: 600, enc: 1000, phase: 5, pct: 23.4 }),
-    fight({ date: "2026-09-30", at: "22:30", sec: 600, enc: 1000, phase: 5, pct: 30 }),
+    fight({ date: "2026-09-22", at: "22:00", sec: 300, enc: 1000, phase: 2, pct: 75, boss: 25 }),
+    fight({ date: "2026-09-22", at: "22:10", sec: 400, enc: 1000, phase: 3, pct: 60, boss: 50 }),
+    fight({ date: "2026-09-30", at: "22:00", sec: 500, enc: 1000, phase: 4, pct: 41, boss: 10 }),
+    fight({ date: "2026-09-30", at: "22:15", sec: 600, enc: 1000, phase: 5, pct: 27.29, boss: 68.23 }),
+    fight({ date: "2026-09-30", at: "22:30", sec: 600, enc: 1000, phase: 5, pct: 30, boss: 75 }),
   ];
   const s3 = summarizeWeek(ult, W, null, true, "ja");
-  check("最高到達は最深フェーズの中の最小", s3.best, r(5, 23.4));
-  // 浅いフェーズの方が残 HP% が低くても、最深フェーズの値を採る
-  check(
-    "浅いフェーズの低い残 HP% を混ぜない",
-    bestReach([fight({ date: "2026-09-30", at: "22:00", sec: 60, enc: 1000, phase: 4, pct: 10 }), ult[3]], null, true),
-    r(5, 23.4),
-  );
+  check("最高到達は最深フェーズの中の最小", s3.best, r(5, 27.29, false, 68.23));
+  // 浅いフェーズの方がボスの残り HP が低くても、最深フェーズの値を採る
+  check("浅いフェーズの低い残 HP% を混ぜない", bestReach([ult[2], ult[3]], null, true), r(5, 27.29, false, 68.23));
   check(
     "下の層の討伐を最深層の討伐と見ない",
     bestReach([savage[4], savage[5]], floors, false),
@@ -290,18 +286,34 @@ try {
     [
       "📅 **週のまとめ** 9/29(火)〜10/5(月)",
       "**絶オメガ** — 練習 1 日 / 3 pull / ログ合計 40分 (うち戦闘 28分)",
-      "・最高到達: P5 残23.4% (前の週までの P3 残40.0% から更新)",
+      "・最高到達: P5 残68.2% (前の週までの P3 残50.0% から更新)",
       "・初到達: P4 (9/30(水)) / P5 (9/30(水))",
     ].join("\n"),
   );
   const ultFlat = [
-    fight({ date: "2026-09-22", at: "22:00", sec: 300, enc: 1000, phase: 5, pct: 20 }),
+    fight({ date: "2026-09-22", at: "22:00", sec: 300, enc: 1000, phase: 5, pct: 20, boss: 50 }),
     fight({ date: "2026-09-30", at: "22:00", sec: 300, enc: 1000, phase: 5, pct: 25 }),
   ];
   const s4 = summarizeWeek(ultFlat, W, null, true, "ja");
-  check("更新していなければ「更新」と書かない", [s4.improved, formatWeeklySummaryMessage({ categoryName: "X", summary: s4, floors: null, phaseModel: true }).split("\n")[2]], [false, "・最高到達: P5 残25.0%"]);
+  check("更新していなければ「更新」と書かない", [s4.improved, formatWeeklySummaryMessage({ categoryName: "X", summary: s4, floors: null, phaseModel: true }).split("\n")[2]], [false, "・最高到達: P5 全体の残25.0%"]);
   const s5 = summarizeWeek(ult.slice(2), W, null, true, "ja");
   check("前の週までが無ければ比べない", [s5.bestBefore, s5.improved], [null, false]);
+  // 2026-12-29: 手動の記録の残% はそのフェーズのボスの残り HP。戦闘全体の残りに直して比べる。
+  const manualP5 = (best) => [{ id: "m", date: "2026-10-01", logMinutes: null, note: null, segments: [{ encounterId: null, phase: 5, pulls: 3, kills: 0, bestPercentage: best }] }];
+  {
+    // ログのある週は前の週だけ。フェーズの位置は、週で絞る前の全部の pull から決める。
+    const lastWeek = [
+      fight({ date: "2026-09-22", at: "22:00", sec: 300, enc: 1000, phase: 5, pct: 30, boss: 75 }),
+      fight({ date: "2026-09-22", at: "22:10", sec: 300, enc: 1000, phase: 5, pct: 20, boss: 50 }),
+    ];
+    const s6 = summarizeWeek(lastWeek, W, null, true, "ja", manualP5(40));
+    check("手動の記録しか無い週も、前の週までのログで位置を決めて比べる", [s6.best, s6.improved], [r(5, 16, false, 40), true]);
+  }
+  check(
+    "手動の記録: ボス 50% は全体の 20% なので、ログの 68.2% より先。90% なら後",
+    [50, 90].map((b) => summarizeWeek(ult, W, null, true, "ja", manualP5(b)).best).map((x) => [Math.round(x.percentage * 10) / 10, x.bossPercentage]),
+    [[20, 50], [27.3, 68.23]],
+  );
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }
@@ -320,6 +332,9 @@ check("メンションを飛ばさない", /allowed_mentions: \{ parse: \[\] \}/
 const preview = fnBody(server, "previewWeeklyLogsSummary");
 check("プレビューは印も投稿も触らない", preview.length > 0 && !/claimMarker|postToDiscord|update\(|upsert\(/.test(preview), true);
 check("ログ合計のためにログの開始を読む (読まないと最初の pull から数えて短くなる)", /const FIGHT_COLUMNS =\s*"[^"]*\breport_start_ms\b[^"]*";/.test(server) && /reportStartMs: numberOrNull\(r\.report_start_ms\),/.test(server), true);
+check("フェーズのボスの残り HP を読む (読まないと、いつも「全体の残」になる)", /const FIGHT_COLUMNS =\s*"[^"]*\bboss_percentage\b[^"]*";/.test(server) && /bossPercentage: normalizePercentage\(numberOrNull\(r\.boss_percentage\)\),/.test(server), true);
+const page = read("src/lib/supabase/fflogs-fights.ts");
+check("  練習ログの画面も読む (絶だけ)", /"report_code, [^"]*\bboss_percentage\b[^"]*";/.test(page) && /bossPercentage: opts\?\.ultimate\s*\? normalizePercentage\(numberOrNull\(r\.boss_percentage\)\)\s*: null,/.test(page), true);
 check("層 / フェーズの決め方は練習ログの画面と同じ", /buildFloorMap\(fights, resolveFloorCount\(model, category\.name\), "ja"\)/.test(server) && /filterToFloorCluster\(fights, floors\)/.test(server), true);
 const route = read("src/app/api/cron/fflogs-sync/route.ts");
 check("cron: 取り込みが最後まで済んだ回だけ", /const syncComplete =\s*fights\.ok && !fights\.truncated && !result\.truncated && saveFailed === 0;\s*const weeklySummary = syncComplete\s*\?\s*await runWeeklyLogsSummary/.test(route), true);

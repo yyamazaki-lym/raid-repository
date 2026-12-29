@@ -460,6 +460,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "Could not read the record of the last notification",
     "pull の保存に失敗しました (次の同期で取り直します)":
       "Failed to save the pulls (they will be fetched again on the next sync)",
+    "FFLogs の応答に、ボスの残り HP がありませんでした":
+      "The FFLogs response had no boss HP",
     "画像の場所の形が違います":
       "Invalid image path",
     "FFLogs の連携の期限を保存できませんでした":
@@ -692,6 +694,8 @@ export const SERVER_TEXT_EN: ServerTextDictRaw = {
       "{0} rows have a non-http(s) FFLogs URL and {1} rows have one that is too long (this batch was not imported)",
     "pull の保存に失敗: ${error.message}":
       "Failed to save pulls: {0}",
+    "ボスの残り HP の保存に失敗: ${error.message}":
+      "Failed to save the boss HP: {0}",
     "保存済みの pull を読めませんでした: ${existingError.message}":
       "Could not read the saved pulls: {0}",
     "ユーザー「${username}」が見つかりません":

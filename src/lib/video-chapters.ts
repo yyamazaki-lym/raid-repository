@@ -24,6 +24,7 @@ import { formatClock } from "./fflogs-url";
 import {
   floorLabel,
   formatPercentage,
+  shownRemaining,
   type FightRow,
   type FloorMap,
   type ProgressLocale,
@@ -61,11 +62,16 @@ export function chapterPullLabel(
     if (floor !== undefined) segment = floorLabel(floors, floor, locale);
   }
   // 討伐は層を問わず CLEAR (pull 行の結果チップと同じ)。
+  // 2026-12-29: 絶はフェーズと並べるので、そのフェーズのボスの残り HP。
   let result = "";
+  const shown = shownRemaining(showPhase, fight.fightPercentage, fight.bossPercentage);
   if (fight.kill) result = "CLEAR";
-  else if (fight.fightPercentage !== null) {
-    const pct = formatPercentage(fight.fightPercentage);
-    result = locale === "en" ? `${pct} left` : `残${pct}`;
+  else if (shown.pct !== null) {
+    const pct = formatPercentage(shown.pct);
+    result =
+      locale === "en"
+        ? `${pct} left${shown.whole ? " overall" : ""}`
+        : `${shown.whole ? "全体の残" : "残"}${pct}`;
   }
   return [index === null ? "" : `#${index}`, segment, result].filter((s) => s.length > 0).join(" ");
 }

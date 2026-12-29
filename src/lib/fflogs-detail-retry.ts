@@ -124,6 +124,22 @@ export function needsLastHitRefetch(
 }
 
 /**
+ * 「フェーズのボスの残り HP」(`fflogs_fights.boss_percentage`) だけを足すために、1 回だけ
+ * 取り直すレポートか (2026-12-29)。
+ *
+ * 上の `needsLastHitRefetch` と違い、pull の一覧だけで足りる (詳細の表を読まない) ので、
+ * 保管扱い・代替経路・詳細が欠けたままの印があるレポートも選ぶ。済んだら台帳の時刻を
+ * 進める (reason は変えない)。失敗が続いたものは `MAX_REFETCH_FAILURES` 回で外す。
+ */
+export function needsBossPercentFill(
+  row: { ok: boolean; syncedAt: string | null; reason: string | null },
+  sinceMs: number,
+): boolean {
+  if (!row.ok || row.syncedAt === null || !(Date.parse(row.syncedAt) < sinceMs)) return false;
+  return refetchFailureCount(row.reason) < MAX_REFETCH_FAILURES;
+}
+
+/**
  * 取り直しに失敗したときに書く reason。前の reason が空か同じ印のときだけ
  * 回数を足す。他の印 (details-missing / details-archived / via-fallback) は
  * 上書きしない (null を返す = 書かない)。
