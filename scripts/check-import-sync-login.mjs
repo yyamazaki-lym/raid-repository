@@ -12,6 +12,8 @@
  *   3b. 敵の技でない死亡に「最後に受けた技」を添える (2026-12-24)。取れなくても、
  *      死亡の記録と台帳は変わらない。前に同期したレポートは 1 回だけ取り直して足し、
  *      分類・日付・通知・出席は変えない
+ *   3c. URL から取り込んだだけのレポートも、保存の失敗と詳細の欠けを次の同期で取り直す
+ *       (2026-12-29)
  *   4. FFLogs の連携の期限は service role で書く (夜の自動処理でも残る)
  *   5. 3 日ぶりに複数のタブを同時に開いても、確かめ直しの結果を待って入れる
  *   6. 使わなかった画像は、管理者の操作のときだけ、使われていないものだけ消す
@@ -547,11 +549,11 @@ try {
     const HIT = [{ ...PLAIN[0], hit: { ability: "光の津波", id: 40187, gap: 2_100 } }];
     const BEFORE = "2026-12-20T00:00:00.000Z";
     /** 「picked」は URL 取り込みで人が選んだコンテンツ (自動の判定では cat になる)。 */
-    const oldWorld = ({ reason = null, synced_at = BEFORE, OTHER_REF = false, blocked = false } = {}) => {
+    const oldWorld = ({ reason = null, synced_at = BEFORE, OTHER_REF = false, blocked = false, ok = true, saved = PLAIN } = {}) => {
       const w = fightsWorld({
         saveFails: false,
-        ledger: [{ report_code: CODE, ok: true, synced_at, session_date: "2026-03-01", category_id: "picked", zone_name: "z", reason, fight_count: 2 }],
-        pulls: [1, 2].map((id) => ({ report_code: CODE, fight_id: id, category_id: "picked", session_date: "2026-03-01", encounter_id: 1077, death_events: id === 1 ? BLOW : PLAIN })),
+        ledger: [{ report_code: CODE, ok, synced_at, session_date: "2026-03-01", category_id: "picked", zone_name: "z", reason, fight_count: ok ? 2 : 0 }],
+        pulls: (ok ? [1, 2] : []).map((id) => ({ report_code: CODE, fight_id: id, category_id: "picked", session_date: "2026-03-01", encounter_id: 1077, death_events: id === 1 ? BLOW : saved })),
       });
       w.db.tables.category_links = [];
       // 日付ログの日付は、後から直されて台帳と食い違うことがある (取り直しでは台帳の日付を保つ)。
@@ -565,7 +567,7 @@ try {
         ...w,
         attendance,
         state: () => ({
-          deaths: w.db.tables.fflogs_fights.find((f) => f.fight_id === 2).death_events,
+          deaths: w.db.tables.fflogs_fights.find((f) => f.fight_id === 2)?.death_events,
           kept: [...w.db.tables.fflogs_fights.map((f) => [f.category_id, f.session_date]), [w.db.tables.fflogs_report_syncs[0].category_id, w.db.tables.fflogs_report_syncs[0].session_date]],
           done: w.db.tables.fflogs_report_syncs[0].synced_at !== synced_at,
           ledger: [w.db.tables.fflogs_report_syncs[0].ok, w.db.tables.fflogs_report_syncs[0].reason],
@@ -650,6 +652,87 @@ try {
       await sync(old);
       const s = w.state();
       check("対照: 前と同じ取り直し方だと、選んだ分類と日付が変わり、出席と通知の判定も動く", [s.kept[0], s.side.map((n) => n > 0)], [["cat", "2026-03-02"], [true, true]]);
+    }
+    {
+      // Deaths の表だけ読めなかった回 (URL の取り込み直し。14 日より前なので、次に直る機会は無い)。
+      const again = async (mod, deathsTable, saved = HIT) => {
+        const w = oldWorld({ saved });
+        answer(deathsTable);
+        await sync(mod, { onlyCodes: [CODE] });
+        return w.state().deaths;
+      };
+      const busy = () => new Response("busy", { status: 429 });
+      check("Deaths の表だけ読めなかった回は、前に付いた分を残す", await again(fights, busy), HIT);
+      check("  読めた回は、読めた分に替わる (前の分を残さない)", [await again(fights, TABLE, [{ ...PLAIN[0], hit: { ability: "前の技", gap: 1 } }]), await again(fights, (reply) => reply({ table: { data: { entries: [] } } }))], [HIT, PLAIN]);
+      const old = await build("fights", (s) => s.replace("if (!lastHitsDoneHere) await keepSavedLastHits(db, ref.code, details);", ""));
+      check("  対照: 写さないと消える", await again(old, busy), PLAIN);
+    }
+
+    // ==== 3c. URL から取り込んだだけのレポート ================================
+    console.log("3c. URL から取り込んだだけのレポートの取り直し");
+    /** 動画にも日付ログにも無いレポート 1 件 (ほかの候補は、同期が済んでいる 1 件)。 */
+    const pastedWorld = (over) => {
+      const w = oldWorld({ synced_at: "2026-12-28T00:00:00.000Z", OTHER_REF: true, ...over });
+      w.db.tables.fflogs_report_syncs.push({ report_code: "ZzYyXxWwVvUuTtSs", ok: true, synced_at: "2026-12-28T00:00:00.000Z", session_date: "2026-03-02", category_id: "cat", zone_name: "z", reason: null, fight_count: 1 });
+      return w;
+    };
+    const FAILED = { ok: false, reason: SAVE_FAILED };
+    const MISSING = { reason: "details-missing:1:1" };
+    /** 分類器で決まらない戦闘 (名前も zone も知らない) にして返す。 */
+    const unknownFight = () => {
+      const known = globalThis.fetch;
+      globalThis.fetch = async (url, init) => new Response((await (await known(url, init)).text()).replaceAll("The Omega Protocol", "謎の敵").replace('"title":"TOP"', '"title":"練習"').replaceAll('"encounterID":1077', '"encounterID":9999').replace('"id":53', '"id":999'));
+    };
+    const gone = () => {
+      globalThis.fetch = async (_u, init) =>
+        JSON.parse(init.body).query.includes("rateLimitData") ? new Response("{}", { status: 500 }) : (void (t.fetched += 1), new Response(JSON.stringify({ errors: [{ message: "This report does not exist." }] })));
+    };
+    {
+      const w = pastedWorld(FAILED);
+      answer(TABLE);
+      unknownFight();
+      await sync(fights);
+      check("保存できなかったレポートを、選んだコンテンツのまま取り直す", [w.db.tables.fflogs_fights.map((f) => f.category_id), w.state().ledger, w.db.tables.fflogs_report_syncs[0].category_id], [["picked", "picked"], [true, null], "picked"]);
+      check("  「新しいレポート」に 1 回数える", w.notified.flat(), [["picked", 1]]);
+    }
+    {
+      const w = pastedWorld(MISSING);
+      answer(TABLE);
+      await sync(fights);
+      check("詳細の欠けたレポートも取り直す。分類と日付は変えない", [w.state().deaths, w.state().ledger, w.state().kept], [HIT, [true, null], KEPT]);
+    }
+    {
+      const w = pastedWorld(MISSING);
+      gone();
+      const marks = [];
+      for (let i = 0; i < 4; i++) {
+        await sync(fights);
+        marks.push(w.state().ledger);
+      }
+      check("  読めない回も数え、3 回で外す (済みの行は失敗に書き換えない)", marks, [2, 3, 3, 3].map((n) => [true, `details-missing:1:${n}`]));
+    }
+    {
+      const w = pastedWorld(FAILED);
+      gone();
+      await sync(fights);
+      const first = [w.state().ledger[0], w.state().ledger[1] !== SAVE_FAILED, t.fetched > 0];
+      t.fetched = 0;
+      await sync(fights);
+      check("保存できなかった後に消されたレポートは、理由を書き換えて選ばなくする", [first, t.fetched], [[false, true, true], 0]);
+      const down = pastedWorld(FAILED);
+      globalThis.fetch = async () => new Response("down", { status: 503 });
+      await sync(fights);
+      check("  FFLogs が落ちているだけなら、次の同期でも選ぶ", down.state().ledger, [false, SAVE_FAILED]);
+    }
+    {
+      const picked = [];
+      for (const over of [{ ...FAILED, blocked: true }, { ...MISSING, blocked: true }, { ok: false, reason: "HTTP 500" }, { reason: "details-missing:1:3" }, { reason: "details-archived:1" }, MISSING]) {
+        const w = pastedWorld(over);
+        answer(TABLE);
+        await sync(fights);
+        picked.push(w.state().done);
+      }
+      check("除外したもの・ほかの失敗・3 回試したもの・保管扱いは拾わない (最後は対照)", picked, [false, false, false, false, false, true]);
     }
     t.attendance = undefined;
   }

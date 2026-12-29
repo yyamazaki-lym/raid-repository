@@ -374,6 +374,22 @@ try {
     );
 
     const hit = { ability: "Luminous Hammer", id: 40187, ja: "光の津波", gap: 2_100 };
+    // Deaths の表だけ読めなかった回に、保存してある分を写す (2026-12-29)。
+    const keep = (deaths, before) => {
+      const list = deaths.map((d) => ({ ...d }));
+      return [m.keepLastHits(list, before), list.map((d) => d.hit?.ability ?? null)];
+    };
+    const SAVED = [{ ...env(200_000, "Bard"), hit }, { ...env(200_000, "Bard"), hit: { ...hit, ability: "二人目" } }, { ...env(300_000, "Dancer"), hit }];
+    check(
+      "保存してある分を、時刻とジョブが同じ環境の死亡にだけ写す (同じ時刻の 2 人は 1 つずつ)",
+      [
+        keep([env(200_000, "Bard"), env(200_000, "Bard"), env(200_000, "Bard")], SAVED),
+        keep([env(200_001, "Bard"), env(300_000, "Bard")], SAVED),
+        keep([{ ...env(300_000, "Dancer"), ability: "アク・モーン" }, { ...env(300_000, "Dancer"), hit: { ...hit, ability: "今回の分" } }], SAVED),
+        [null, "x", [], [null, { t: 1 }]].map((before) => keep([env(200_000, "Bard")], before)[0]),
+      ],
+      [[2, ["Luminous Hammer", "二人目", null]], [0, [null, null]], [0, [null, "今回の分"]], [0, 0, 0, 0]],
+    );
     const saved = m.asDeathEvents(JSON.parse(JSON.stringify([
       { t: 200_000, job: "Bard", ability: null, hit },
       { t: 201_000, job: "Bard", ability: null, hit: { ability: "", gap: 1 } },

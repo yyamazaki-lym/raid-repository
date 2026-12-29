@@ -549,6 +549,8 @@ export const ja = {
     importing: "練習ログに取り込み中…",
     imported: (fights: number) => `練習ログに取り込みました (pull ${fights} 件)`,
     importFailed: (reason: string) => `練習ログへの取り込み失敗: ${reason}`,
+    importDeferred:
+      "練習ログには、まだ取り込めていません (時間か FFLogs の回数の上限)。次の同期で取り込みます",
     toastDeleted: "Logs URL を削除しました",
     toastDeletedUnbridged: (n: number) =>
       `Logs URL を削除しました (同日の動画 ${n} 件のバッジも解除)`,
@@ -1237,6 +1239,8 @@ export const en: CoreMessages = {
     importing: "Importing into the practice log…",
     imported: (fights) => `Imported into the practice log (${fights} pulls)`,
     importFailed: (reason) => `Practice log import failed: ${reason}`,
+    importDeferred:
+      "Not in the practice log yet (time or FFLogs rate limit). The next sync will import it",
     toastDeleted: "Logs URL deleted",
     toastDeletedUnbridged: (n) =>
       `Logs URL deleted (badge removed from ${n} video${n === 1 ? "" : "s"} from the same day)`,

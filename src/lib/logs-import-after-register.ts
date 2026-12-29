@@ -27,6 +27,10 @@ export async function importRegisteredLogs(
       toast.error(m.importFailed(r.failures[0]?.reason ?? ""), { id });
       return;
     }
+    if (r.remaining > 0) {
+      toast.warning(m.importDeferred, { id });
+      return;
+    }
     toast.success(m.imported(r.fightsUpserted), { id });
   } catch (err) {
     toast.error(m.importFailed(String(err)), { id });

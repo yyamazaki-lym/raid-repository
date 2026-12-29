@@ -403,6 +403,27 @@ export function attachLastHits(pulls: readonly LastHitPull[], raw: unknown): Las
   return stats;
 }
 
+/**
+ * 保存してある「最後に受けた技」を、取り直した死亡の記録へ写す (in place、2026-12-29)。
+ * 写した数を返す。
+ *
+ * Deaths の表だけ読めなかった回に使う。死亡の記録は毎回まるごと書き換えるので、
+ * 写さないと、前の回に付いた分が消える (直近 14 日を過ぎたレポートは取り直さない
+ * ので、消えたまま戻らない)。同じログの同じ pull なので、時刻とジョブは前と同じ値になる。
+ */
+export function keepLastHits(deaths: StoredDeathEvent[], saved: unknown): number {
+  const rest = (asDeathEvents(saved) ?? []).filter((d) => d.hit !== undefined);
+  let kept = 0;
+  for (const death of deaths) {
+    if (death.hit || !isEnvironmentDeath(death)) continue;
+    const i = rest.findIndex((d) => d.t === death.t && d.job === death.job);
+    if (i < 0) continue;
+    death.hit = rest.splice(i, 1)[0]!.hit;
+    kept += 1;
+  }
+  return kept;
+}
+
 function deathTableEntries(raw: unknown): Array<Record<string, unknown>> {
   if (!raw || typeof raw !== "object") return [];
   const root = raw as Record<string, unknown>;
